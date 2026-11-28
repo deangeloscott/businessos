@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- **Your shortcut stays on your AURA.** Opening a copy of AURA checked out with Git, to try a change, no longer moves the Start menu shortcut, sign-in start or scheduled tasks onto it while your own AURA folder is still there. A shortcut made after an update points at your AURA folder rather than a kept earlier version.
+- **Windows asks once, not every time.** Windows showed "Windows protected your PC" each time AURA was opened from the Start menu, because the download isn't code-signed yet. After the first approval, AURA now removes Windows' "downloaded" mark from just the files Windows checks when opening it (its Python and Open AURA), as installing an app would.
+- **Usage says why a limit isn't shown.** Claude Code reports its plan limits with each reply, so after AURA restarts its card now says "Limits show after your next Claude Code reply" instead of "Limits unavailable".
+
 ## 0.7.6 Alpha — 2026-11-26
 - **One AURA folder after an update.** The folder you open AURA from is brought to the new version, so it no longer shows an old version beside the one running, and AI apps working in it get current guidance and helpers. The previous version is still kept for going back, and update copies nothing needs are cleared instead of adding about 90 MB per update. A folder you've added your own files to is left alone, with a note in Settings.
 - **Updates no longer stop at a new record format.** A version that saves records differently backs up each workspace before it first saves there, so you don't have to back up by hand and follow release notes. If that backup can't be made, Home says so.

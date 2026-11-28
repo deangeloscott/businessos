@@ -592,7 +592,7 @@ def native_accounts(command, kind, cwd, env):
         email=raw.get('email') or ''
         ident=raw.get('accountId') or (email+'|'+str(raw.get('orgId') or '') if email else None)
         row=account('anthropic',ident,email,raw.get('subscriptionType'),'Claude Code')
-        row['note']='Account recognized. Limits appear when the app reports them.'
+        row['note']='Limits show after your next Claude Code reply.'
         return [row]
     if not re.search(r'^\s+usage\s',help_text,re.M):return []
     usage_help=read(['usage','--help'])

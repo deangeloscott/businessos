@@ -27,7 +27,7 @@ import argparse,json,os,plistlib,re,subprocess,sys,time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from _common import PRODUCT_ROOT,new_id,workspace_root
-from workspace_startup import state_dir
+from workspace_startup import state_dir,takes_over
 
 APPS = ('claude','codex','omp','pi')  # apps whose own scheduler AURA cannot reach from their command line
 NAMES = {'claude':'Claude Code','codex':'Codex','omp':'OMP','pi':'Pi'}
@@ -258,6 +258,9 @@ def follow():
     moved=[]
     for task in definitions():
         if task.get('runner')==_runner(task['id']) and task.get('via',_via())==_via():continue
+        # A task an AURA Git checkout opened beside stays with the AURA folder it was set up from (workspace_startup.takes_over).
+        runner=task.get('runner') or []
+        if len(runner)>1 and not takes_over(PRODUCT_ROOT,Path(runner[1]).parents[1]):continue
         try:
             task.setdefault('path',os.environ.get('PATH',''));_place(task);save(task);moved.append(task['id'])
         except (ValueError,OSError,subprocess.SubprocessError):continue  # listed as it is, so the person sees its state

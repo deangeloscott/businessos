@@ -367,6 +367,32 @@ def configure_shortcut(enabled, product):
     return shortcut_status()
 
 
+LAUNCHERS = ('.aura-runtime/python.exe', '.aura-runtime/pythonw.exe', 'Open AURA.cmd')
+
+
+def trust_launchers(*roots):
+    """Windows asks "Windows protected your PC" each time a program marked as downloaded opens through the Start menu
+    or a double-click, so AURA's shortcut asked every time. The person approved AURA when they first opened it; like
+    an installed app, it then opens without asking. Only what Windows checks when opening AURA (its Python and Open
+    AURA) loses the mark; every other file keeps it. AURA's own updates are never marked."""
+    cleared = []
+    if os.name != 'nt':return cleared
+    for root in dict.fromkeys(Path(r).resolve() for r in roots):
+        for name in LAUNCHERS:
+            try:
+                os.remove(str(root / name) + ':Zone.Identifier');cleared.append(name)
+            except OSError:pass  # not marked, or a drive that doesn't keep marks
+    return cleared
+
+
+def takes_over(product, old):
+    """Whether AURA opening from `product` takes over what was set up to open the AURA folder `old`. A Git checkout is
+    someone working on AURA: opening it to try a change leaves another AURA folder that is still there as what the
+    shortcut, sign-in and scheduled tasks open. It takes over only once that folder is gone (moved or deleted)."""
+    product, old = Path(product).resolve(), Path(old).resolve()
+    return old == product or not (product / '.git').exists() or not (old / 'scripts/open_aura.py').is_file()
+
+
 def follow(product, launch_target=None):
     """When AURA opens from another folder (a new version unpacked beside the old one), "Start AURA when I sign in"
     follows it, so the old folder doesn't start at the next sign-in and its scheduled tasks don't move back to it.
@@ -381,11 +407,11 @@ def follow(product, launch_target=None):
     if shortcut.get('enabled') and shortcut.get('product'):
         old = Path(shortcut['product']).resolve()
         # Also remade when this version opens AURA a better way than the one it was made with.
-        if not opens_here(old) or (old == product and shortcut.get('opener') != _opener(product)):
+        if (not opens_here(old) and takes_over(product, old)) or (old == product and shortcut.get('opener') != _opener(product)):
             try:configure_shortcut(False, old);configure_shortcut(True, product)
             except (OSError, ValueError, subprocess.SubprocessError):pass  # the old shortcut still opens the old folder
     current = status()
     if not current.get('enabled') or not current.get('product') or not current.get('workspace'):return False
-    if opens_here(Path(current['product']).resolve()):return False
+    if opens_here(Path(current['product']).resolve()) or not takes_over(product, current['product']):return False
     configure(True, product, current['workspace'])
     return True

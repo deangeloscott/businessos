@@ -1931,6 +1931,9 @@ class Workspace:
         """At each start: bring the person's AURA folder to this version after an update (it then opens this version
         directly), move what starts AURA from outside to this folder, and clear update copies nothing needs."""
         updater=self.updates
+        try:workspace_startup.trust_launchers(PRODUCT_ROOT,self.launcher_root())
+        except (OSError,ValueError) as error:
+            print(time.strftime('%Y-%m-%d %H:%M:%S')+' Could not let AURA open without the Windows prompt: '+str(error)[:300],flush=True)
         settled=workspace_updates.settle(updater)
         if not settled and workspace_updates.read(updater.path).get('settled_from')!=str(PRODUCT_ROOT):
             # Following is for the folder AURA opens from; once settled, that is the person's folder, which the
