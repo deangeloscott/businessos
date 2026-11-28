@@ -1879,8 +1879,14 @@ class Workspace:
         """The folder the person opens AURA from. After an update AURA runs from a newer copy, but the original folder's
         Open AURA is still what opens it (it follows the update), so a shortcut points there."""
         settings=workspace_updates.read(workspace_updates.state_dir()/'updates/settings.json',{}) or {}
-        for root in settings.get('launch_roots',[]):
-            if workspace_updates.launch_target(root)==PRODUCT_ROOT.resolve():return Path(root)
+        homes=workspace_updates.home_folders(settings,workspace_updates.state_dir()/'updates')
+        if PRODUCT_ROOT.resolve() in homes:return PRODUCT_ROOT  # running from the person's own folder
+        # Just after an update the new version runs from its copy until the next start; the folder it was brought
+        # into is the one to open. AURA's own update copies also forward, but they are never the place to point.
+        if settings.get('settled_from')==str(PRODUCT_ROOT) and Path(settings.get('active') or '.').resolve() in homes:
+            return Path(settings['active'])
+        for root in homes:
+            if workspace_updates.launch_target(root)==PRODUCT_ROOT.resolve():return root
         return PRODUCT_ROOT
 
     def notify(self, bid, chat_id, title, kind='limit', task_id=None, goal_id=None, collection_id=None, item_title=None, item_id=None):
