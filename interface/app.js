@@ -165,8 +165,10 @@ async function refresh(light=false,preserveDetails=light) {
     window.auraFocus?.paint();
     $('#connection').disabled=!state.business;
     $('#chats').disabled=!state.business;$('#add-native-chat').disabled=!state.business;
-    const workspaceOptions='<option value="" disabled>Choose a workspace</option>'+state.data.businesses.map(b=>`<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')+'<option value="__add__">Add or open a workspace…</option><option value="__share__">Share or import…</option>';
+    const workspaceOptions=workspaceMenu();
     $('#business').innerHTML=workspaceOptions;$('#setup-workspace-select').innerHTML=workspaceOptions;
+    $('.setup-workspace').hidden=state.data.businesses.length<2;  // a choice only when there is one to make
+    if(!state.otherWorkspaces)loadOtherWorkspaces();
     $('#business').value=state.business;
     const business=rows('Business')[0];
     $('#business-name').textContent=business?.title || 'Your workspace';
@@ -317,14 +319,14 @@ async function showAccounts(){
   const modes=current=>option('ask','Ask me',current)+option('auto','Automatically',current)+option('off','Don’t switch',current);
   const row=a=>`<div class="glance-row account-row"><span><strong>${esc(a.nickname)}</strong>${a.active?' <span class="row-meta">· in use</span>':''}<br><small class="row-meta">${esc([a.email,a.plan&&human(a.plan)].filter(Boolean).join(' · '))}</small></span><span class="inline-actions">${a.app==='codex'&&!a.active?`<button type="button" class="text-button" data-account-switch="${esc(a.id)}">Use</button>`:''}<button type="button" class="text-button" data-account-rename="${esc(a.id)}">Rename</button><button type="button" class="text-button" data-account-remove="${esc(a.id)}">Remove</button></span></div>`;
   const claude=data.accounts.filter(a=>a.app==='claude'),codex=data.accounts.filter(a=>a.app==='codex');
-  details('Accounts & backups',`<p class="shell-help">Use more than one subscription. Each app signs in its own way; sign-ins stay protected on this computer.</p>
+  details('Accounts & plan limits',`<p class="shell-help">Use more than one subscription. Each app signs in its own way; sign-ins stay protected on this computer.</p>
     <section class="accounts-section"><h3>When a plan limit is reached</h3>
       <label>Continue on another account or app<select data-policy="mode">${modes(p.mode)}</select></label>
       <label>Chats<select data-policy="chats">${option('','Same as above',p.chats)}${modes(p.chats)}</select></label>
       <label>Goals<select data-policy="goals">${option('','Same as above',p.goals)}${modes(p.goals)}</select></label>
-      <label>Backup app<select data-policy="backup_app">${option('','None',p.backup_app)}${apps.map(c=>option(c.id,c.name,p.backup_app)).join('')}</select></label>
+      <label>Other app to switch to<select data-policy="backup_app">${option('','None',p.backup_app)}${apps.map(c=>option(c.id,c.name,p.backup_app)).join('')}</select></label>
       <label>Continue this chat when the limit resets<select data-policy="resume">${option('off','Off',p.resume)}${option('open','While AURA is open',p.resume)}${option('closed','Even when AURA is closed',p.resume)}</select></label>
-      <p class="small-note">A backup app starts a new chat carrying where this chat stands and its latest exchanges. Scheduled tasks run inside each app and follow that app’s own behavior. You’re responsible for following each provider’s terms.</p>
+      <p class="small-note">Switching to another app starts a new chat there, carrying where this chat stands and its latest exchanges. Scheduled tasks run inside each app and follow that app’s own behavior. You’re responsible for following each provider’s terms.</p>
     </section>
     <section class="accounts-section"><h3>Claude Code</h3>${claude.map(row).join('')||'<p class="small-note">Only Claude Code’s own sign-in so far.</p>'}
       <details><summary>Add a Claude account</summary><ol class="small-note"><li>Run <code>claude setup-token</code> <button type="button" class="text-button" data-terminal-run="claude-setup-token">Run in terminal</button> and sign in with the other account.</li><li>Paste the token it prints.</li></ol>
@@ -368,6 +370,7 @@ function paintGlance(){
   button.hidden=!Number.isFinite(pct);if(button.hidden){toggleGlance(false);return;}
   button.dataset.level=top&&(top.status==='rejected'||pct>=90)?'high':pct>=75?'mid':'low';
   button.querySelector('.fill').setAttribute('stroke-dasharray',Math.min(100,Math.max(3,pct))+' 100');
+  button.querySelector('.gauge-label').textContent=Math.round(pct)+'%';
   const lines=glanceAccount(d)?['Account: '+glanceAccount(d)]:[];lines.push(...windows.map(w=>`${w.name}: ${w.status==='rejected'?'reached':Math.round(w.used_percent)+'% used'}${w.resets_at?' · resets '+glanceTime(w.resets_at):''}`));
   if(context)lines.push(`Context: ${usageShort(context.tokens)} of ${usageShort(context.window)}`);
   if(top&&d.limits.observed_at)lines.push('As of '+new Date(d.limits.observed_at*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}));
@@ -454,7 +457,9 @@ async function loadAgentOptions(refresh=false) {
     state.catalog=catalog;state.data.model_picker??={};
     if(!state.data.model_picker.all)state.data.model_picker.all={...structuredClone(catalog.picker),providers:[...new Set(catalog.models.map(providerKey))]};
     const added=services.items.filter(r=>r.category==='models'&&r.status!=='Not added').length;
-    $('#model-api-connections').textContent='LLM connections'+(added?' · '+added+' added':' · Add key');
+    // Claude Code, Codex and Antigravity use your plan's sign-in; API keys matter for apps that use them (OMP, Pi, Hermes).
+    $('#model-api-connections').hidden=['claude','codex','antigravity'].includes(kind);
+    $('#model-api-connections').textContent='API keys'+(added?' · '+added+' added':'');
     const preferred=$('#agent-choice').value,saved=state.data.connection;
     const active=catalog.models.find(m=>m.routes.some(r=>r.agent===saved.selected&&r.model===saved.model));
     const defaultModel=catalog.models.find(m=>m.routes.some(r=>r.agent===preferred&&r.current));
@@ -663,7 +668,7 @@ function renderNotifications() {
   $('#notification-bell').setAttribute('aria-label',count?`Activity, ${count} unread`:'Activity');
   document.title=count?`(${count}) AURA`:'AURA';
   $('#notification-read-all').disabled=!count;
-  $('#notification-list').innerHTML=inbox.items.length?[...inbox.items].reverse().map(n=>`<button class="notification-item ${n.read?'':'unread'}" data-notification="${esc(n.id)}" ${state.busy&&n.chat_id&&n.chat_id!==state.chatMeta?.id?'disabled':''}><span class="notification-dot" aria-hidden="true"></span><span><strong>${n.kind==='usage'?'Usage alert':n.kind==='limit'?'Plan limit':n.kind==='task_limit'?'Scheduled task':n.kind==='goal'?'Goal reached':n.kind==='deadline'?'Deadline coming up':n.kind==='changes'?'Watch update':n.status==='error'?'Needs your attention':n.kind==='organization'?'Workspace ready':'Reply ready'}</strong>${n.title?'<span class="notification-subject">'+esc(n.title)+'</span>':''}<small>${esc(n.agent)} · <time datetime="${new Date(n.at*1000).toISOString()}">${esc(new Date(n.at*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</time>${n.read?'':' · Unread'}</small></span><span aria-hidden="true">→</span></button>`).join(''):'<p class="notification-empty">You’re all caught up. New replies will appear here.</p>';
+  $('#notification-list').innerHTML=inbox.items.length?[...inbox.items].reverse().map(n=>`<button class="notification-item ${n.read?'':'unread'}" data-notification="${esc(n.id)}" ${state.busy&&n.chat_id&&n.chat_id!==state.chatMeta?.id?'disabled':''}><span class="notification-dot" aria-hidden="true"></span><span><strong>${n.kind==='usage'?'Usage alert':n.kind==='limit'?'Plan limit':n.kind==='task_limit'?'Scheduled task':n.kind==='goal'?'Goal reached':n.kind==='deadline'?(n.due_at&&n.due_at*1000<Date.now()?'Deadline passed':'Deadline coming up'):n.kind==='changes'?'Watch update':n.status==='error'?'Needs your attention':n.kind==='organization'?'Workspace ready':'Reply ready'}</strong>${n.title?'<span class="notification-subject">'+esc(n.title)+'</span>':''}<small>${esc(n.agent)} · <time datetime="${new Date(n.at*1000).toISOString()}">${esc(new Date(n.at*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</time>${n.read?'':' · Unread'}</small></span><span aria-hidden="true">→</span></button>`).join(''):'<p class="notification-empty">You’re all caught up. New replies will appear here.</p>';
   if(update?.notice){
     if(!inbox.items.length)$('#notification-list').innerHTML='';
     $('#notification-list').insertAdjacentHTML('afterbegin',`<button class="notification-item ${update.unread?'unread':''}" data-update-open><span class="notification-dot" aria-hidden="true"></span><span><strong>AURA update available</strong><small>Version ${esc(update.release.version)}</small></span><span aria-hidden="true">→</span></button>`);
@@ -935,7 +940,7 @@ async function loadUsage(refresh=false) {
 }
 async function openUsage() {
   state.usagePanelTicket=(state.usagePanelTicket||0)+1;state.usageGeneratedAt=0;state.usageRefreshing=false;state.usageSettingsLoaded=false;
-  details('Usage & spend',`<div class="usage-toolbar"><span class="small-note">Your connected accounts</span><span id="usage-live-status" class="small-note" role="status"></span><button class="text-button" id="usage-refresh">Refresh</button></div><div id="usage-accounts" aria-live="polite">Reading usage…</div><section class="usage-category usage-collapsible"><details data-usage-disclosure="cache" open><summary>Cache &amp; context</summary><div id="usage-cache"></div></details><div class="usage-closed" id="usage-cache-compact"></div></section><section class="usage-category usage-collapsible"><details data-usage-disclosure="tokens"><summary>Tokens &amp; cost</summary><div id="usage-panel" aria-live="polite"></div></details><div class="usage-closed usage-token-compact" id="usage-token-compact"></div></section><details class="usage-section usage-budget-section" data-usage-disclosure="budget"><summary>Alerts &amp; budget <small id="usage-alert-summary"></small></summary><form id="usage-settings-form" class="usage-budget-form"><label class="startup-choice"><input type="checkbox" id="usage-alerts"> Quiet limit alerts</label><label class="usage-budget-field">Monthly API budget · USD<input id="usage-budget" type="number" min="0.01" step="0.01" placeholder="Optional"></label><button class="secondary">Save</button><span id="usage-settings-status" role="status"></span><p class="usage-scope-note">API costs recorded in AURA; estimates may apply.</p></form></details>`);
+  details('Usage & spend',`<div class="usage-toolbar"><span class="small-note">Your connected accounts</span><span id="usage-live-status" class="small-note" role="status"></span><button class="text-button" id="usage-refresh">Refresh</button></div><div id="usage-accounts" aria-live="polite">Reading usage…</div><section class="usage-category usage-collapsible"><details data-usage-disclosure="cache" open><summary>Cache &amp; context</summary><div id="usage-cache"></div></details><div class="usage-closed" id="usage-cache-compact"></div></section><section class="usage-category usage-collapsible"><details data-usage-disclosure="tokens"><summary>Tokens &amp; cost</summary><div id="usage-panel" aria-live="polite"></div></details><div class="usage-closed usage-token-compact" id="usage-token-compact"></div></section><details class="usage-section usage-budget-section" data-usage-disclosure="budget"><summary>Alerts &amp; budget <small id="usage-alert-summary"></small></summary><form id="usage-settings-form" class="usage-budget-form"><label class="startup-choice"><input type="checkbox" id="usage-alerts"> Quiet limit alerts</label><label class="usage-budget-field">Monthly API budget · USD<input id="usage-budget" type="number" min="0.01" step="0.01" placeholder="Optional"></label><button class="secondary">Save</button><span id="usage-settings-status" role="status"></span><p class="usage-scope-note">API costs recorded in AURA; estimates may apply.</p></form></details><section class="usage-category"><h3>What Usage reads</h3>${appRecordsToggle()}</section>`);
   restoreUsageDisclosures($('#detail-content'));
   const cache=$('[data-usage-disclosure="cache"]');
   cache.querySelector('summary').insertAdjacentHTML('afterend','<details class="usage-section" id="usage-native-settings"><summary>Cache &amp; context settings</summary><div id="usage-native-content" aria-live="polite"></div></details>');
@@ -965,7 +970,9 @@ async function pollJob(job) {
       if(result.status==='working') {
         state.stopping=!!result.stopping;
         const elapsed=Math.max(0,Math.floor(Date.now()/1000-result.created));
-        taskStatus(result.progress||'Waiting for your AI app',elapsed<60?elapsed+'s':Math.floor(elapsed/60)+'m '+elapsed%60+'s');
+        // A long silence after connecting is often an app retrying an unreachable service; say so instead of only "Connected".
+        const quiet=elapsed>=60&&(!result.progress||result.progress==='Connected to your AI');
+        taskStatus(quiet?'Still waiting for '+appName(state.chatMeta?.agent||composerConnection().kind)+'’s first reply. It may be thinking, or retrying a connection':result.progress||'Waiting for your AI app',elapsed<60?elapsed+'s':Math.floor(elapsed/60)+'m '+elapsed%60+'s');
         showMessages();chatControls();await chatPollDelay();continue;
       }
       if(job.welcome){state.welcome=result;state.setupStep=result.status==='complete'?'ready':'failed';}
@@ -1123,7 +1130,7 @@ async function refreshLibrary(){
   try{const result=await api('/api/library?discover=1&details=1');if(state.data.workspace!==workspace)return;state.library=result.items;state.libraryNotes=result.notes;state.libraryRefreshed=workspace;quickMethods();if(state.view==='work')renderWork();}
   finally{state.libraryRefreshing=false;if(button?.isConnected&&state.view==='work'){button.disabled=false;button.textContent='Refresh';renderWork();}}
 }
-function methodRow(method,{grouped=false}={}) {const favorite=libraryMarked(method),apps=method.apps||[],source=apps.length>1?'Shared · '+apps.length+' apps':apps.map(appName).join(', '),sources=method.sources||[],status=!sources.length?'':sources.every(s=>s.status==='Disabled')?'Disabled':sources.some(s=>s.connection_reported)?'Connection listed':sources.every(s=>s.status==='Found locally')?'Found locally':sources.some(s=>s.status==='Installed')?'Installed':sources.every(s=>s.status==='Configured')?'Configured':'',type=method.subtype==='Playbook'?'Playbook':method.kind;return `<div class="library-row"><button class="row compact" data-method="${esc(method.key)}"><span class="row-text"><span class="row-title">${esc(method.title)}</span>${state.view==='work'&&method.description?`<span class="library-description">${esc(method.description)}</span>`:''}<span class="row-meta">${esc([grouped?'':type,method.subtype==='Playbook'?(method.routes?.length?method.routes.length+' ways in':method.entry?'Starts with '+method.entry.title:''):''].filter(Boolean).join(' · '))}${method.members?.length?' · '+method.members.length+' actions':''}${source?' · '+esc(source):''}${status&&status!=='Found locally'?' · '+esc(status):''}${sources.some(s=>s.stale)?' · Needs refresh':''}</span></span><span class="arrow">→</span></button><button class="library-star ${favorite?'active':''}" data-library-favorite="${esc(method.key)}" aria-label="${favorite?'Remove':'Add'} ${esc(method.title)} ${favorite?'from':'to'} favorites" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}
+function methodRow(method,{grouped=false}={}) {const favorite=libraryMarked(method),apps=method.apps||[],source=apps.length>1?'Shared · '+apps.length+' apps':apps.map(appName).join(', '),sources=method.sources||[],status=!sources.length?'':sources.every(s=>s.status==='Disabled')?'Disabled':sources.some(s=>s.connection_reported)?'Connection listed':sources.every(s=>s.status==='Found locally')?'Found locally':sources.some(s=>s.status==='Installed')?'Installed':sources.every(s=>s.status==='Configured')?'Configured':'',type=method.subtype==='Playbook'?'Playbook':method.kind;return `<div class="library-row"><button class="row compact" data-method="${esc(method.key)}"><span class="row-text"><span class="row-title">${esc(method.title)}</span>${state.view==='work'&&(method.example||method.description)?`<span class="library-description">${esc(method.example?'For example: “'+method.example+'”':method.description)}</span>`:''}<span class="row-meta">${esc([grouped?'':type,method.subtype==='Playbook'?(method.routes?.length?method.routes.length+' ways in':method.entry?'Starts with '+method.entry.title:''):''].filter(Boolean).join(' · '))}${method.members?.length?' · '+method.members.length+' actions':''}${source?' · '+esc(source):''}${status&&status!=='Found locally'?' · '+esc(status):''}${sources.some(s=>s.stale)?' · Needs refresh':''}</span></span><span class="arrow">→</span></button><button class="library-star ${favorite?'active':''}" data-library-favorite="${esc(method.key)}" aria-label="${favorite?'Remove':'Add'} ${esc(method.title)} ${favorite?'from':'to'} favorites" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}
 
 async function openLibrary(key,option='',returning=false){
   const previous=state.libraryPage&&state.libraryPage.ticket===state.fileDetailTicket&&state.libraryPage.scope===JSON.stringify([state.data?.workspace,state.business])&&$('#detail').open?{...state.libraryPage,scroll:$('#detail-content').scrollTop}:null;
@@ -1194,7 +1201,7 @@ async function render() {
   const view=state.view==='home'?$('#view'):$('#section-content');
   if(!state.business) {
     if(state.data.businesses.length){view.innerHTML='<div class="setup-intro"><h1>Choose your business above</h1><p>This workspace contains more than one business.</p></div>';return;}
-    view.innerHTML=state.data.workspace_missing?`<div class="setup-intro"><h1>Let’s find your workspace</h1><p>Its folder may have moved or its drive may be disconnected. Your saved selection is still here.</p><button class="primary" data-find-workspace="${esc(state.data.workspace)}">Find workspace folder…</button><button class="text-button" id="open-existing-start">See other saved work →</button></div>`:`<div class="setup-intro"><h1>What would you like to call your workspace?</h1><p class="muted">Your business name is a good place to start. You can change it later.</p><form id="${state.data.workspace_default?'create-workspace-form':'setup-form'}" class="form-grid"><label>Workspace or business name<input name="name" required maxlength="160" autocomplete="organization"></label>${state.data.workspace_default?newWorkspaceLocation(state.data.default_workspace_home):''}<button class="primary">Get started →</button></form><div id="first-found-work"></div><button class="text-button" id="open-existing-start">Add or open a workspace →</button></div>`;
+    view.innerHTML=state.data.workspace_missing?`<div class="setup-intro"><h1>Let’s find your workspace</h1><p>Its folder may have moved or its drive may be disconnected. Your saved selection is still here.</p><button class="primary" data-find-workspace="${esc(state.data.workspace)}">Find workspace folder…</button><button class="text-button" id="open-existing-start">See other saved work →</button></div>`:`<div class="setup-intro"><h1>What would you like to call your workspace?</h1><p class="muted">Your business name is a good place to start. You can change it later.</p><form id="${state.data.workspace_default?'create-workspace-form':'setup-form'}" class="form-grid"><label>Workspace or business name<input name="name" required maxlength="160" autocomplete="organization"></label>${state.data.workspace_default?newWorkspaceLocation(state.data.default_workspace_home):''}<button class="primary">Get started →</button></form><div id="first-found-work"></div><button class="text-button" id="open-existing-start">Open a workspace you already have →</button></div>`;
     if(!state.data.workspace_missing){const found=await api('/api/workspaces');const existing=found.items.filter(w=>w.kind==='workspace');if(existing.length&&$('#first-found-work')){
       const found=$('#first-found-work');found.innerHTML='<h3>Continue saved work</h3><div class="card workspace-candidates">'+workspaceRows(existing.slice(0,5))+'</div>';
       if(state.data.workspace_default){const intro=$('.setup-intro'),form=intro.querySelector('form');intro.querySelector('h1').textContent='Pick up your saved work';intro.querySelector('p').textContent='Choose a workspace to preview before opening it.';intro.insertBefore(found,form);const create=document.createElement('details');create.innerHTML='<summary>Start a new workspace</summary>';form.replaceWith(create);create.append(form);}
@@ -1202,7 +1209,7 @@ async function render() {
     return;
   }
   if(state.view==='sharing'){if(sharingOpening?.scope===sharingScope())await sharingOpening.promise;else if(sharing?.scope===sharingScope())renderSharing();else await openSharing();return;}
-  if(state.view==='updates'){await openUpdates();return;}
+  if(state.view==='updates'){state.view='home';recordShellRoute(true);queueMicrotask(()=>attempt(openUpdates));}  // older links to the updates page
   if(state.view==='work')state.library=await cachedApi('/api/library');
   if(!current())return;
   if(state.view==='home') { $('#section-dialog').close();$('#view').innerHTML='';window.auraHQ?.sync();return; }
@@ -1782,12 +1789,11 @@ function renderUpdates() {
   $('#update-checked').textContent=data.checked_at?'Last checked · '+new Date(data.checked_at*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
 }
 async function openUpdates() {
-  state.view='updates';$('#section-dialog').close();recordShellRoute();renderShell();
   $('#more-dialog').close();$('#notification-dialog').close();
   await syncUpdates(true);
   const startup=await api('/api/startup');
-  details('Startup & updates',startupSection(startup)+`<section class="updates-section"><h3>Updates</h3><div id="update-panel"><div class="update-top"><span id="update-current" class="small-note"></span><button class="text-button" id="update-check">Check now</button></div><h4 id="update-heading"></h4><p id="update-message" role="status"></p><progress id="update-progress" aria-label="Update download progress" hidden></progress><p id="update-download-size" class="small-note" hidden></p><details id="update-timing" hidden><summary>Last update timing</summary><p id="update-seconds" class="small-note"></p></details><section id="update-release" hidden><ul id="update-highlights"></ul><details class="update-notes"><summary>Release notes</summary><pre id="update-notes"></pre><a id="update-release-link" target="_blank" rel="noopener noreferrer">View release ↗</a></details><p id="update-manual" class="small-note" hidden></p><div class="update-actions"><button class="primary" id="update-install" hidden>Update now</button><button class="secondary" id="update-later">Later</button><button class="text-button" id="update-skip">Skip this version</button></div></section><label class="update-policy">Updates<select id="update-policy"><option value="notify">Notify me</option><option value="auto">Update automatically when idle</option><option value="manual">Manual only</option></select></label><p class="small-note">Your workspace, connections, and custom views stay yours.</p><div class="update-bottom"><small id="update-checked"></small><button class="text-button" id="update-rollback" hidden>Use previous version</button><a href="https://github.com/deangeloscott/businessos/releases" target="_blank" rel="noopener noreferrer">Downloads ↗</a></div></div></section>`+removeSection(),'page');
-  $('#detail').dataset.mode='page';$('#detail [data-close=detail]').hidden=true;state.updateSignature='';renderUpdates();
+  details('Startup & updates',startupSection(startup)+`<section class="updates-section"><h3>Updates</h3><div id="update-panel"><div class="update-top"><span id="update-current" class="small-note"></span><button class="text-button" id="update-check">Check now</button></div><h4 id="update-heading"></h4><p id="update-message" role="status"></p><progress id="update-progress" aria-label="Update download progress" hidden></progress><p id="update-download-size" class="small-note" hidden></p><details id="update-timing" hidden><summary>Last update timing</summary><p id="update-seconds" class="small-note"></p></details><section id="update-release" hidden><ul id="update-highlights"></ul><details class="update-notes"><summary>Release notes</summary><pre id="update-notes"></pre><a id="update-release-link" target="_blank" rel="noopener noreferrer">View release ↗</a></details><p id="update-manual" class="small-note" hidden></p><div class="update-actions"><button class="primary" id="update-install" hidden>Update now</button><button class="secondary" id="update-later">Later</button><button class="text-button" id="update-skip">Skip this version</button></div></section><label class="update-policy">Updates<select id="update-policy"><option value="notify">Notify me</option><option value="auto">Update automatically when idle</option><option value="manual">Manual only</option></select></label><p class="small-note">Your workspace, connections, and custom views stay yours.</p><div class="update-bottom"><small id="update-checked"></small><button class="text-button" id="update-rollback" hidden>Use previous version</button><a href="https://github.com/deangeloscott/businessos/releases" target="_blank" rel="noopener noreferrer">Downloads ↗</a></div></div></section>`+removeSection());
+  state.updateSignature='';renderUpdates();
   state.updates=await api('/api/updates',{action:'read'});renderUpdates();renderNotifications();
 }
 async function reconnectUpdate(restarting=true) {
@@ -1916,16 +1922,43 @@ function setDetailBack(label,run){
   const button=$('#detail-search-back');state.detailBack={scope:JSON.stringify([state.data?.workspace,state.business]),run};
   button.hidden=false;button.textContent='← '+label;button.setAttribute('aria-label',label==='Results'?'Back to search results':'Back to '+label.toLowerCase());button.title='Back to '+label;
 }
+/* Side panel steps: opening something from inside the panel keeps the step you were on, exactly as it was (scroll,
+   typing and all), so ← at the top left, Escape or the browser's Back returns to it. Closing the panel forgets them. */
+state.panelSteps=[];
+function panelSnapshot(){
+  const take=el=>{const f=document.createDocumentFragment();while(el.firstChild)f.append(el.firstChild);return f;},d=$('#detail');
+  return {title:$('#detail-title').textContent,actions:take($('#detail-title-actions')),scroll:$('#detail-content').scrollTop,
+    content:take($('#detail-content')),footer:take($('#detail-footer')),footerHidden:$('#detail-footer').hidden,chatDetails:d.dataset.chatDetails};
+}
+function panelBack(){
+  const step=state.panelSteps.pop(),d=$('#detail');if(!step||!d.open)return false;
+  closeAnchoredSurface(false);window.auraFiles?.detach();
+  if(d.dataset.mode==='page'){state.view='home';recordShellRoute(true);renderShell();}  // leaving Share or import, opened from Settings
+  $('#detail-title').textContent=step.title;$('#detail-title-actions').replaceChildren(step.actions);
+  $('#detail-content').replaceChildren(step.content);$('#detail-footer').replaceChildren(step.footer);$('#detail-footer').hidden=step.footerHidden;
+  d.dataset.mode='panel';if(step.chatDetails===undefined)delete d.dataset.chatDetails;else d.dataset.chatDetails=step.chatDetails;
+  d.querySelector('[data-close="detail"]').hidden=false;$('#detail-expand').hidden=true;
+  if(!d.matches(':modal')){d.close();d.showModal();}
+  $('#detail-content').scrollTop=step.scroll;syncPanelBack();$('#detail-title').focus({preventScroll:true});
+  return true;
+}
+function syncPanelBack(){
+  state.detailBack=null;$('#detail-search-back').hidden=true;
+  const previous=state.panelSteps.at(-1);if(previous)setDetailBack(previous.title,panelBack);
+}
 function details(title,html,mode='panel',anchor=null){
+  const d=$('#detail'),wasOpen=d.open&&anchoredSurface?.dialog!==d;
+  const page=mode==='page'||(state.view==='sharing'&&mode!=='context'),modal=!anchor&&!page&&mode!=='context';
+  // A new step inside an open panel; the same title is the panel refreshing itself.
+  if(wasOpen&&!anchor&&(modal||page)&&d.dataset.mode==='panel'&&$('#detail-title').textContent!==title)state.panelSteps.push(panelSnapshot());
+  else if(!wasOpen||anchor||!(modal||page))state.panelSteps=[];
   closeAnchoredSurface(false);
   window.auraFiles?.detach();
-  setDetailTitleActions('');delete $('#detail').dataset.chatDetails;
-  const d=$('#detail');state.fileDetailTicket=(state.fileDetailTicket||0)+1;shellReturnFocus=document.activeElement;
-  const page=mode==='page'||(state.view==='sharing'&&mode!=='context'),modal=!anchor&&!page&&mode!=='context';
+  setDetailTitleActions('');delete d.dataset.chatDetails;
+  state.fileDetailTicket=(state.fileDetailTicket||0)+1;shellReturnFocus=document.activeElement;
   if(d.open&&d.matches(':modal')!==modal)d.close();
-  state.detailBack=null;$('#detail-search-back').hidden=true;
-  if(state.settingsReturn&&!anchor&&!page)setDetailBack('Settings',()=>openSettings(state.settingsQuery));
-  if(state.searchReturn?.scope===JSON.stringify([state.data?.workspace,state.business])&&!anchor)setDetailBack('Results',backToSearchResults);
+  syncPanelBack();
+  if(!state.panelSteps.length&&state.searchReturn?.scope===JSON.stringify([state.data?.workspace,state.business])&&!anchor)setDetailBack('Results',backToSearchResults);
   d.dataset.mode=page?'page':mode;d.dataset.opened=Date.now();$('#detail-title').textContent=title;
   if(mode!=='context')delete d.dataset.expanded;$('#detail-expand').hidden=mode!=='context';syncDetailExpand();
   $('#detail-content').innerHTML=(page&&state.view==='sharing'?workspaceLocation():'')+html;
@@ -1933,16 +1966,20 @@ function details(title,html,mode='panel',anchor=null){
   $('#detail-footer').innerHTML='';$('#detail-footer').hidden=true;
   const actions=$('#detail-content .share-selection-bar');if(page&&actions){$('#detail-footer').append(actions);$('#detail-footer').hidden=false;}
   d.querySelectorAll('.dialog-error').forEach(el=>el.remove());if($('#notice').classList.contains('error'))notice('');if(anchor)openAnchoredSurface(d,anchor,{width:380});else if(!d.open){if(modal)d.showModal();else d.show();}
+  // The browser's Back steps back inside the panel, then closes it, instead of leaving the page underneath.
+  if(modal&&!wasOpen&&history.state?.aura&&!history.state.panel)history.pushState({...history.state,panel:true},'',location.href);
 }
+$('#detail').addEventListener('cancel',event=>{if(state.panelSteps.length){event.preventDefault();panelBack();}});
 function syncDetailExpand(){const d=$('#detail'),on=d.dataset.expanded==='true',b=$('#detail-expand');b.setAttribute('aria-pressed',String(on));b.setAttribute('aria-label',on?'Show beside':'Expand');b.title=on?'Show beside':'Expand';}
 $('#detail-expand').addEventListener('click',()=>{const d=$('#detail');if(d.dataset.expanded==='true')delete d.dataset.expanded;else d.dataset.expanded='true';syncDetailExpand();window.dispatchEvent(new Event('resize'));});
 $('#detail').addEventListener('close',()=>{delete $('#detail').dataset.expanded;});
 /* Settings: one page, grouped by what people are trying to do, with search. Each row opens the existing panel. */
 const settingsGroups=[
-  ['General',[['account-settings','Profile','Your name, picture and how you like your AI to work','name avatar preferences'],['personalize-menu','Personalization','Style, appearance, accent colour, text size and density','theme dark light colour color font size compact retro style look'],['startup-settings','Startup & updates','Open AURA at sign-in and keep it up to date','update version launch remove uninstall delete removing']]],
-  ['AI & accounts',[['connection','AI connections','Which AI apps AURA uses, and their default models','claude codex chatgpt gemini model app connect'],['accounts-settings','Accounts & backups','Several accounts per app, plan limits and switching','limit usage reset backup account'],['harness-permissions','AI permissions','What your AI may do without asking','approve permissions safety'],['api-connections','API connections','Keys for model providers and other services','api key provider llm'],['app-versions','AI app versions','Versions, updates, and anything that changed','update version upgrade new models commands'],['hermes-messages','Phone messages','Chat with Hermes from your phone, and get notices there','telegram discord whatsapp hermes gateway phone mobile notify text']]],
-  ['Workspace',[['workspace-manager','Add or open a workspace','Switch between businesses or start a new one','business folder new'],['share-settings','Share or import','Copy information, files or projects between workspaces','export import package share copy'],['workspace-reading','Reading across workspaces','Let your other workspaces use what this one knows','share read other workspaces research knowledge findings'],['workspace-history','Version history','Earlier versions of your files','undo restore previous version'],['workspace-backups','Back up or restore','Keep a copy of your workspace somewhere safe','backup restore copy']]],
-  ['Help',[['review-setup','Quick setup & tour','Connect an AI and see where things are','onboarding tour setup'],['support-report','Feedback & troubleshooting','Suggest a feature or get help with a problem','bug help report feature support']]],
+  ['Your AI',[['connection','AI apps & models','Which AI apps AURA uses, and their default models','claude codex chatgpt gemini omp pi hermes antigravity model app connect sign in'],['accounts-settings','Accounts & plan limits','Several accounts per app, and what happens when a plan runs out','limit usage reset backup account switch subscription'],['harness-permissions','Permissions','What your AI may do without asking','approve permissions safety'],['app-versions','App versions','Versions, updates, and anything that changed','update version upgrade new models commands'],['api-connections','API keys','Keys for model providers and other services','api key provider llm openai anthropic openrouter gemini']]],
+  ['Workspaces',[['workspace-manager','Your workspaces','Switch, start a new one, or open one from a folder','business folder new open switch create add'],['share-settings','Share or import','Copy information, files or projects between workspaces','export import package share copy'],['workspace-reading','Reading across workspaces','Let your other workspaces use what this one knows','share read other workspaces research knowledge findings']]],
+  ['Backups & history',[['workspace-backups','Back up or restore','Keep a copy of your workspace somewhere safe','backup restore copy'],['workspace-history','Version history','Earlier versions of your files','undo restore previous version']]],
+  ['You',[['account-settings','Profile','Your name, picture and how you like your AI to work','name avatar preferences'],['personalize-menu','Personalization','Style, appearance, accent colour, text size and density','theme dark light colour color font size compact retro style look']]],
+  ['AURA',[['startup-settings','Startup & updates','Open AURA at sign-in and keep it up to date','update version launch remove uninstall delete removing'],['hermes-messages','Phone messages','Chat with Hermes from your phone, and get notices there','telegram discord whatsapp hermes gateway phone mobile notify text'],['review-setup','Quick setup & tour','Connect an AI and see where things are','onboarding tour setup'],['support-report','Feedback & help','Suggest a feature or get help with a problem','bug help report feature support troubleshooting']]],
 ];
 async function workspaceReading(){
   const data=await api('/api/reading'),here=data.readable_here||[];
@@ -2004,9 +2041,9 @@ document.addEventListener('visibilitychange',present);
 // A chat from your phone updates within seconds while it's open (Hermes's records are checked, not re-read).
 setInterval(()=>{if(state.chatMeta?.gateway&&!document.hidden)checkNativeChanges();},5000);
 function openSettings(query=''){
-  closeAnchoredSurface(false);if($('#more-dialog').open)$('#more-dialog').close();state.settingsReturn=false;
+  closeAnchoredSurface(false);if($('#more-dialog').open)$('#more-dialog').close();
   const update=$('#update-menu-status')?.textContent.trim();
-  details('Settings',`<label class="sr-only" for="settings-find">Search settings</label><input type="search" id="settings-find" class="search" placeholder="Search settings" autocomplete="off">${settingsGroups.map(([group,rows])=>`<section class="settings-group"><h3>${esc(group)}</h3><div class="settings-list">${rows.map(([id,title,text,words])=>`<button type="button" class="settings-row" data-settings-open="${id}" data-settings-words="${esc((title+' '+text+' '+words).toLowerCase())}"><span><strong>${esc(title)}</strong><small>${esc(id==='startup-settings'&&update?update:text)}</small></span><span class="arrow" aria-hidden="true">›</span></button>`).join('')}</div></section>`).join('')}<p class="small-note settings-none" hidden>No settings match. Try another word, or ask your AI.</p>${appRecordsToggle()}`);
+  details('Settings',`<label class="sr-only" for="settings-find">Search settings</label><input type="search" id="settings-find" class="search" placeholder="Search settings" autocomplete="off">${settingsGroups.map(([group,rows])=>`<section class="settings-group"><h3>${esc(group)}</h3><div class="settings-list">${rows.map(([id,title,text,words])=>`<button type="button" class="settings-row" data-settings-open="${id}" data-settings-words="${esc((title+' '+text+' '+words).toLowerCase())}"><span><strong>${esc(title)}</strong><small>${esc(id==='startup-settings'&&update?update:text)}</small></span><span class="arrow" aria-hidden="true">›</span></button>`).join('')}</div></section>`).join('')}<p class="small-note settings-none" hidden>No settings match. Try another word, or ask your AI.</p>`);
   const find=$('#settings-find');find.oninput=()=>{const q=find.value.trim().toLowerCase();let any=false;document.querySelectorAll('.settings-row').forEach(r=>{const show=q.split(/\s+/).every(word=>r.dataset.settingsWords.includes(word));r.hidden=!show;any||=show;});document.querySelectorAll('.settings-group').forEach(g=>g.hidden=![...g.querySelectorAll('.settings-row')].some(r=>!r.hidden));$('.settings-none').hidden=any;};
   find.value=query;find.oninput();find.focus();
 }
@@ -2014,11 +2051,13 @@ document.addEventListener('click',event=>{
   const b=event.target.closest('#open-settings,[data-settings-open]');if(!b)return;
   if(b.id==='open-settings'){openSettings();return;}
   const own={'app-versions':openAppVersions,'hermes-messages':openPhoneMessages}[b.dataset.settingsOpen],target=own?null:$('#'+b.dataset.settingsOpen);if(!own&&!target)return;
-  state.settingsQuery=$('#settings-find')?.value||'';state.settingsReturn=!!b.closest('#detail');closeAnchoredSurface(false);if($('#more-dialog').open)$('#more-dialog').close();
+  closeAnchoredSurface(false);if($('#more-dialog').open)$('#more-dialog').close();
   if(own){attempt(()=>own());return;}
   target.click();
 });
-$('#detail').addEventListener('close',()=>{setTimeout(()=>{if(!$('#detail').open)state.settingsReturn=false;},0);});
+// When the panel closes (×, Escape, or anything that closes it), forget its steps and take back its Back entry.
+// Watching the open attribute is immediate; the close event can wait while the page is in the background.
+new MutationObserver(()=>{setTimeout(()=>{if($('#detail').open)return;state.panelSteps=[];if(history.state?.panel){state.ignorePanelPop=true;history.back();}},0);}).observe($('#detail'),{attributes:true,attributeFilter:['open']});
 /* Ctrl+K actions: every action stays where it is in the interface; this is the fast route to it.
    Each action clicks the same control a person would, so there is one code path per action. */
 function shellCommands(){
@@ -2144,7 +2183,7 @@ function recordDetails(ref) {
   if(r.type==='SourceRecord') {
     const text=r.data.extensions?.businessos_evidence?.captured_text;
     const shared=r.data.extensions?.aura_sharing;
-    details(r.title,`<p class="item-type">Saved source · Memory</p>${location}${madeIn(r.data)}${shared?`<p class="small-note">Shared by ${esc(shared.origin.name)} · Copied ${stamp(shared.copied_at)}. Source material; local business facts stay separate.</p><p><button class="text-button" data-file="${esc(r.data.source_reference)}">Open shared material →</button></p>`:''}${text?'<pre>'+esc(text)+'</pre>':'<p>'+esc(r.data.source_reference||'Saved source')+'</p>'}<button type="button" class="primary" data-add-record="${esc(r.ref)}" data-label="${esc(r.title)}">Add to chat</button><p><button class="text-button" data-share-record="${esc(r.ref)}" data-share-scope="${esc(sharingScope())}">Share a copy →</button></p><details><summary>Record data</summary><pre>${esc(JSON.stringify(r.data,null,2))}</pre></details>`,'context');
+    details(r.title,`<p class="item-type">Saved source · Knowledge</p>${location}${madeIn(r.data)}${shared?`<p class="small-note">Shared by ${esc(shared.origin.name)} · Copied ${stamp(shared.copied_at)}. Source material; local business facts stay separate.</p><p><button class="text-button" data-file="${esc(r.data.source_reference)}">Open shared material →</button></p>`:''}${text?'<pre>'+esc(text)+'</pre>':'<p>'+esc(r.data.source_reference||'Saved source')+'</p>'}<button type="button" class="primary" data-add-record="${esc(r.ref)}" data-label="${esc(r.title)}">Add to chat</button><p><button class="text-button" data-share-record="${esc(r.ref)}" data-share-scope="${esc(sharingScope())}">Share a copy →</button></p><details><summary>Record data</summary><pre>${esc(JSON.stringify(r.data,null,2))}</pre></details>`,'context');
     setDetailTitleActions(archiveControl('record',ref));return;
   }
   if(['Opportunity','DecisionRecord','Learning'].includes(r.type)){workedOutDetails(r,location);return;}
@@ -2152,7 +2191,7 @@ function recordDetails(ref) {
   const mechanical=new Set(['id','object_type','schema_version','business_id','lineage','created_at','updated_at','extensions']);
   const fields=Object.entries(r.data).filter(([k,v])=>!mechanical.has(k)&&!['name','title'].includes(k)&&v!==null&&!(Array.isArray(v)&&!v.length));
   const watches=(r.data.extensions?.businessos?.collection_refs||[]).map(id=>state.data.records.find(x=>x.type==='Asset'&&x.data.extensions?.businessos?.collection?.id===id)).filter(Boolean);
-  details(r.title,`<p class="item-type">${esc(human(r.type))} · Memory</p>${location}${r.type==='Business'?'':madeIn(r.data)}${watches.length?`<p class="small-note">Part of ${watches.map(w=>`<button type="button" class="text-button" data-collection="${esc(w.data.extensions.businessos.collection.id)}">${esc(w.title)}</button>`).join(', ')}</p>`:''}${fields.map(([k,v])=>`<div class="field"><strong>${esc(human(k))}</strong><p>${esc(pretty(v))}</p></div>`).join('')}${resultOrigin(r)}<div class="inline-actions"><button type="button" class="primary" data-add-record="${esc(r.ref)}" data-label="${esc(r.title)}">Add to chat</button><button type="button" class="text-button" data-copy-record="${esc(r.ref)}">Copy record</button></div><p><button class="text-button" data-share-record="${esc(r.ref)}" data-share-scope="${esc(sharingScope())}">Share a copy →</button></p><details><summary>Record data</summary><pre>${esc(JSON.stringify(r.data,null,2))}</pre></details>`,'context');
+  details(r.title,`<p class="item-type">${esc(human(r.type))} · Knowledge</p>${location}${r.type==='Business'?'':madeIn(r.data)}${watches.length?`<p class="small-note">Part of ${watches.map(w=>`<button type="button" class="text-button" data-collection="${esc(w.data.extensions.businessos.collection.id)}">${esc(w.title)}</button>`).join(', ')}</p>`:''}${fields.map(([k,v])=>`<div class="field"><strong>${esc(human(k))}</strong><p>${esc(pretty(v))}</p></div>`).join('')}${resultOrigin(r)}<div class="inline-actions"><button type="button" class="primary" data-add-record="${esc(r.ref)}" data-label="${esc(r.title)}">Add to chat</button><button type="button" class="text-button" data-copy-record="${esc(r.ref)}">Copy record</button></div><p><button class="text-button" data-share-record="${esc(r.ref)}" data-share-scope="${esc(sharingScope())}">Share a copy →</button></p><details><summary>Record data</summary><pre>${esc(JSON.stringify(r.data,null,2))}</pre></details>`,'context');
   if(r.type!=='Business')setDetailTitleActions(archiveControl('record',ref));
 }
 /* Opportunities, decisions and lessons read as plain sentences with one next step; the raw record stays one click away. */
@@ -2624,13 +2663,24 @@ async function previewWorkspace(path) {
 function newWorkspaceLocation(home) {
   return `<input id="new-workspace-parent" name="parent" type="hidden" value="${esc(home)}"><p class="small-note storage-path">Save in <span id="new-workspace-location">${esc(home)}</span></p><button type="button" class="text-button" data-storage-browse="new-workspace-parent">Choose another location…</button>`;
 }
-async function addWorkspace() {
+async function addWorkspace(focusNew=false) {
   $('#more-dialog').close();
-  const r=await api('/api/workspaces'), found=r.items.filter(w=>w.kind==='workspace'&&w.path!==r.current), missing=r.items.filter(w=>w.kind==='missing');
-  details('Add or open a workspace',`<div class="organization-actions"><button class="secondary" id="organize-work">Bring existing work together</button><button class="text-button" id="aura-recovery">AURA Recovery</button></div><section class="workspace-open"><h3>Found on your computer</h3>${found.length?`<div class="card workspace-candidates">${workspaceRows(found)}</div>`:'<p>No other saved workspaces found yet.</p>'}${r.items.filter(w=>w.kind==='attention').map(w=>`<div class="connection-guide"><strong>${esc(w.name)} · Needs attention</strong><p>${esc(w.note)}</p><button class="text-button" data-organization-help="${esc(w.path)}">Ask your AI to help →</button></div>`).join('')}${missing.map(w=>`<p>${esc(w.name)} · Folder missing <button class="text-button" data-find-workspace="${esc(w.path)}">Find folder…</button></p>`).join('')}${r.notes.length?'<p class="small-note">Some folders could not be checked. Choose a folder to look further.</p>':''}
-    <form id="open-workspace-form" class="form-grid"><label>Look in another folder<input id="open-workspace-path" name="path" required placeholder="Or paste its location"></label><div class="workspace-open-actions"><button type="button" class="secondary" data-storage-browse="open-workspace-path">Browse…</button><button class="secondary">Preview →</button></div></form></section>
-    <details class="workspace-create"><summary>Create a new workspace</summary><form id="create-workspace-form" class="form-grid"><label>Workspace name<input name="name" required maxlength="160" autocomplete="organization"></label>${newWorkspaceLocation(r.default_home)}<button class="primary">Create workspace →</button></form></details>
-    ${state.business?`<details class="workspace-open"><summary>Change where this workspace is saved</summary><p>Copy and verify your saved work, then use the new folder. The original stays in place.</p><form id="relocate-workspace-form" class="form-grid"><label>New workspace folder<input id="relocate-workspace-path" name="path" required value="${esc(r.default_home+'/'+(state.data.businesses.find(b=>b.id===state.business)?.id||'my-workspace'))}"></label><button type="button" class="text-button" data-storage-browse="relocate-workspace-path">Choose folder…</button><button class="secondary">Copy & use this folder →</button></form><div id="relocate-progress" role="status"></div></details>`:''}`);
+  const r=await api('/api/workspaces'),here=r.items.find(w=>w.path===r.current),found=r.items.filter(w=>w.kind==='workspace'&&w.path!==r.current),missing=r.items.filter(w=>w.kind==='missing');
+  state.otherWorkspaces=r.items.filter(w=>w.kind==='workspace');
+  const example=exampleWorkspace,mine=found.filter(w=>!example(w)),examples=found.filter(example);
+  const row=w=>`<button class="row" data-open-workspace="${esc(w.path)}" data-busy="Opening ${esc(w.name)}…"><span class="row-text"><span class="row-title">${esc(w.name)}</span><span class="row-meta storage-path">${esc(w.path)}</span></span><span aria-hidden="true">→</span></button>`;
+  const current=state.business?`<div class="row workspace-current" aria-current="true"><span class="row-text"><span class="row-title">${esc(state.data.businesses.find(b=>b.id===state.business)?.name||here?.name||'This workspace')}</span><span class="row-meta">Open now</span></span><span aria-hidden="true">✓</span></div>`:'';
+  details('Your workspaces',`<form id="create-workspace-form" class="form-grid workspace-new"><label>New workspace<input name="name" required maxlength="160" autocomplete="organization" placeholder="Name it, for example Corner Cafe"></label>${newWorkspaceLocation(r.default_home)}<button class="primary">Create workspace →</button></form>
+    <section class="workspace-open"><h3>Switch to</h3><div class="card workspace-candidates">${current}${mine.map(row).join('')}</div>${mine.length?'':'<p class="small-note">Workspaces you make or open appear here.</p>'}
+    ${examples.length?`<details class="workspace-examples"><summary>Examples (${examples.length})</summary><div class="card workspace-candidates">${examples.map(row).join('')}</div></details>`:''}
+    ${r.items.filter(w=>w.kind==='attention').map(w=>`<div class="connection-guide"><strong>${esc(w.name)} · Needs attention</strong><p>${esc(w.note)}</p><button class="text-button" data-organization-help="${esc(w.path)}">Ask your AI to help →</button></div>`).join('')}
+    ${missing.length?`<details class="workspace-missing"><summary>Can’t find ${missing.length===1?'one workspace':missing.length+' workspaces'}</summary><p class="small-note">Their folders were moved, renamed or are on a drive that isn’t connected.</p>${missing.map(w=>`<p>${esc(w.name)} <button class="text-button" data-find-workspace="${esc(w.path)}">Find folder…</button></p>`).join('')}</details>`:''}</section>
+    <details class="workspace-more"><summary>More</summary>
+      <form id="open-workspace-form" class="form-grid"><label>Open a workspace from a folder<input id="open-workspace-path" name="path" required placeholder="Paste its location"></label><div class="workspace-open-actions"><button type="button" class="secondary" data-storage-browse="open-workspace-path">Browse…</button><button class="secondary">Preview →</button></div></form>${r.notes.length?'<p class="small-note">Some folders could not be checked. Choose a folder to look further.</p>':''}
+      ${state.business?`<details class="workspace-open"><summary>Move this workspace</summary><p>Copy and verify your saved work, then use the new folder. The original stays in place.</p><form id="relocate-workspace-form" class="form-grid"><label>New workspace folder<input id="relocate-workspace-path" name="path" required value="${esc(r.default_home+'/'+(state.data.businesses.find(b=>b.id===state.business)?.id||'my-workspace'))}"></label><button type="button" class="text-button" data-storage-browse="relocate-workspace-path">Choose folder…</button><button class="secondary">Copy & use this folder →</button></form><div id="relocate-progress" role="status"></div></details>`:''}
+      <div class="organization-actions"><button class="text-button" id="organize-work">Bring existing work together</button><button class="text-button" id="aura-recovery">AURA Recovery</button></div>
+    </details>`);
+  if(focusNew)$('#create-workspace-form input[name=name]')?.focus();
 }
 
 async function organizeWork() {
@@ -2699,9 +2749,28 @@ async function auraRecovery() {
   details('AURA Recovery',`<p>Original folders you moved here after combining your work. You can restore them below. Your new workspace stays where it is.</p>${r.items.filter(e=>['available','changed'].includes(e.status)).map(e=>`<div class="connection-guide"><strong>${e.kind==='preparation'?'Unfinished workspace copy':esc(e.original.split(/[\\/]/).at(-1))}</strong><p class="storage-path">${esc(e.path)}</p><p class="small-note">${e.notice?esc(e.notice):e.status==='changed'?'This folder changed after it was moved here. It won’t be removed automatically.':e.expires?'Automatic removal after '+new Date(e.expires*1000).toLocaleDateString():'Kept until you remove it.'}</p><label>Keep this original<select data-recovery-retention="${esc(e.id)}"><option value="0" ${!e.expires?'selected':''}>Until I remove it</option>${[7,30,90].map(d=>`<option value="${d}" ${e.expires&&e.days===d?'selected':''}>${d} days, then remove automatically</option>`).join('')}</select></label><div class="organization-actions"><button class="secondary" data-recovery-action="restore" data-recovery-id="${esc(e.id)}">Restore original</button><button class="text-button" data-recovery-action="remove" data-recovery-id="${esc(e.id)}">Remove permanently</button></div><button class="text-button" data-organization-help="${esc(e.path)}">Help me review this copy →</button></div>`).join('')||'<p class="muted">No originals are waiting in recovery.</p>'}`);
 }
 
+/* Made-up workspaces (AURA's example, and the sample ones kept in a Demos folder) are listed apart from real work. */
+const exampleWorkspace=w=>/[\\/]Demos[\\/]/i.test(w.path)||/\(example\)\s*$/i.test(w.name);
+/* The workspace menu lists every workspace on this computer, so switching is one choice. Examples sit apart. */
+function workspaceMenu(){
+  const here=state.data?.businesses||[],others=(state.otherWorkspaces||[]).filter(w=>w.path!==state.data?.workspace);
+  const example=exampleWorkspace;
+  const option=w=>`<option value="path:${esc(w.path)}">${esc(w.name)}</option>`,examples=others.filter(example);
+  return '<option value="" disabled>Choose a workspace</option>'+here.map(b=>`<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')
+    +others.filter(w=>!example(w)).map(option).join('')+(examples.length?`<optgroup label="Examples">${examples.map(option).join('')}</optgroup>`:'')
+    +'<optgroup label="──────"><option value="__new__">New workspace…</option><option value="__add__">Manage workspaces…</option></optgroup>';
+}
+async function loadOtherWorkspaces(){
+  state.otherWorkspaces=[];
+  try{const r=await api('/api/workspaces');state.otherWorkspaces=r.items.filter(w=>w.kind==='workspace');}catch{return;}  // the menu still offers this workspace and Manage
+  const menu=workspaceMenu();for(const id of ['#business','#setup-workspace-select']){const select=$(id);if(!select||select.matches(':focus'))continue;const value=select.value;select.innerHTML=menu;select.value=value;}
+}
 async function changeWorkspace(id) {
   if(id===state.business)return;
-  if(id==='__add__'){$('#business').value=state.business;$('#setup-workspace-select').value=state.business;await addWorkspace();return;}
+  const keep=()=>{$('#business').value=state.business;$('#setup-workspace-select').value=state.business;};
+  if(id.startsWith('path:')){keep();closeMobileSidebar();state.otherWorkspaces=null;await openStoredWorkspace(id.slice(5));return;}
+  if(id==='__new__'){keep();await addWorkspace(true);return;}
+  if(id==='__add__'){keep();await addWorkspace();return;}
   if(id==='__share__'){$('#business').value=state.business;$('#setup-workspace-select').value=state.business;closeMobileSidebar();await openSharing();return;}
   rememberChatDraft();detachChatView();
   $('#request').value='';
@@ -2816,7 +2885,10 @@ $('#project-editor-form').addEventListener('submit',event=>{
       const result=await api('/api/projects',{business:state.business,action:edit.name?'edit':'create',name:edit.name||name,new_name:name,folder:form.elements.folder.value,revision:(state.projects||[]).find(p=>p.name===edit.name)?.revision,context_refs:$('#project-context')?._references?.()||[]});
       if(edit.scope!==projectScope())return;state.projects=result.projects;
       if(edit.name){if(state.chatMeta?.project===edit.name)state.chatMeta.project=name;if(state.newChatProject===edit.name)state.newChatProject=name;}
-      $('#project-editor').close();if(edit.picker)await assignProject(name,edit.picker);else{renderProjectTrigger();state.sidebarSignature='';await renderShell();}
+      $('#project-editor').close();if(edit.picker)await assignProject(name,edit.picker);else{
+        // A project just made is where the next new chat goes, so the chat box shows it.
+        if(!edit.name&&!state.chatMeta){state.newChatProject=name;toast(`“${name}” created. Your next chat goes into it.`);}
+        renderProjectTrigger();state.sidebarSignature='';await renderShell();}
       rememberChatDraft();
     }finally{button.disabled=false;}
   });
@@ -2947,10 +3019,10 @@ async function submitRequest(text, scheduleId=null, organizationId=state.pending
   if(!state.business||!state.hydrated||state.navigating||state.organizationWorking||state.starting||state.goalSetting||state.stopping||state.settling||state.needsCheck||state.connectionInterrupted)return;
   if(state.chatMeta?.workspace&&!sameWorkspace(state.chatMeta.workspace,state.data?.workspace)){chatControls();$('#chat-location-note')?.scrollIntoView({block:'nearest'});return;}
   if(state.busy){await stopRequest();return;}
-  if(!text.trim()){if(!state.data.connection.connected&&state.data.connection.mode!=='copy'){openConnection(true);return;}$('#request').focus();return;}  // Connect AI always connects
+  if(!text.trim()){if(!state.data.connection.connected&&state.data.connection.mode!=='copy'){openConnection(true,'connect');return;}$('#request').focus();return;}  // Connect AI always connects
   if(!scheduleId&&!organizationId&&await limitGate(text))return;
   const connection=composerConnection();
-  if(!state.data.connection.connected&&state.data.connection.mode!=='copy'){$('#request').value=text;openConnection(true);return;}
+  if(!state.data.connection.connected&&state.data.connection.mode!=='copy'){$('#request').value=text;openConnection(true,'connect');return;}  // straight to connecting, not the welcome again
   if(nativeConnection(connection.kind)&&!connection.model){openConnection(true);return;}
   if(!state.data.connection.connected){
     const request=await api('/api/request',{business:state.business,text,history:state.chat,files:state.selectedFiles||[],references:state.contextReferences||[],goal_id:state.chatMeta?.goal_id||state.draftGoalId||'',schedule_id:scheduleId,organization_id:organizationId});
@@ -3017,7 +3089,7 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(button.id==='home-open')await goHome();
   if(button.id==='chats'||button.id==='chat-list-back')await showChats(button.id==='chat-list-back'&&!!state.chatArchiveView);
   if(button.hasAttribute('data-chat-archive-view'))await showChats(button.dataset.chatArchiveView==='true');
-  if(button.dataset.archiveChat){const business=state.business,root=state.data.workspace,id=button.dataset.archiveChat,archived=button.dataset.archived==='true';button.disabled=true;try{await api('/api/chats/archive',{business,id,archived});if(business!==state.business||root!==state.data.workspace)return;if(archived&&state.chatMeta?.id===id)await newShellChat();await renderShell();await showChats(archived);notice(archived?'Chat archived. Find it under All → Archived.':'Chat restored to Recent chats.');}finally{if(button.isConnected)button.disabled=false;}}
+  if(button.dataset.archiveChat){const business=state.business,root=state.data.workspace,id=button.dataset.archiveChat,archived=button.dataset.archived==='true';button.disabled=true;try{await api('/api/chats/archive',{business,id,archived});if(business!==state.business||root!==state.data.workspace)return;if(archived&&state.chatMeta?.id===id)await newShellChat();await renderShell();await showChats(archived);toast(archived?'Chat archived. All chats → Archived has it.':'Chat restored to Recent chats.',archived?async()=>{if(business!==state.business||root!==state.data.workspace)return;await api('/api/chats/archive',{business,id,archived:false});await renderShell();}:null);}finally{if(button.isConnected)button.disabled=false;}}
   if(button.dataset.editChat)await showChatDetails(button.dataset.editChat);
   if(button.dataset.continueChat)await openContinue(button.dataset.continueChat,button.dataset.continueApp||'');
   if(button.dataset.terminalChat){if($('#detail').open)$('#detail').close();await continueInTerminal(button.dataset.terminalChat);}
@@ -3262,7 +3334,7 @@ document.addEventListener('submit',event=>{
         try{await api('/api/workspaces/create',Object.fromEntries(data));}
         finally{if(submit?.isConnected){submit.disabled=false;submit.textContent=label;}}
         for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
-        state.business='';state.hydrated=false;state.chat=[];state.chatMeta=null;state.newAssistantId=null;state.newAssistantName='';state.catalog=null;state.library=[];state.setupPrompted=new Set();
+        state.business='';state.hydrated=false;state.chat=[];state.chatMeta=null;state.newAssistantId=null;state.newAssistantName='';state.catalog=null;state.library=[];state.setupPrompted=new Set();state.otherWorkspaces=null;
         await refresh();notice('Workspace saved in '+state.data.workspace);return;
       }
       if(form.getAttribute('id')==='relocate-workspace-form') {
@@ -3639,6 +3711,13 @@ function recordShellRoute(replace=false){
   history[replace||!history.state?.aura?'replaceState':'pushState'](value,'',url);
 }
 window.addEventListener('popstate',event=>attempt(async()=>{
+  if(state.ignorePanelPop){state.ignorePanelPop=false;return;}
+  const panel=$('#detail');
+  if(panel.open&&anchoredSurface?.dialog!==panel&&(panel.matches(':modal')||state.panelSteps.length)){
+    const above=[...document.querySelectorAll('dialog[open]')].filter(x=>x!==panel&&x.matches(':modal')).at(-1);  // e.g. quick setup opened from Settings
+    if(above)above.close();else if(!panelBack()){panel.close();return;}
+    history.pushState({...(history.state||{}),panel:true},'',location.href);return;
+  }
   if(state.view==='aura'&&window.auraView?.popped?.())return;  // a step back inside the world, not a page change
   const r=event.state;if(!r?.aura)return;shellRestoring=true;
   try{
@@ -3719,7 +3798,10 @@ async function addNativeChat(initialKind='',initialId=''){
   if(initialKind)$('#native-chat-kind').value=initialKind;
   let ticket=0,preview=null;
   const current=()=>scope===JSON.stringify([state.data.workspace,state.business])&&!!$('#native-chat-recent');
-  const load=async()=>{const mine=++ticket;preview=null;$('#native-chat-preview').replaceChildren();$('#native-chat-recent').textContent='Finding recent conversations…';try{const kind=$('#native-chat-kind').value,r=await api('/api/chats/native?business='+encodeURIComponent(state.business)+'&kind='+kind);if(!current()||mine!==ticket||r.workspace!==state.data.workspace)return;$('#native-chat-recent').innerHTML=r.items.map(c=>`<button class="search-result" data-native-id="${esc(c.native_id)}"><span>${esc(c.title)}</span><small>${esc(c.description||c.native_workspace||'Conversation')}</small></button>`).join('')+(r.note?`<p class="small-note">${esc(r.note)}</p>`:'');}catch(e){if(current()&&mine===ticket)$('#native-chat-recent').textContent=humanError(e);}};
+  const load=async()=>{const mine=++ticket;preview=null;$('#native-chat-preview').replaceChildren();$('#native-chat-recent').textContent='Finding recent conversations…';try{const kind=$('#native-chat-kind').value,r=await api('/api/chats/native?business='+encodeURIComponent(state.business)+'&kind='+kind);if(!current()||mine!==ticket||r.workspace!==state.data.workspace)return;const norm=p=>String(p||'').replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase(),here=norm(r.workspace),inHere=c=>!!c.native_workspace&&(norm(c.native_workspace)===here||norm(c.native_workspace).startsWith(here+'/'));
+        // Chats made in this workspace come first; others say which folder they came from.
+        const row=c=>`<button class="search-result" data-native-id="${esc(c.native_id)}"><span>${esc(c.title)}</span><small>${esc(inHere(c)||!c.native_workspace?c.description||'Conversation':'From '+c.native_workspace.split(/[\\/]/).filter(Boolean).at(-1))}</small></button>`,mineHere=r.items.filter(inHere),elsewhere=r.items.filter(c=>!inHere(c));
+        $('#native-chat-recent').innerHTML=(mineHere.length?`<h3 class="finding-heading">In this workspace</h3>${mineHere.map(row).join('')}`:'')+(elsewhere.length?`<details${mineHere.length?'':' open'}><summary>From other folders (${elsewhere.length})</summary>${elsewhere.map(row).join('')}</details>`:'')+(r.note?`<p class="small-note">${esc(r.note)}</p>`:'');}catch(e){if(current()&&mine===ticket)$('#native-chat-recent').textContent=humanError(e);}};
   const lookup=async id=>{const mine=++ticket,kind=$('#native-chat-kind').value;$('#native-chat-status').textContent='Reading saved conversation…';try{const r=await api('/api/chats/native?business='+encodeURIComponent(state.business)+'&kind='+kind+'&id='+encodeURIComponent(id));if(!current()||mine!==ticket||r.workspace!==state.data.workspace)return;preview={id,kind};$('#native-chat-status').textContent='';$('#native-chat-preview').innerHTML=`<h3>${esc(r.title)}</h3><p>${esc(r.description)}</p><p class="small-note">Project folder: ${esc(r.native_workspace)}<br>Add to: ${esc($('#active-workspace-label').textContent)}</p><details><summary>Recent messages</summary>${r.messages.map(m=>`<p><strong>${m.role==='user'?'You':'AI'}</strong><br>${esc(m.text.slice(0,1400))}</p>`).join('')}</details><button id="confirm-native-chat" class="primary">Add this chat</button>`;$('#confirm-native-chat').onclick=()=>attempt(async()=>{if(!preview||!current())return;const chosen={...preview},r=await api('/api/chats/import',{business:state.business,kind:chosen.kind,id:chosen.id,confirmed:true});if(current())await openShellChat(r.id);});}catch(e){if(current()&&mine===ticket)$('#native-chat-status').textContent=humanError(e);}};
   $('#native-chat-kind').onchange=load;$('#native-chat-recent').onclick=e=>{const b=e.target.closest('[data-native-id]');if(b)lookup(b.dataset.nativeId);};$('#native-chat-lookup').onsubmit=e=>{e.preventDefault();lookup(e.target.elements.id.value.trim());};if(initialId)await lookup(initialId);else await load();
 }
@@ -3731,7 +3813,7 @@ async function checkNativeChanges(){
   try{const r=await api('/api/chats/changes?business='+encodeURIComponent(state.business)+'&id='+encodeURIComponent(id));if(scope!==chatScope()||state.busy||!r.changed||r.workspace!==state.data.workspace)return;const top=$('#conversation').scrollTop;state.chat=r.conversation.messages;state.chatMeta=r.conversation.chat;window.auraContinuity?.acceptRecovery(r.conversation);showMessages();$('#conversation').scrollTop=top;renderShell();}catch{/* Manual refresh remains available when a host cannot report local changes. */}finally{if(state.checkingNative===scope)state.checkingNative=false;}
 }
 let shellSearchFilter='all',shellSearchLimit=50,shellSearchFavorites=false;
-const shellSearchTypes={all:'All',chats:'Chats',files:'Files',records:'Memory',library:'Library'};
+const shellSearchTypes={all:'All',chats:'Chats',files:'Files',records:'Knowledge',library:'Library'};
 function rememberSearchResult(button){
   if(!$('#search-dialog').open)return;
   const attr=['data-search-file','data-search-record','data-search-library'].find(a=>button.hasAttribute(a));
@@ -3811,22 +3893,26 @@ function paintShellSearch(){
   const q=$('#shell-search').value.trim().toLowerCase(),terms=q.split(/\s+/).filter(Boolean),source=shellSearchData,items=source.items;
   const favorites=libraryPrefs().favorites;
   const libraryHits=q?new Map(searchLibrary(source.library.filter(libraryGuidance),q).map((item,index)=>[item.key||item.id,index])):null;
-  const matches=items.filter(i=>(i.type==='library'?(!q||libraryHits.has(i.id)):terms.every(term=>i.match.includes(term)))&&(!shellSearchFavorites||i.favoriteKeys?.some(k=>favorites.includes(k))));
+  // Before typing, show your own recent things; the whole Library joins once you type, pick Library, or show favorites.
+  const browsing=!q&&shellSearchFilter!=='library'&&!shellSearchFavorites;
+  const matches=items.filter(i=>(i.type==='library'?(q?libraryHits.has(i.id):!browsing):terms.every(term=>i.match.includes(term)))&&(!shellSearchFavorites||i.favoriteKeys?.some(k=>favorites.includes(k))));
+  if(!q)matches.sort((a,b)=>b.at-a.at);
   const rank=i=>{const title=i.titleLower;return q&&title===q?0:q&&title.startsWith(q)?1:q&&terms.every(t=>title.includes(t))?2:3;};
   if(q)matches.sort((a,b)=>rank(a)-rank(b)||b.at-a.at||a.type.localeCompare(b.type)||(a.type==='library'?libraryHits.get(a.id)-libraryHits.get(b.id):0)||a.titleLower.localeCompare(b.titleLower));
   const filtered=matches.filter(i=>shellSearchFilter==='all'||i.type===shellSearchFilter);
-  $('#shell-search-filters').innerHTML=Object.entries(shellSearchTypes).map(([type,label])=>`<button type="button" data-search-filter="${type}" aria-pressed="${type===shellSearchFilter}">${label}<span>${type==='all'?matches.length:matches.filter(i=>i.type===type).length}</span></button>`).join('')+`<button type="button" data-search-favorites aria-label="Show favorites only" aria-pressed="${shellSearchFavorites}">★ Favorites</button>`;
+  $('#shell-search-filters').innerHTML=Object.entries(shellSearchTypes).map(([type,label])=>`<button type="button" data-search-filter="${type}" aria-pressed="${type===shellSearchFilter}">${label}<span>${type==='all'?matches.length:(browsing&&type==='library'?items:matches).filter(i=>i.type===type).length}</span></button>`).join('')+`<button type="button" data-search-favorites aria-label="Show favorites only" aria-pressed="${shellSearchFavorites}">★ Favorites</button>`;
   $('#shell-search-results').innerHTML=filtered.slice(0,shellSearchLimit).map(i=>`<li><button class="search-result" ${i.attr}="${esc(i.id)}"><span class="search-result-copy"><strong>${esc(i.title)}</strong>${i.description?`<small>${esc(i.description)}</small>`:''}</span><span class="search-result-meta"><span class="search-result-type">${i.label}</span>${i.at?`<time datetime="${new Date(i.at*1000).toISOString()}" title="${esc(new Date(i.at*1000).toLocaleString())}">${esc(searchDate(i.at))}</time>`:''}</span></button></li>`).join('')||`<li>${empty(q?'No matching '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+'.':'No '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+' here yet.',q?'Try another word or choose a different filter.':'')}</li>`;
   if(typeof paintShellCommands==='function')paintShellCommands(q);
   const shown=Math.min(filtered.length,shellSearchLimit);
   $('#shell-search-more').hidden=shown===filtered.length;$('#shell-search-more').textContent='Show more results';
-  $('#shell-search-status').textContent=`${shown<filtered.length?shown+' of ':''}${filtered.length} result${filtered.length===1?'':'s'}${source.unavailable.length?' · Couldn’t search '+source.unavailable.join(', ')+'. Close and reopen search to try again.':''}`;
+  const unavailable=source.unavailable.length?' · Couldn’t search '+source.unavailable.join(', ')+'. Close and reopen search to try again.':'';
+  $('#shell-search-status').textContent=(browsing?(filtered.length?'Recent in this workspace. Type to search everything, including the Library.':'Type to search your chats, files, knowledge and the Library.'):`${shown<filtered.length?shown+' of ':''}${filtered.length} result${filtered.length===1?'':'s'}`)+unavailable;
 }
 // A deliberately small Markdown renderer: all content is escaped before markup.
 function chatMarkdown(value){
   const code=[];let text=String(value||'').replace(/```([^\n`]*)\n([\s\S]*?)```/g,(_,lang,body)=>{const i=code.push(`<pre><code>${esc(body.replace(/\n$/,''))}</code></pre>`)-1;return '\n\nAURACODEBLOCK'+i+'\n\n';});
   function inline(input){let s=esc(input);s=s.replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\*([^*\n]+)\*/g,'<em>$1</em>');return s.replace(/\[([^\]]+)\]\(([^\s)]+)\)/g,(_,label,url)=>{if(/^https?:\/\//i.test(url))return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;if(/^(javascript|data|vbscript):/i.test(url))return label;return `<button class="text-button" data-reply-file="${url}">${label}</button>`;});}
-  return text.split(/\n\s*\n/).map(block=>{if(/^AURACODEBLOCK\d+$/.test(block.trim()))return code[Number(block.trim().replace('AURACODEBLOCK',''))]||'';const lines=block.split('\n');if(lines.every(l=>/^[-*] /.test(l)))return '<ul>'+lines.map(l=>'<li>'+inline(l.slice(2))+'</li>').join('')+'</ul>';if(lines.every(l=>/^\d+\. /.test(l)))return '<ol>'+lines.map(l=>'<li>'+inline(l.replace(/^\d+\. /,''))+'</li>').join('')+'</ol>';return lines.map(l=>{const h=l.match(/^(#{1,4}) (.*)/);return h?`<h${Math.min(3,h[1].length+1)}>${inline(h[2])}</h${Math.min(3,h[1].length+1)}>`:inline(l);}).join('<br>');}).map(b=>/^<(pre|ul|ol|h[23])/.test(b)?b:'<p>'+b+'</p>').join('');
+  return text.split(/\n\s*\n/).map(block=>{if(/^AURACODEBLOCK\d+$/.test(block.trim()))return code[Number(block.trim().replace('AURACODEBLOCK',''))]||'';const lines=block.split('\n');if(lines.length>1&&lines.every(l=>/^\s*\|.*\|\s*$/.test(l))&&/^\s*\|(\s*:?-{3,}:?\s*\|)+\s*$/.test(lines[1])){const cells=l=>l.trim().slice(1,-1).split('|').map(c=>c.trim());return '<div class="table-scroll"><table><thead><tr>'+cells(lines[0]).map(c=>'<th>'+inline(c)+'</th>').join('')+'</tr></thead><tbody>'+lines.slice(2).map(l=>'<tr>'+cells(l).map(c=>'<td>'+inline(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';}if(lines.every(l=>/^[-*] /.test(l)))return '<ul>'+lines.map(l=>'<li>'+inline(l.slice(2))+'</li>').join('')+'</ul>';if(lines.every(l=>/^\d+\. /.test(l)))return '<ol>'+lines.map(l=>'<li>'+inline(l.replace(/^\d+\. /,''))+'</li>').join('')+'</ol>';return lines.map(l=>{const h=l.match(/^(#{1,4}) (.*)/);return h?`<h${Math.min(3,h[1].length+1)}>${inline(h[2])}</h${Math.min(3,h[1].length+1)}>`:inline(l);}).join('<br>');}).map(b=>/^<(pre|ul|ol|h[23]|div)/.test(b)?b:'<p>'+b+'</p>').join('');
 }
 document.addEventListener('click',event=>{
   const b=event.target.closest('button');if(!b)return;
@@ -3878,7 +3964,7 @@ document.addEventListener('keydown',event=>{
   if((event.ctrlKey||event.metaKey)&&event.key===','){event.preventDefault();openSettings();}
   if(event.key==='Escape'){
     if(event.defaultPrevented)return;
-    if(document.querySelector('dialog:modal')){event.preventDefault();const top=document.activeElement?.closest('dialog:modal')||[...document.querySelectorAll('dialog:modal')].at(-1);top.close();return;}
+    if(document.querySelector('dialog:modal')){event.preventDefault();const top=document.activeElement?.closest('dialog:modal')||[...document.querySelectorAll('dialog:modal')].at(-1);if(top===$('#detail')&&state.panelSteps.length)panelBack();else top.close();return;}  // in the side panel, Escape is one step back
     if(document.body.classList.contains('sidebar-mobile-open')){event.preventDefault();closeMobileSidebar();return;}
     const open=[...document.querySelectorAll('dialog[open]')].filter(d=>!d.matches(':modal')&&d.id!=='section-dialog'&&d.dataset.mode!=='page').sort((a,b)=>Number(b.dataset.opened||0)-Number(a.dataset.opened||0));if(open[0]){event.preventDefault();open[0].close();recordShellRoute();renderShell();}
   }
@@ -3994,14 +4080,22 @@ async function loadChatModelOptions(refresh=false){
     const nativeRows=!draft.target&&state.chatMeta?(state.chatMeta.native_config||[]).filter(r=>r.type==='select'&&!['model','mode','thought_level'].includes(r.category)):[];
     const nativeOptions=rows=>rows.flatMap(r=>r.options?nativeOptions(r.options):[r]);
     const moreSettings=nativeRows.length?`<details class="native-settings"><summary>More settings</summary>${nativeRows.map(r=>`<label>${esc(r.name||r.id)}<select aria-label="${esc(r.name||r.id)}" data-native-setting="${esc(r.id)}">${nativeOptions(r.options||[]).map(o=>`<option value="${esc(o.value)}" ${o.value===(state.chatMeta.native_settings?.[r.id]??r.currentValue)?'selected':''}>${esc(o.name||o.value)}</option>`).join('')}</select></label>`).join('')}</details>`:'';
-    $('#chat-model-options').innerHTML=`<label class="sr-only" for="chat-model-search">Find a model</label><input id="chat-model-search" type="search" placeholder="Search all models…"><p id="chat-model-list-label" class="small-note" role="status"></p><div id="chat-model-list" role="list" aria-label="Available models"></div><button class="text-button" id="chat-model-more" hidden>Show more models</button><p id="chat-model-selection" class="chat-model-selection"></p>${moreSettings}<div class="chat-model-bottom"><div id="chat-model-effort"></div><div class="inline-actions"><button class="text-button" data-close="chat-model-dialog">Cancel</button><button class="primary" id="save-chat-model">${draft.target?'Use model':'Use for this chat'}</button></div></div>`;
+    $('#chat-model-options').innerHTML=`<label class="sr-only" for="chat-model-search">Find a model</label><input id="chat-model-search" type="search" placeholder="Search all models…">${providerSignIn(kind)}<p id="chat-model-list-label" class="small-note" role="status"></p><div id="chat-model-list" role="list" aria-label="Available models"></div><button class="text-button" id="chat-model-more" hidden>Show more models</button><p id="chat-model-selection" class="chat-model-selection"></p>${moreSettings}<div class="chat-model-bottom"><div id="chat-model-effort"></div><div class="inline-actions"><button class="text-button" data-close="chat-model-dialog">Cancel</button><button class="primary" id="save-chat-model">${draft.target?'Use model':'Use for this chat'}</button></div></div>`;
     paintChatModels();if(options.models.some(m=>m.id===draft.model))await loadChatModelEfforts();else{$('#chat-model-effort').innerHTML='<p class="small-note">'+(draft.target?'Choose an available model here, or keep the native model or role entered in the form.':'The current model is not available in this app’s list. Choose a model for your next message.')+'</p>';$('#save-chat-model').disabled=true;}
   }catch(e){if(request!==state.chatModelRequest||kind!==draft.kind||ticket!==chatModelTicket||draft!==state.chatModelDraft||!$('#chat-model-dialog').open||draft.scope!==chatScope()||(draft.target?.current&&!draft.target.current()))return;if($('#chat-model-options'))$('#chat-model-options').innerHTML=`<p class="error">${esc(humanError(e))}</p><button class="secondary" id="chat-model-retry">Try again</button>`;}
 }
+/* Apps that sign in to model providers themselves (OMP, Pi) get more models after their own sign-in, so the picker says how. */
+function providerSignIn(kind){
+  const run={omp:'omp-login',pi:'pi-login'}[kind];if(!run)return '';
+  return `<p class="small-note provider-sign-in">Want Claude, ChatGPT or other models here? Sign in to them in ${esc(appName(kind))}. <button type="button" class="text-button" data-terminal-run="${run}">Sign in…</button> <button type="button" class="text-button" id="chat-model-refresh">Refresh list</button></p>`;
+}
+document.addEventListener('click',event=>{if(event.target.closest('#chat-model-refresh'))attempt(()=>loadChatModelOptions(true));});
 function paintChatModels(){
   const draft=state.chatModelDraft,q=($('#chat-model-search')?.value||'').trim().toLowerCase(),terms=q.split(/\s+/).filter(Boolean),favorites=new Set(modelPicker().favorites);
-  const models=state.chatModelOptions.models.filter(m=>q?terms.every(term=>(m.name+' '+m.id+' '+m.provider).toLowerCase().includes(term)):favorites.has(m.favorite_id));
-  $('#chat-model-list-label').textContent=q?`${models.length} matching model${models.length===1?'':'s'} · All models`:`Favorites · ${models.length} available in ${appName(draft.kind)}`;
+  // With no favorites yet, show what the app offers rather than an empty list.
+  const starred=state.chatModelOptions.models.some(m=>favorites.has(m.favorite_id));
+  const models=state.chatModelOptions.models.filter(m=>q?terms.every(term=>(m.name+' '+m.id+' '+m.provider).toLowerCase().includes(term)):!starred||favorites.has(m.favorite_id));
+  $('#chat-model-list-label').textContent=q?`${models.length} matching model${models.length===1?'':'s'} · All models`:starred?`Favorites · ${models.length} available in ${appName(draft.kind)}`:`${models.length} model${models.length===1?'':'s'} in ${appName(draft.kind)} · star the ones you use`;
   $('#chat-model-list').innerHTML=models.slice(0,state.chatModelLimit||60).map(m=>{const favorite=favorites.has(m.favorite_id);return `<div class="chat-model-result"><button type="button" class="chat-model-row" data-chat-model="${esc(m.id)}" aria-pressed="${m.id===draft.model}"><span><strong>${esc(m.name||m.id)}</strong>${m.name!==m.id?`<small>${esc(m.id)}</small>`:''}</span><span aria-hidden="true">${m.id===draft.model?'✓':''}</span></button><button type="button" class="chat-model-star" data-favorite="${esc(m.favorite_id)}" aria-label="${favorite?'Unfavorite':'Favorite'} ${esc(m.name||m.id)}" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}).join('')||`<p class="small-note chat-model-empty">${q?'No matching models. Try another name.':'Search all models and star the ones you use. Favorites are shared with AI settings and your other chats.'}</p>`;
   $('#chat-model-more').hidden=models.length<=(state.chatModelLimit||60);
   const chosen=state.chatModelOptions.models.find(m=>m.id===draft.model);

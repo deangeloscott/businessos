@@ -23,7 +23,8 @@ context.api=async()=>chats;context.cachedApi=async path=>path.startsWith('/api/f
   await context.openShellSearch();
   assert(!node('#shell-search-results').innerHTML.includes('Hidden'));
   assert(node('#shell-search-results').innerHTML.indexOf('data-search-file=')<node('#shell-search-results').innerHTML.indexOf('data-chat='),'Empty search uses dates across types');
-  assert.match(node('#shell-search-status').textContent,/50 of 82 results/);
+  assert.match(node('#shell-search-status').textContent,/^Recent in this workspace/,'Before typing, Search shows your own recent things');
+  assert.doesNotMatch(node('#shell-search-results').innerHTML,/data-search-library=/,'The Library joins once you type');
   assert.doesNotMatch(node('#shell-search-results').innerHTML,/Asset.json|See all matching|Opaque plugin|Opaque tool/);
   node('#shell-search').value='Customer guide';context.paintShellSearch();
   const mixed=node('#shell-search-results').innerHTML;
@@ -44,7 +45,7 @@ context.api=async()=>chats;context.cachedApi=async path=>path.startsWith('/api/f
   assert.match(node('#shell-search-status').textContent,/^2 results$/,'Back preserves the favorites filter');
   node('#shell-search').value='Customer';context.rememberSearchResult(picked);node('#search-dialog').close();context.backToSearchResults();assert.equal(node('#shell-search').value,'Customer');
   context.cachedApi=async path=>{if(path==='/api/library')throw Error('unavailable');return files;};
-  await context.openShellSearch();assert.match(node('#shell-search-status').textContent,/3 results · Couldn’t search Library/);
+  await context.openShellSearch();assert.match(node('#shell-search-status').textContent,/Recent in this workspace.* · Couldn’t search Library/);
   assert.match(node('#shell-search-results').innerHTML,/data-chat="chat"/);
   let resolveChats;context.api=()=>new Promise(resolve=>resolveChats=resolve);
   const stale=context.openShellSearch();context.state.business='other';node('#shell-search-results').innerHTML='Other workspace';resolveChats(chats);await stale;

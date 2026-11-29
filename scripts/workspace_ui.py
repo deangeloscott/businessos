@@ -107,6 +107,8 @@ def records(bid, include_archived=False):
             bos=ext.get('businessos') if isinstance(ext.get('businessos'),dict) else {}
             evidence=ext.get('businessos_evidence') if isinstance(ext.get('businessos_evidence'),dict) else {}
             display=bos.get('display_name') or evidence.get('title')
+            if obj.get('source_type') == 'organization_initialization_input':
+                display = 'The name you gave this workspace'  # its reference is a note for models, not a title
             title = display if isinstance(display,str) and display else (Path(reference).name if '/' in reference and not reference.startswith('http') else reference)
         rows.append({'ref': obj['id'], 'type': obj['object_type'],
                      'title': title,
@@ -310,7 +312,8 @@ def library():
     workflows_by_id={r['id']:r for r in out if r.get('id')}
     for row in installed_playbooks():
         out.append({'title':row['title'],'id':row['id'],'kind':'Workflow','subtype':'Playbook','area':row['owner_system'],
-                    'description':row['summary'],'discovery_terms':row['discovery_terms'],'guidance':'# '+row['title']+'\n\n'+row['summary']+'\n\nExample request: '+row['example']+
+                    'description':row['summary'],'example':row['example'],  # people recognise a job by what they'd ask for
+                    'discovery_terms':row['discovery_terms'],'guidance':'# '+row['title']+'\n\n'+row['summary']+'\n\nExample request: '+row['example']+
                     ('\n\nStart with workflow '+row['entry_workflow']+' when useful.' if row.get('entry_workflow') and not row.get('routes') else ''),
                     'key':'workflow:playbook:'+row['id'],
                     'routes':[{'title':label,'key':'workflow:'+workflows_by_id[wid]['path']} for label,wid in row.get('routes',[]) if wid in workflows_by_id],
@@ -907,7 +910,7 @@ class Workspace:
                         verified = options.get('signed_in') is True
                     verified = workspace_agents.check_signin(command, kind, model, workspace_root(), self.agent_environment(choice)) is True or verified
                 row.update(status='ready' if verified else 'unchecked',
-                           detail='Sign-in confirmed.' if verified else 'App found. Try a request to confirm access.')
+                           detail='Signed in and ready.' if verified else 'Installed. Your first message confirms the sign-in.')
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 reason = setup_error(str(exc))
                 row.update(status='error', detail=reason, signin_required=reason==SETUP_ERRORS['signin'])
@@ -1889,9 +1892,9 @@ class Workspace:
             if workspace_updates.launch_target(root)==PRODUCT_ROOT.resolve():return root
         return PRODUCT_ROOT
 
-    def notify(self, bid, chat_id, title, kind='limit', task_id=None, goal_id=None, collection_id=None, item_title=None, item_id=None):
+    def notify(self, bid, chat_id, title, kind='limit', task_id=None, goal_id=None, collection_id=None, item_title=None, item_id=None, due_at=None):
         """A bell notification for something that happened while the user may not be looking."""
-        refs={k:v for k,v in {'task_id':task_id,'goal_id':goal_id,'collection_id':collection_id,'item_title':item_title,'item_id':item_id}.items() if v}
+        refs={k:v for k,v in {'task_id':task_id,'goal_id':goal_id,'collection_id':collection_id,'item_title':item_title,'item_id':item_id,'due_at':due_at}.items() if v}
         with self.lock:
             self.preferences['notification_items']=[*self.preferences['notification_items'],{'id':new_id(12),'business_id':bid,'chat_id':chat_id,
                 'kind':kind,'agent':'AURA','title':title,'status':'complete','at':time.time(),'read':False,'delivered':False,**refs}][-50:]
@@ -2141,8 +2144,8 @@ class Workspace:
                     seen=self.preferences.setdefault('deadlines_seen',[])
                     if key in seen:continue
                     self.preferences['deadlines_seen']=[*seen,key][-300:]
-                due=workspace_collections.timestamp(d['due']).astimezone().strftime('%b %d, %Y')
-                self.notify(folder.name,None,f"“{d['title']}” is due {due} ({d['collection']}).",kind='deadline',collection_id=d['collection_id'],item_title=d['title'],item_id=d['item_id'])
+                when=workspace_collections.timestamp(d['due']);due=when.astimezone().strftime('%b %d, %Y')
+                self.notify(folder.name,None,f"“{d['title']}” is due {due} ({d['collection']}).",kind='deadline',collection_id=d['collection_id'],item_title=d['title'],item_id=d['item_id'],due_at=when.timestamp())
 
     def check_collection_changes(self):
         """Ring the bell once for each watch run that found material changes. Routine checks stay quiet.
@@ -4215,7 +4218,7 @@ def main():
                                 continue
                             if workspace_root().resolve().is_relative_to(PRODUCT_ROOT.resolve()):
                                 updater.cancel_pending()
-                                updater.status, updater.message = 'error', 'Move your workspace outside the app folder before updating. Use Add or open a workspace.'
+                                updater.status, updater.message = 'error', 'Move your workspace outside the app folder before updating. Use Settings → Your workspaces.'
                                 continue
                             updater.phase('restarting', 'Restarting AURA…')
                             app.update_restart = True

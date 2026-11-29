@@ -146,6 +146,8 @@ def efforts(command, kind, cwd, env, model, profile=None):
 
 def check_signin(command, kind, model, cwd, env):
     """Use a native credential check where one is exposed; never send a prompt."""
+    if kind in {'claude', 'codex'}:
+        return _own_signin_status(command, kind, cwd, env)
     if kind != 'pi':
         return
     provider = model.split('/', 1)[0]
@@ -169,6 +171,31 @@ def check_signin(command, kind, model, cwd, env):
     if result.returncode or status != 'ready':
         raise ValueError('Your AI app needs you to sign in. Open it, sign in, and try again.')
     return True
+
+
+def _own_signin_status(command, kind, cwd, env):
+    """Claude Code (`claude auth status`) and Codex (`codex login status`) report their own sign-in without a request.
+    True when signed in; raises the sign-in message when the app says it isn't; None when the app can't say
+    (an older version without the command), so AURA falls back to checking on the first request."""
+    flags = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
+    argv = [*base_command(command), *(['auth', 'status', '--json'] if kind == 'claude' else ['login', 'status'])]
+    try:
+        result = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                encoding='utf-8', errors='replace', timeout=20, **flags)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if kind == 'claude':
+        try:
+            signed_in = json.loads(result.stdout).get('loggedIn')
+        except (ValueError, AttributeError):
+            return None
+    else:
+        text = result.stdout + result.stderr
+        signed_in = True if re.search(r'\blogged in\b', text, re.I) and not re.search(r'\bnot logged in\b', text, re.I) else \
+            False if re.search(r'\bnot logged in\b', text, re.I) else None
+    if signed_in is False:
+        raise ValueError('Your AI app needs you to sign in. Open it, sign in, and try again.')
+    return True if signed_in else None
 
 
 def check_transport(command, kind, cwd, env):

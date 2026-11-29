@@ -202,7 +202,7 @@ def build(target, output, cache, base_dir=None):
                           'macOS may require approving the downloaded launcher in Privacy & Security. '
                           'This release is not notarized; AURA does not disable OS protections.\n\n'
                           'Your business files remain editable and usable in other apps. New UI workspaces use Documents/AURA Workspaces by default. '
-                          'A newer AURA download reuses your selected workspace. Add or open a workspace can find older saved work and preview it first. '
+                          'A newer AURA download reuses your selected workspace. Settings → Your workspaces can find older saved work and open it. '
                           'Back up or restore includes a file preview and an option to include linked files. '
                           'Keep your existing business data when upgrading; application files and account sign-ins remain separate.\n\n---\n\n'
                           +readme.read_text(encoding='utf-8'),encoding='utf-8')

@@ -91,7 +91,7 @@ window.auraHQ=(()=>{
   function head(s){
     const b=s.business;
     const example=b.example?`<p class="hq-example"><span class="source-chip review">Example business</span> Everything here is made up, so you can look around freely. ${window.auraExample.origin()?'<button type="button" class="text-button" data-example-return>Return to my workspace</button>':'Choose your own workspace from the list at the top left.'}</p>`:'';
-    return `<div class="hq-head">${aura(s)}<div class="hq-identity"><h1>${esc(b.name)}</h1>${b.description?`<p class="hq-description">${esc(b.description)}</p>`:'<p class="hq-description"><button type="button" class="text-button" data-action="edit-business">Say what your business does</button> to get suggestions that fit.</p>'}</div></div>${example}`;
+    return `<div class="hq-head">${aura(s)}<div class="hq-identity"><h1>${esc(b.name)}</h1>${b.description?`<p class="hq-description">${esc(b.description)}</p>`:'<p class="hq-description"><button type="button" class="text-button" data-action="edit-business">Say what this workspace is for</button> to get suggestions that fit.</p>'}</div></div>${example}`;
   }
   /* A section is a heading and its rows: no box around it. Needs you is the one tinted section. */
   const section=(title,body,extra='',cls='')=>`<section class="hq-section ${cls}"><div class="hq-section-head"><h2>${esc(title)}</h2>${extra}</div>${body}</section>`;
@@ -180,8 +180,11 @@ window.auraHQ=(()=>{
     findings.sort((a,b)=>priority(a.data)-priority(b.data));
     details(area.name,findings.map(r=>`<button class="row" data-hq-finding="${esc(r.ref)}" data-area="${esc(id)}"><span class="row-text"><strong>${esc(r.data.statement)}</strong><small class="row-meta">${esc(status(r.data))}</small></span></button>`).join('')+`<button class="secondary" data-prompt="${esc('Review our saved findings about '+area.name+' and recommend a next step.')}">Ask about ${esc(area.name)}</button>`);
   }
+  // A workspace whose only focus is research is about topics, not a business.
+  const researchOnly=()=>{const areas=window.auraFocus?.cached()?.areas||[];return areas.length>0&&areas.every(a=>a.id==='research');};
   function start(){
-    return `<section class="hq-section hq-start"><div><h2>Your business fills in here as you work</h2><p>What needs you, what changed, goals and findings appear here once they exist. Ask for anything above, or begin with one of these.</p></div><div class="inline-actions"><button type="button" class="secondary" data-hq-research>Research my business</button><button type="button" class="text-button" data-hq-example>See an example business</button></div></section>`;
+    const research=researchOnly();
+    return `<section class="hq-section hq-start"><div><h2>Your workspace fills in here as you work</h2><p>What needs you, what changed, goals and findings appear here once they exist. Ask for anything above, or begin with one of these.</p></div><div class="inline-actions">${research?`<button type="button" class="secondary" data-prompt="${esc('Ask me which topic or question I want to research first, then find the most important sources on it and save what you find.')}">Start researching a topic</button>`:'<button type="button" class="secondary" data-hq-research>Research my business</button>'}<button type="button" class="text-button" data-hq-example>See an example business</button></div></section>`;
   }
 
   function render(s){

@@ -463,7 +463,7 @@ def handler_for(app):
                         app.update_editing_until = time.time() + 8
                     update = app.updates.state()
                     if update['can_install'] and workspace_root().resolve().is_relative_to(PRODUCT_ROOT.resolve()):
-                        update.update(can_install=False, manual_reason='Move your workspace outside the app folder before updating. Use Add or open a workspace.')
+                        update.update(can_install=False, manual_reason='Move your workspace outside the app folder before updating. Use Settings → Your workspaces.')
                     self.send(200, update)
                 elif route == '/api/connection-check':
                     self.send(200, app.check_connections(selected(query.get('business'))))
@@ -804,7 +804,7 @@ def handler_for(app):
                         self.send(200, result)
                     elif route == '/api/updates':
                         if data.get('action') in {'install', 'rollback'} and workspace_root().resolve().is_relative_to(PRODUCT_ROOT.resolve()):
-                            raise ValueError('Move your workspace outside the app folder before updating. Use Add or open a workspace.')
+                            raise ValueError('Move your workspace outside the app folder before updating. Use Settings → Your workspaces.')
                         self.send(200, app.updates.action(data.get('action'), data.get('policy')))
                     elif route == '/api/usage/settings':
                         bid=selected(data.get('business'))

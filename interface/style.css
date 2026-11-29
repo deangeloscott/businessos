@@ -476,7 +476,7 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 
 .record-location{display:block;max-width:100%;text-align:left;padding:0;margin:0 0 20px;font:var(--text-xs)/1.6 ui-monospace,monospace;color:var(--muted);overflow-wrap:anywhere;border:0;background:transparent}.record-location:hover{color:var(--ink)}
 
-.detail-search-back{flex:none;min-height:40px;margin-right:8px;white-space:nowrap}
+.detail-search-back{flex:none;min-height:40px;margin-right:8px;white-space:nowrap;order:-1;padding-left:0}  /* the way back sits where people look for it: before the title */
 .file-card-wrap{position:relative;min-width:0}.file-card-wrap>.file-card{width:100%;height:100%;padding-right:0}
 .file-card-wrap>.file-star{position:absolute;top:8px;right:8px}
 
@@ -589,7 +589,7 @@ body.terminal-open #main{overflow-y:auto}
 
 .limit-notice{margin:8px 4px 0;color:var(--warning)}.limit-notice.error{color:var(--danger)}
 
-.usage-gauge{display:inline-grid;place-items:center;width:24px;height:24px;padding:0;border:0;background:transparent;cursor:pointer;border-radius:50%}
+.usage-gauge{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px;border:0;background:transparent;cursor:pointer;border-radius:999px}.gauge-label{font-size:var(--text-xs);color:var(--muted);font-variant-numeric:tabular-nums}  /* the number keeps the ring from reading as a loading spinner */
 .usage-gauge svg{width:18px;height:18px;transform:rotate(-90deg)}
 .usage-gauge circle{fill:none;stroke-width:2.6}
 .usage-gauge .track{stroke:var(--line)}
@@ -1628,3 +1628,8 @@ body.in-aura .world-main:not(.lens-on) .world-ask{left:auto;right:14px;transform
 #phone-chats-business{margin:0 0 .75rem 1.6rem;max-width:calc(100% - 1.6rem)}
 /* A pressed button whose work takes more than a moment (app.js busyFor). */
 button[aria-busy=true]:not(#chat-refresh){cursor:progress}button[aria-busy=true]:not(#chat-refresh)::after{content:'';display:inline-block;width:.75em;height:.75em;margin-left:.5em;border:1.5px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:-.1em;animation:refresh-turn .8s linear infinite}@media(prefers-reduced-motion:reduce){button[aria-busy=true]:not(#chat-refresh)::after{animation:none;border-right-color:currentColor;opacity:.6}}
+
+/* Tables in replies and file previews */
+.table-scroll{overflow-x:auto;margin:0 0 16px}.table-scroll table{border-collapse:collapse;font-size:var(--text-sm);line-height:1.5;min-width:100%}.table-scroll th,.table-scroll td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}.table-scroll th{color:var(--muted);font-weight:550}
+.setup-workspace[hidden],.usage-gauge[hidden]{display:none}
+.sidebar-heading .workspace-control select:focus-visible{box-shadow:0 0 0 2px var(--accent);border-radius:var(--radius-sm)}  /* keyboard users see where they are */
