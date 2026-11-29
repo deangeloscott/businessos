@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.8 Alpha — 2026-11-29
 - **Every model your AI app can use.** OMP's model list in AURA now comes from OMP's own full list (`omp models`), not its quick-switch filter, so signing OMP in to Claude, ChatGPT or any provider brings its models straight in. Narrow the list with favorites and providers in AURA, as with every app. The "Show Claude models" button and AURA's edits to OMP's filter are gone.
 - **Scheduled tasks set up in a chat no longer stop for approval.** AURA's own schedule helper runs without an approval box, like its other helpers; removing every task still asks.
 - **New scheduled tasks show their next run straight away**, and keep the app's own name for their model.
