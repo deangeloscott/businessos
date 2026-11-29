@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.7 Alpha — 2026-11-29
 - **Your shortcut stays on your AURA.** Opening a copy of AURA checked out with Git, to try a change, no longer moves the Start menu shortcut, sign-in start or scheduled tasks onto it while your own AURA folder is still there. A shortcut made after an update points at your AURA folder rather than a kept earlier version.
 - **Windows asks once, not every time.** Windows showed "Windows protected your PC" each time AURA was opened from the Start menu, because the download isn't code-signed yet. After the first approval, AURA now removes Windows' "downloaded" mark from just the files Windows checks when opening it (its Python and Open AURA), as installing an app would.
 - **Back always goes one step.** Opening something from inside the side panel keeps your place: ← at the top left, Escape or the browser's Back returns to exactly where you were (Settings → Your workspaces → Bring existing work together, and back). Every Settings page now has a way back; Startup & updates no longer changes the page's address.
