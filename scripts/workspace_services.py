@@ -23,8 +23,9 @@ import workspace_library
 CALL = re.compile(r'mcp__([A-Za-z0-9_.-]+?)__[A-Za-z0-9_]')
 CODE_CALL = re.compile(r'tools\.(mcp__[A-Za-z0-9_.-]+?__[A-Za-z0-9_]+)')  # Codex calls services from code it runs
 LOCAL = {'node_repl', 'cua_repl'}  # Codex's own local runtimes: listed in the Library as tools, not services
-APPS = {'claude': 'claude', 'Claude Code': 'claude', 'codex': 'codex', 'Codex': 'codex', 'pi': 'pi', 'Pi': 'pi',
-        'omp': 'omp', 'OMP': 'omp', 'hermes': 'hermes', 'Hermes': 'hermes'}
+import workspace_apps
+# Each app by its id or its name, as records write it; Antigravity's records are not read.
+APPS = {label: kind for kind, app in workspace_apps.APPS.items() if kind != 'antigravity' for label in (kind, app['name'])}
 RETRY = 600  # seconds before looking again for a session whose record was not found
 VERSION = 2
 
@@ -64,18 +65,7 @@ def _service(tool, configured):
 
 
 def _logs(app, ident, home):
-    if app == 'claude':
-        base = Path(os.environ.get('CLAUDE_CONFIG_DIR') or home / '.claude') / 'projects'
-        main = list(base.glob(f'*/{ident}.jsonl'))
-        return main + [p for m in main for p in (m.parent / ident / 'subagents').glob('*.jsonl')]
-    if app in {'pi', 'omp'}:
-        base = Path(os.environ.get('PI_CODING_AGENT_DIR') or home / '.pi/agent') if app == 'pi' else home / '.omp/agent'
-        return list((base / 'sessions').glob(f'*/*_{ident}.jsonl'))
-    if app == 'hermes':
-        db = Path(os.environ.get('HERMES_HOME') or home / '.hermes') / 'state.db'
-        return [db] if db.is_file() else []
-    base = Path(os.environ.get('CODEX_HOME') or home / '.codex')
-    return [*(base / 'sessions').glob(f'*/*/*/rollout-*{ident}.jsonl'), *(base / 'archived_sessions').glob(f'rollout-*{ident}.jsonl')]
+    return workspace_apps.session_logs(app, os.environ, ident, home)
 
 
 def _read(app, path, cache, ident):
@@ -196,3 +186,52 @@ def used(sessions, workspace, home=None):
         except OSError:
             pass  # counts are read again next time
     return out
+
+
+# Moved from the main Workspace class; `self` is that Workspace.
+import workspace_library
+from _common import workspace_root
+
+
+class ServiceWatch:
+    """Connected services that conversations rely on, and the ones that went missing."""
+
+    def service_problems(self,bid):
+        """Connected services this business's work relied on that its app's settings now show as turned off, or that were
+        connected there before and are gone. Connections an app keeps elsewhere (claude.ai connectors) are never flagged."""
+        import workspace_services,workspace_library
+        if not self.reads_app_records():return []
+        with self.lock:
+            chats=[c for c in self.preferences['chats'] if c['business_id']==bid and c.get('workspace',self.workspace_path)==self.workspace_path and c.get('native_id')]
+        apps={str(c['native_id']):c.get('agent') for c in chats}
+        relied={}
+        for ident,called in workspace_services.used(apps,workspace_root()).items():
+            for name in called:relied.setdefault(name,set()).add(apps[ident])
+        if not relied:return []
+        now={}
+        for app,name,disabled in workspace_library.connections(workspace_root(),workspace_library.APPS,every_folder=True):
+            key=app+':'+workspace_library.normalized(workspace_library.service_title(name));now[key]=now.get(key,True) and disabled
+        before={app+':'+workspace_library.normalized(workspace_library.service_title(name)) for app,names in workspace_services.known().items() for name in names}
+        problems=[]
+        for name,owners in sorted(relied.items()):
+            for app in sorted(a for a in owners if a):
+                key=app+':'+workspace_library.normalized(name)
+                if now.get(key) is True:problems.append({'service':name,'app':app,'problem':'off'})
+                elif key not in now and key in before:problems.append({'service':name,'app':app,'problem':'gone'})
+        return problems
+
+    def check_service_problems(self):
+        """Ring the bell once when a connected service that work relied on is turned off or gone from its app."""
+        base=workspace_root()/'instances'
+        for folder in sorted(base.iterdir()) if base.is_dir() else []:
+            bid=folder.name
+            try:problems=self.service_problems(bid)
+            except (OSError,ValueError):continue
+            for p in problems:
+                key=f"{bid}:{p['app']}:{p['service']}:{p['problem']}"
+                with self.lock:
+                    seen=self.preferences.setdefault('service_problems_seen',[])
+                    if key in seen:continue
+                    self.preferences['service_problems_seen']=[*seen,key][-200:]
+                app_name=__import__("workspace_apps").name(p['app'])
+                self.notify(bid,None,f"{p['service']} is {'turned off' if p['problem']=='off' else 'no longer connected'} in {app_name}. Work in this business relied on it.",kind='service')

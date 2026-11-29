@@ -9,7 +9,8 @@ import subprocess
 import copy
 import yaml
 
-APPS={'codex':'Codex','claude':'Claude Code','pi':'Pi','omp':'OMP','hermes':'Hermes','antigravity':'Google Antigravity'}
+from workspace_apps import APPS as _APPS
+APPS={kind:app['name'] for kind,app in _APPS.items()}
 SKIP={'.git','node_modules','__pycache__','.venv','venv','credentials','secrets'}
 
 

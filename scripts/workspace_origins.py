@@ -23,13 +23,13 @@ WINDOW_BEFORE, WINDOW_AFTER = 300, 900  # seconds around the save that a log lin
 
 
 def _claude():
-    base = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude') / 'projects'
-    return list(base.glob('*/*.jsonl')) if base.is_dir() else []
+    import workspace_apps
+    return workspace_apps.session_logs('claude')
 
 
 def _codex():
-    base = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex')
-    return [*(base / 'sessions').glob('*/*/*/rollout-*.jsonl'), *(base / 'archived_sessions').glob('rollout-*.jsonl')]
+    import workspace_apps
+    return workspace_apps.session_logs('codex')
 
 
 APPS = (('Claude Code', _claude), ('Codex', _codex))

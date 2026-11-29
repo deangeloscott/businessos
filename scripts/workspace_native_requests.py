@@ -203,11 +203,14 @@ def codex_request(event,execution,send,update=lambda **v:None):
 
 # AURA's own helpers run without an approval box (a person's choice for ease of use), except the ones that remove
 # records, set up or move a workspace, share outside it, or build AURA itself: those ask as usual. AURA's internal
-# workspace_* modules are not helpers, apart from the two the AI is told to use.
+# workspace_* modules are not helpers, apart from the ones the AI is told to use (AI_HELPERS).
 ASK_FIRST={'forget','archive_history','setup','init_business','configure_workspace','migrate_workspace','open_aura',
            'configure_innovation_sharing','prepare_innovation_package','export_innovation_package','import_innovation_package',
            'build_innovation_exchange_index','generate_playbooks','generate_registry','package_edition','package_release',
            'package_runtime','validate_runtime_bundle'}
+# The workspace_* modules AURA's guidance tells the AI to run itself: reading context and the summary, and setting up or
+# changing scheduled tasks on the computer's own scheduler when the person asks for one in a chat.
+AI_HELPERS={'workspace_context','workspace_summary','workspace_os_schedules'}
 _PYTHON=re.compile(r'(?i)^(?:python(?:3(?:\.\d+)?)?|py)(?:\.exe)?$')
 _SHELLS={'bash':'posix','sh':'posix','zsh':'posix','pwsh':'powershell','powershell':'powershell'}
 
@@ -278,7 +281,8 @@ def aura_helper(command,cwd,shell='posix'):
         if not rest:return False
         script=place(rest[0]);name=script.stem
         if script.parent!=scripts or script.suffix!='.py' or not script.is_file() or name in ASK_FIRST:return False
-        if name.startswith('_') or name.startswith('workspace_') and name not in {'workspace_context','workspace_summary'}:return False
+        if name.startswith('_') or name.startswith('workspace_') and name not in AI_HELPERS:return False
+        if name=='workspace_os_schedules' and 'remove-all' in rest[1:]:return False  # taking every task off the computer asks first
         if not within(rest[1:],place):return False
         ran=True
     return ran

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+- **Every model your AI app can use.** OMP's model list in AURA now comes from OMP's own full list (`omp models`), not its quick-switch filter, so signing OMP in to Claude, ChatGPT or any provider brings its models straight in. Narrow the list with favorites and providers in AURA, as with every app. The "Show Claude models" button and AURA's edits to OMP's filter are gone.
+- **Scheduled tasks set up in a chat no longer stop for approval.** AURA's own schedule helper runs without an approval box, like its other helpers; removing every task still asks.
+- **New scheduled tasks show their next run straight away**, and keep the app's own name for their model.
+- **Steadier panels and dialogs.** Panels are told apart by what they show rather than their title, so two tasks with the same name, or a renamed one, no longer confuse Back or refresh. Panels and confirmations close through the browser's own dialog events, and Remove from this computer asks with the same confirmation as everything else.
+- **Each app's limit, one way.** Where AURA headlines an app's plan, it shows the limit closest to running out, in AI apps and in the world alike.
+- **Library lines as written.** Each item's line is the first sentence of its description, without AURA rewording it.
+- **Update step timings** move from Startup & updates to the support report.
+- **For maintainers: one description of each AI app.** Names, commands, sign-ins, updates, resume, folders and session logs live in `scripts/workspace_apps.py`, read by the server and the interface. App-update watching, phone messages and connected-service checks moved from the main server class into their own modules.
+
 ## 0.7.7 Alpha — 2026-11-29
 - **Your shortcut stays on your AURA.** Opening a copy of AURA checked out with Git, to try a change, no longer moves the Start menu shortcut, sign-in start or scheduled tasks onto it while your own AURA folder is still there. A shortcut made after an update points at your AURA folder rather than a kept earlier version.
 - **Windows asks once, not every time.** Windows showed "Windows protected your PC" each time AURA was opened from the Start menu, because the download isn't code-signed yet. After the first approval, AURA now removes Windows' "downloaded" mark from just the files Windows checks when opening it (its Python and Open AURA), as installing an app would.

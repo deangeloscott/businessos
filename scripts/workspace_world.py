@@ -400,10 +400,10 @@ def _window_seconds(name):
 
 def _plans(bid, app):
     """Each app's plan windows as it last reported them (no new requests are made), and each conversation's share of
-    the longest one: measured where AURA saw the plan level around the request, otherwise split by tokens and marked."""
+    the longest one (each app's headline is its most-used limit): measured where AURA saw the plan level around the request, otherwise split by tokens and marked."""
     from workspace_library import APPS
     from workspace_usage import number
-    best = {}
+    best, headline = {}, {}
     for key, rows in (getattr(app, 'usage_accounts', None) or {}).items():
         kind = key.split('-')[0]
         for row in rows or []:
@@ -413,10 +413,14 @@ def _plans(bid, app):
                 old = best.get(kind)
                 if not old or seconds > old[0] or seconds == old[0] and (row.get('checked_at') or 0) > old[2]:
                     best[kind] = (seconds, w, row.get('checked_at') or 0)
+                # The limit shown for the app is the one closest to running out, as AURA shows it everywhere.
+                if kind not in headline or w['used_percent'] > headline[kind]['used_percent']:headline[kind] = w
     plans, by_chat, now = [], {}, time.time()
     for kind, (seconds, w, _) in best.items():
         name = APPS.get(kind, kind)
-        plans.append({'app': name, 'window': w['name'], 'used_percent': w['used_percent'], 'resets_at': w['resets_at']})
+        shown = headline.get(kind, w)
+        plans.append({'app': name, 'window': shown['name'], 'used_percent': shown['used_percent'], 'resets_at': shown['resets_at'],
+                      'share_window': w['name']})  # the limit conversations' shares are measured against
         start = w['resets_at'] - seconds
         rows = [r for r in app.preferences.get('usage_receipts', []) if r.get('business_id') == bid and r.get('agent') == name
                 and isinstance(r.get('at'), (int, float)) and start <= r['at'] <= now]

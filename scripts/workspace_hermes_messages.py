@@ -174,3 +174,134 @@ def send(argv, env, platform, text):
     except (OSError, subprocess.SubprocessError):
         return "Hermes didn't answer."
     return '' if done.returncode == 0 else "Hermes couldn't send it. Check Hermes messages."
+
+
+# Moved from the main Workspace class; `self` is that Workspace.
+import json
+import subprocess
+import threading
+import time
+from _common import workspace_root
+
+
+class PhoneMessages:
+    """Chatting with Hermes from the phone, and notices sent back there."""
+
+    def hermes_messages_status(self):
+        """Hermes's gateway as Hermes reports it, and the two opt-in settings."""
+        import workspace_hermes_messages as hm
+        choice=self.native_choice('hermes')
+        with self.lock:chats=dict(self.preferences.get('hermes_messages') or {});phone=dict(self.preferences.get('phone_notices') or {})
+        if not choice:return {'installed':False,'chats':chats,'phone':phone}
+        return {'installed':True,'gateway':hm.gateway(self.agent_environment(choice)),'chats':chats,'phone':phone,'workspace':self.workspace_path}
+
+    def hermes_messages_settings(self,data):
+        """Turn phone chats (into one business) and phone notices on or off. Turning chats on brings in the past week."""
+        import workspace_hermes_messages as hm
+        choice=self.native_choice('hermes')
+        if not choice:raise ValueError('Install Hermes to use it from your phone.')
+        with self.lock:
+            if 'chats' in data:
+                bid=data['chats']
+                if bid:
+                    if not (workspace_root()/'instances'/str(bid)).is_dir():raise ValueError('Choose a business in this workspace.')
+                    old=self.preferences.get('hermes_messages') or {}
+                    self.preferences['hermes_messages']={'business':bid,'workspace':self.workspace_path,'since':old.get('since') if old.get('business') else time.time()-7*86400}
+                else:self.preferences.pop('hermes_messages',None)
+            after=data.get('phone_after')
+            if after is not None and (isinstance(after,bool) or after not in self.PHONE_AFTER):raise ValueError('Choose 5, 10, 30 or 60 minutes.')
+            if 'phone' in data:
+                if data['phone'] is True:
+                    home=hm.gateway(self.agent_environment(choice))['home']
+                    if not home:raise ValueError("Set up Hermes messages first, so Hermes knows your chat.")
+                    self.preferences['phone_notices']={'on':True,'platform':home,'since':time.time()}
+                else:self.preferences.pop('phone_notices',None)
+            if after is not None and self.preferences.get('phone_notices'):self.preferences['phone_notices']['after']=after*60
+            self.save_preferences()
+        if data.get('chats'):threading.Thread(target=self.check_hermes_messages,daemon=True,name='aura-hermes-messages').start()
+        return self.hermes_messages_status()
+
+    def check_hermes_messages(self):
+        """Bring your new phone conversations into the chosen business, each once, with one bell note. Conversations
+        from anyone else stay in Add existing, named by sender. Reads Hermes's records only; no AI request."""
+        import workspace_hermes_messages as hm
+        if not self.hermes_check_lock.acquire(blocking=False):return
+        try:
+            with self.lock:setting=dict(self.preferences.get('hermes_messages') or {})
+            bid=setting.get('business');choice=self.native_choice('hermes')
+            if not bid or not choice or setting.get('workspace')!=self.workspace_path:return
+            found=hm.conversations(self.agent_environment(choice),setting.get('since',0))
+            with self.lock:
+                chats={c.get('native_id'):c for c in self.preferences['chats'] if c.get('agent')=='hermes'}
+                seen=set(self.preferences.get('hermes_seen',[]));tries=self.preferences.setdefault('hermes_tries',{})
+                for c in found:  # chats added by hand earlier also say where they came from
+                    if c['id'] in chats and not chats[c['id']].get('gateway'):chats[c['id']]['gateway']=c['from'];self.save_preferences()
+            for c in reversed(found):
+                if c['id'] in chats or c['id'] in seen:continue
+                if c['yours']:
+                    try:added=self.native_chats(bid,'hermes',c['id'],add=True)
+                    except (OSError,ValueError,subprocess.SubprocessError):
+                        with self.lock:
+                            tries[c['id']]=tries.get(c['id'],0)+1  # a conversation Hermes can't export is left to Add existing
+                            if tries[c['id']]<3:self.save_preferences();continue
+                        added=None
+                    with self.lock:
+                        chat=next((x for x in self.preferences['chats'] if added and x['id']==added['id']),None)
+                        if chat:chat.update(gateway=c['from'],gateway_marker=hm.marker(self.agent_environment(choice),c['id']))
+                with self.lock:
+                    self.preferences['hermes_seen']=[*self.preferences.get('hermes_seen',[]),c['id']][-500:];tries.pop(c['id'],None);self.save_preferences()
+                if c['yours'] and chat:self.notify(bid,chat['id'],f"New chat from {c['from']}: {chat.get('title') or 'Hermes conversation'}",kind='phone_chat')
+        finally:self.hermes_check_lock.release()
+
+    def phone_line(self,item):
+        """The one line a bell item becomes on the phone, or '' when it isn't one of the three kinds worth it."""
+        kind=item.get('kind');chat=next((c for c in self.preferences['chats'] if c['id']==item.get('chat_id')),None) if item.get('chat_id') else None
+        title=(chat or {}).get('title') or item.get('title') or ''
+        if not kind and item.get('status')=='complete':label='Finished'
+        elif not kind and item.get('status')=='error':label='Stopped with a problem'
+        elif kind=='input':label='Waiting for you'
+        elif kind in {'app_problem','service'}:label='Problem';title=item.get('title') or title
+        elif kind in {'limit','task_limit'}:label='Plan limit';title=item.get('title') or title  # says what happened and what's next
+        else:return ''
+        try:name=json.loads((workspace_root()/'instances'/item['business_id']/'context/business.json').read_text(encoding='utf-8')).get('name')
+        except (OSError,ValueError,KeyError,TypeError):name=''
+        return f"AURA{' · '+name if name else ''}: {label}{' · '+title if title else ''}"
+
+    def send_phone_notices(self):
+        """While you're away from AURA, send what finished, is waiting for you or hit a problem after you left, to your
+        own chat, once each. A few at a time, the rest as one line. A send that fails is tried again a few minutes later."""
+        import workspace_hermes_messages as hm
+        if not self.phone_lock.acquire(blocking=False):return  # a slow send is still going
+        try:
+            with self.lock:setting=dict(self.preferences.get('phone_notices') or {})
+            left=getattr(self,'ui_active_at',0)
+            if not setting.get('on') or time.time()-left<setting.get('after',self.PHONE_AWAY):return
+            if time.time()<getattr(self,'phone_retry_at',0):return  # after a failed send, wait a few minutes, not 15 seconds
+            choice=self.native_choice('hermes')
+            if not choice:return
+            now=time.time()
+            with self.lock:
+                due=[([n],line) for n in self.preferences['notification_items'] if not n.get('phone') and not n.get('read') and max(setting.get('since',now),left)<n.get('at',0)<=now-30
+                     and now-n.get('at',0)<6*3600 for line in [self.phone_line(n)] if line]
+            if len(due)>3:due=[*due[:2],([n for items,_ in due[2:] for n in items],f'AURA: {len(due)-2} more updates. Open AURA to see them.')]
+            argv=self.interactive_command('hermes',choice);env=self.agent_environment(choice)
+            for items,line in due:
+                problem=hm.send(argv,env,setting.get('platform','telegram'),line)
+                with self.lock:
+                    # A send that ran out of time may have arrived: try once more, then stop, so at worst it comes twice.
+                    retrying=problem==hm.TIMED_OUT and not all(n.get('phone_timed_out') for n in items)
+                    if not problem or problem==hm.TIMED_OUT and not retrying:
+                        for n in items:n['phone']=True
+                    elif retrying:
+                        for n in items:n['phone_timed_out']=True
+                    saved=self.preferences.get('phone_notices')
+                    if saved:saved['problem']='' if retrying else problem  # "check your phone" only once AURA stops trying
+                    self.save_preferences()
+                if problem:self.phone_retry_at=time.time()+300;break
+        finally:self.phone_lock.release()
+
+    def hermes_answering(self,chat):
+        """A phone conversation Hermes is answering right now takes one message at a time."""
+        import workspace_hermes_messages as hm
+        choice=self.native_choice('hermes')
+        return bool(choice and chat.get('gateway') and hm.answering(self.agent_environment(choice),chat.get('native_id')))

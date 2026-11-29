@@ -11,11 +11,8 @@ import workspace_codex
 KINDS={'pi','omp','codex','claude','hermes'}
 
 def storage(kind,env):
-    home=Path.home()
-    if kind=='codex':return Path(env.get('CODEX_HOME') or home/'.codex')/'sessions'
-    if kind=='claude':return Path(env.get('CLAUDE_CONFIG_DIR') or home/'.claude')/'projects'
-    if kind=='hermes':return Path(env.get('HERMES_HOME') or home/'.hermes')/'state.db'
-    return Path(env.get('PI_CODING_AGENT_DIR') or home/('.pi' if kind=='pi' else '.omp')/'agent')/'sessions'
+    import workspace_apps
+    return workspace_apps.session_store(kind,env)
 
 def marker(path):
     if not path:return None

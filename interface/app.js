@@ -133,7 +133,7 @@ function askConfirm(message,{action='Continue',danger=false}={}){
     d.querySelector('#confirm-text').textContent=message;d.querySelector('[data-confirm="yes"]').textContent=action;
     let settled=false;const done=value=>{if(settled)return;settled=true;resolve(value);if(d.open)d.close();};
     d.onclick=event=>{const b=event.target.closest('[data-confirm]');if(b)done(b.dataset.confirm==='yes');};
-    new MutationObserver((_,watch)=>{if(!d.open){watch.disconnect();done(false);}}).observe(d,{attributes:true,attributeFilter:['open']});
+    d.addEventListener('close',()=>done(false),{once:true});
     d.showModal();d.querySelector('[data-confirm="no"]').focus();
   });
 }
@@ -433,7 +433,7 @@ function limitNotice(){
 const effortLabel=e=>e?({xhigh:'Extra high',max:'Maximum'})[e]||human(e):'App default';
 const effortChoices=(efforts,fallback)=>[...(efforts.length&&!fallback?['']:[]),...efforts];
 const effortPick=(efforts,fallback,preferred)=>effortChoices(efforts,fallback).includes(preferred)?preferred:fallback||'';
-const modelDisplay=id=>id&&(catalogModels().find(m=>m.routes?.some(r=>r.model===id))?.name||state.chatModelOptions?.models?.find(m=>m.id===id)?.name||(state.chatMeta?.model===id?state.chatMeta.model_name:'')||(state.data?.connection?.model===id?state.data.connection.model_name:''))||(/^[a-z]+$/.test(id)?id[0].toUpperCase()+id.slice(1):id);  // an app's short alias, such as haiku
+const modelDisplay=id=>id&&(catalogModels().find(m=>m.routes?.some(r=>r.model===id))?.name||state.chatModelOptions?.models?.find(m=>m.id===id)?.name||(state.chatMeta?.model===id?state.chatMeta.model_name:'')||(state.data?.connection?.model===id?state.data.connection.model_name:''))||id;
 const chosenModel=()=>catalogModels().find(m=>m.id===$('#model-choice').value);
 const selectedRoute=()=>chosenModel()?.routes.find(r=>r.agent===$('#agent-choice').value);
 const modelSource=model=>!model?'':model.access==='signin'?providerLabel(model.provider)+' sign-in':model.access==='api'?providerLabel(model.provider)+' API':model.access==='provider'?providerLabel(model.provider)+' connection':({openrouter:'OpenRouter',local:'Local model','google-app':'Google Antigravity'})[model.access]||'Configured in '+(model.routes.find(r=>r.agent===$('#agent-choice').value)?.app||'your AI app');
@@ -472,9 +472,9 @@ async function loadAgentOptions(refresh=false) {
     if(!state.data.model_picker.all)state.data.model_picker.all={...structuredClone(catalog.picker),providers:[...new Set(catalog.models.map(providerKey))]};
     const added=services.items.filter(r=>r.category==='models'&&r.status!=='Not added').length;
     // Claude Code, Codex and Antigravity use your plan's sign-in; API keys matter for apps that use them (OMP, Pi, Hermes).
-    $('#model-api-connections').hidden=['claude','codex','antigravity'].includes(kind);
+    $('#model-api-connections').hidden=state.data.apps?.[kind]?.api_keys===false;
     $('#model-api-connections').textContent='API keys'+(added?' · '+added+' added':'');
-    $('#model-sign-in').hidden=!providerSignIns[kind];attempt(()=>paintPlanSignins($('#model-sign-in'),kind,catalog.models.filter(m=>m.routes.some(r=>r.agent===kind))));
+    $('#model-sign-in').hidden=!providerApp(kind);attempt(()=>paintPlanSignins($('#model-sign-in'),kind,catalog.models.filter(m=>m.routes.some(r=>r.agent===kind))));
     const preferred=$('#agent-choice').value,saved=state.data.connection;
     const active=catalog.models.find(m=>m.routes.some(r=>r.agent===saved.selected&&r.model===saved.model));
     const defaultModel=catalog.models.find(m=>m.routes.some(r=>r.agent===preferred&&r.current));
@@ -583,8 +583,8 @@ function renderConnection() {
   $('#setup-workspace-location').textContent=state.data.workspace?'Saved in '+state.data.workspace.split(/[\\/]/).filter(Boolean).slice(-2).join(' › '):'';$('#setup-workspace-location').title=state.data.workspace||'';
   const signin=failed&&checks.find(c=>c.id===state.data.connection.selected&&c.signin_required);
   const signInAction=$('#setup-signin');
-  signInAction.hidden=!signin||!signInCommand[signin.id];
-  signInAction.dataset.command=signin?signInCommand[signin.id]||'':'';
+  signInAction.hidden=!signin||!signInFor(signin.id);
+  signInAction.dataset.command=signin?signInFor(signin.id):'';
   signInAction.textContent=signin?'Sign in to '+signin.name+' in terminal':'';
   $('#setup-progress').classList.toggle('setup-error',failed);
   // The closing screen: the AI starts the conversation, or the person looks around on their own.
@@ -753,7 +753,6 @@ async function hydrateConversation() {
 
 const money = value => Number.isFinite(value)?new Intl.NumberFormat(undefined,{style:'currency',currency:'USD',maximumFractionDigits:value>0&&value<.01?4:2}).format(value):'Not reported';
 const usageCount = value => Number.isFinite(value)?Math.round(value).toLocaleString():'Not reported';
-const usagePair = (first,second) => Number.isFinite(first)||Number.isFinite(second)?`${usageCount(first)} / ${usageCount(second)}`:'Not reported';
 function usageAge(at) {
   if(!at)return '';
   const seconds=Math.max(0,Math.round(Date.now()/1000-at));
@@ -1088,7 +1087,7 @@ const libraryAppItems=item=>['Skill','Tool','Plugin'].includes(libraryType(item)
 const libraryCategory=item=>item.category||'Other';
 const libraryKindHints={Playbook:'A whole job, start to finish. Start here.',Workflow:'One step of a job, such as research, a check or a draft.',Recipe:'Examples and craft ideas to borrow.',Skill:'Instructions your AI apps can follow.',Tool:'Things your AI apps can use, such as connections.',Plugin:'Bundles that add skills and tools to an AI app.'};
 const libraryGuidance=item=>['Workflow','Recipe','Skill'].includes(item.kind);
-function appName(id){return ({configured:state.data?.connection.choices?.find(c=>c.id==='configured')?.name||'Custom AI',codex:'Codex',claude:'Claude Code',pi:'Pi',omp:'OMP',hermes:'Hermes',antigravity:'Google Antigravity'})[id]||id;}
+function appName(id){return id==='configured'?state.data?.connection.choices?.find(c=>c.id==='configured')?.name||'Custom AI':state.data?.apps?.[id]?.name||id;}
 function libraryPrefs(){return {favorites:[],recent:[],...state.data.library_preferences};}
 function libraryMarked(item,list='favorites'){return [item.key,...(item.aliases||[])].some(k=>(libraryPrefs()[list]||[]).includes(k));}
 let librarySave=Promise.resolve();
@@ -1157,14 +1156,9 @@ async function refreshLibrary(){
   try{const result=await api('/api/library?discover=1&details=1');if(state.data.workspace!==workspace)return;state.library=result.items;state.libraryNotes=result.notes;state.libraryRefreshed=workspace;quickMethods();if(state.view==='work')renderWork();}
   finally{state.libraryRefreshing=false;if(button?.isConnected&&state.view==='work'){button.disabled=false;button.textContent='Refresh';renderWork();}}
 }
-/* A Library list line people can read at a glance: the first sentence of a description, without the qualifications
-   written for a model ("…without…", "Use this skill when the user…"). The full description stays on the item itself. */
+/* A Library list line: the first sentence of the item's description, as written. The full description is on the item. */
 function plainSummary(text){
-  let t=String(text||'').replace(/\*\*|__|`/g,'').replace(/\s+/g,' ').trim().split(/(?<=[.!?])\s+(?=[A-Z])/)[0];
-  t=t.replace(/^(?:use|read|load|invoke)(?: (?:this|the) (?:skill|plugin|tool|agent))?\s+(whenever|when|before|if)\s+/i,(m,w)=>({whenever:'When',when:'When',before:'Before',if:'If'})[w.toLowerCase()]+' ');
-  const core=t.replace(/[,;]?\s+(?:without|while|rather than|instead of|so that|by drawing on)\s.*$/i,'');if(core.length>=24)t=core;
-  return t.replace(/\bthe user's\b/gi,'your').replace(/\bthe user has\b/gi,'you have').replace(/\bthe user (\w{2,}?)s\b/gi,'you $1').replace(/\bthe user\b/gi,'you')
-    .replace(/[\s,;:—-]+$/,'').replace(/\.$/,'');
+  return String(text||'').replace(/\*\*|__|`/g,'').replace(/\s+/g,' ').trim().split(/(?<=[.!?])\s+(?=[A-Z])/)[0].replace(/\.$/,'');
 }
 function methodRow(method,{grouped=false}={}) {const favorite=libraryMarked(method),apps=method.apps||[],source=apps.length>1?'Shared · '+apps.length+' apps':apps.map(appName).join(', '),sources=method.sources||[],status=!sources.length?'':sources.every(s=>s.status==='Disabled')?'Disabled':sources.some(s=>s.connection_reported)?'Connection listed':sources.every(s=>s.status==='Found locally')?'Found locally':sources.some(s=>s.status==='Installed')?'Installed':sources.every(s=>s.status==='Configured')?'Configured':'',type=method.subtype==='Playbook'?'Playbook':method.kind;return `<div class="library-row"><button class="row compact" data-method="${esc(method.key)}"><span class="row-text"><span class="row-title">${esc(method.title)}</span>${state.view==='work'&&(method.example||method.description)?`<span class="library-description">${esc(method.example?'For example: “'+method.example+'”':plainSummary(method.description))}</span>`:''}<span class="row-meta">${esc([grouped?'':type,method.subtype==='Playbook'?(method.routes?.length?method.routes.length+' ways in':method.entry?'Starts with '+method.entry.title:''):''].filter(Boolean).join(' · '))}${method.members?.length?' · '+method.members.length+' actions':''}${source?' · '+esc(source):''}${status&&status!=='Found locally'?' · '+esc(status):''}${sources.some(s=>s.stale)?' · Needs refresh':''}</span></span><span class="arrow">→</span></button><button class="library-star ${favorite?'active':''}" data-library-favorite="${esc(method.key)}" aria-label="${favorite?'Remove':'Add'} ${esc(method.title)} ${favorite?'from':'to'} favorites" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}
 
@@ -1570,11 +1564,13 @@ async function startScheduleChat(chat){
 }
 async function createSchedule(chosen) {
   const draft=state.scheduleDraft;chosen.when=scheduleWhen(chosen);delete chosen.every;delete chosen.day;delete chosen.time;
+  chosen.model_name=$('#schedule-model')?.selectedOptions[0]?.textContent||'';  // the app's own name for the model, kept with the task
   await scheduleOperation({...chosen,action:'create'});
   if(draft?.collection_id&&state.scheduleDraft===draft&&state.scheduleJob?.action==='create')draft.operationId=state.scheduleJob.id;
 }
 // The open task shows what just changed (paused, resumed, edited); a deleted task's panel closes.
-const taskPanelOpen=()=>state.editingTask&&$('#detail').open&&$('#detail-title').textContent===state.editingTask.name;
+const panelShowing=panel=>$('#detail').open&&$('#detail').dataset.panel===panel;
+const taskPanelOpen=()=>state.editingTask&&panelShowing('task:'+state.editingTask.id);
 function refreshTaskPanel(job){
   const task=state.editingTask;if(!taskPanelOpen())return;
   const gone=job?.action==='remove'&&job.task_id===task.id||Array.isArray(state.schedules?.items)&&!state.schedules.items.some(t=>t.id===task.id);
@@ -1670,7 +1666,7 @@ function orderedSchedules(items,query='',filter='all') {
 }
 function scheduleRow(task,preview=false) {
   const info=scheduleInfo(task),[health,healthLabel]=scheduleHealth(task,info),next=info.paused?'Paused':info.next?'Next · '+new Date(info.next).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Next run not reported';
-  return `<button class="row schedule-row" data-health="${health}" ${preview?'data-example-task':'data-schedule'}="${esc(task.id)}"><span class="row-text"><span class="schedule-name"><span class="row-title">${esc(task.name)}</span><span class="source-chip schedule-health ${health==='attention'?'challenged':health==='ok'?'':'unverified'}">${esc(healthLabel)}</span><span class="schedule-timing"><span class="frequency-label">${esc(info.label)}</span><span>${esc(info.summary)}</span></span></span><span class="schedule-meta"><span>${esc(task.app)} · ${esc(task.model?modelDisplay(task.model):'App default')}${task.effort?' · '+esc(human(task.effort)):''}${!info.paused&&task.status&&!['active','enabled','scheduled'].includes(String(task.status).toLowerCase())?' · '+esc(human(task.status)):''}</span><span class="schedule-next">${esc(next)}</span>${taskLastRun(task)?`<span>${esc(taskLastRun(task))}${task.has_result?' · Result saved':''}</span>`:''}</span></span><span class="arrow">→</span></button>`;
+  return `<button class="row schedule-row" data-health="${health}" ${preview?'data-example-task':'data-schedule'}="${esc(task.id)}"><span class="row-text"><span class="schedule-name"><span class="row-title">${esc(task.name)}</span><span class="source-chip schedule-health ${health==='attention'?'challenged':health==='ok'?'':'unverified'}">${esc(healthLabel)}</span><span class="schedule-timing"><span class="frequency-label">${esc(info.label)}</span><span>${esc(info.summary)}</span></span></span><span class="schedule-meta"><span>${esc(task.app)} · ${esc(task.model_name||(task.model?modelDisplay(task.model):'App default'))}${task.effort?' · '+esc(human(task.effort)):''}${!info.paused&&task.status&&!['active','enabled','scheduled'].includes(String(task.status).toLowerCase())?' · '+esc(human(task.status)):''}</span><span class="schedule-next">${esc(next)}</span>${taskLastRun(task)?`<span>${esc(taskLastRun(task))}${task.has_result?' · Result saved':''}</span>`:''}</span></span><span class="arrow">→</span></button>`;
 }
 function scheduleMarkup(items,query,filter,limit=Infinity,preview=false) {
   const visible=items.filter(t=>(preview?state.exampleShowPaused:state.showPaused)||!scheduleInfo(t).paused),ordered=orderedSchedules(visible,query,filter);
@@ -1722,7 +1718,7 @@ function taskSummary(task) {
   const next=info.paused?'Paused':info.next?'Next run · '+new Date(info.next).toLocaleString():'Next run time not reported';
   const reason=task.last_error&&/error|fail|block|interrupt|attention|review/i.test(task.last_status||'')?task.last_error:'';
   const [health,healthLabel]=scheduleHealth(task,info);
-  return `<div class="task-outcome"><p><span class="source-chip schedule-health ${health==='attention'?'challenged':health==='ok'?'':'unverified'}">${esc(healthLabel)}</span></p><strong>${esc(taskLastRun(task)||'No previous run reported')}</strong>${reason?`<p class="small-note">${esc(reason)}</p>`:''}<p>${esc(next)}</p><div data-task-collection></div><div data-task-history></div></div><div class="task-summary"><span>${esc(task.app)} · ${esc(task.model?modelDisplay(task.model):'App default')}${task.effort?' · '+esc(human(task.effort)):''}</span><span>${esc(info.label)} · ${esc(info.summary)}</span></div><p class="task-description">${esc(task.description||'Task instructions aren’t reported by this app.')}</p>`;
+  return `<div class="task-outcome"><p><span class="source-chip schedule-health ${health==='attention'?'challenged':health==='ok'?'':'unverified'}">${esc(healthLabel)}</span></p><strong>${esc(taskLastRun(task)||'No previous run reported')}</strong>${reason?`<p class="small-note">${esc(reason)}</p>`:''}<p>${esc(next)}</p><div data-task-collection></div><div data-task-history></div></div><div class="task-summary"><span>${esc(task.app)} · ${esc(task.model_name||(task.model?modelDisplay(task.model):'App default'))}${task.effort?' · '+esc(human(task.effort)):''}</span><span>${esc(info.label)} · ${esc(info.summary)}</span></div><p class="task-description">${esc(task.description||'Task instructions aren’t reported by this app.')}</p>`;
 }
 /* How a scheduled task is doing, in plain words: the first thing to know about repeating work. */
 function scheduleHealth(task,info){
@@ -1769,10 +1765,9 @@ function removeSection(){
 document.addEventListener('click',event=>{
   const button=event.target.closest('[data-remove-computer]');if(!button)return;
   const host=$('#remove-computer'),step=button.dataset.removeComputer;
-  if(step==='ask'){host.innerHTML='<p>Remove AURA’s scheduled tasks, starting at sign-in and its wake-up from this computer? Scheduled tasks stop running and won’t come back.</p><button type="button" class="secondary" data-remove-computer="yes" data-busy="Removing…">Remove</button><button type="button" class="text-button" data-remove-computer="no">Cancel</button>';host.querySelector('[data-remove-computer="no"]').focus();return;}
-  if(step==='no'){host.innerHTML='<button type="button" class="secondary" data-remove-computer="ask">Remove from this computer</button>';host.querySelector('button').focus();return;}
   if(step==='quit'){attempt(()=>closeAura('quit'));return;}
   attempt(async()=>{
+    if(!(await askConfirm('Remove AURA’s scheduled tasks, starting at sign-in, its shortcut and its wake-up from this computer? Scheduled tasks stop running and won’t come back.',{action:'Remove',danger:true})))return;
     button.disabled=true;
     let r;try{r=await api('/api/remove-from-computer',{});}finally{if(button.isConnected)button.disabled=false;}
     const done=[r.tasks.length?`${r.tasks.length} scheduled task${r.tasks.length===1?'':'s'} removed`:'No scheduled tasks were on this computer',r.startup?'AURA no longer starts when you sign in':'',r.shortcut?'Its shortcut is removed':'',r.update_copies?'Earlier versions are removed':''].filter(Boolean).join('. ')+'.';
@@ -1818,9 +1813,6 @@ function renderUpdates() {
     const mb=bytes=>(bytes/1e6).toLocaleString(undefined,{maximumFractionDigits:1});
     size.textContent=mb(transfer.bytes)+' of '+mb(transfer.total)+' MB';
   }
-  const timing=$('#update-timing'), phases={preparing:'Prepare',downloading:'Download',verifying:'Verify and unpack',ready:'Wait to restart',restarting:'Restart'};
-  timing.hidden=busy||data.pending||!last?.seconds||!Object.keys(last.seconds).length;
-  if(!timing.hidden)$('#update-seconds').textContent=Object.entries(last.seconds).filter(([phase])=>phases[phase]).map(([phase,seconds])=>phases[phase]+' · '+seconds+' s').join('  /  ');
   $('#update-message').classList.toggle('error',data.status==='error');
   $('#update-policy').value=data.policy;
   $('#update-policy').disabled=busy;
@@ -1848,7 +1840,7 @@ async function openUpdates() {
   $('#more-dialog').close();$('#notification-dialog').close();
   await syncUpdates(true);
   const startup=await api('/api/startup');
-  details('Startup & updates',startupSection(startup)+`<section class="updates-section"><h3>Updates</h3><div id="update-panel"><div class="update-top"><span id="update-current" class="small-note"></span><button class="text-button" id="update-check">Check now</button></div><h4 id="update-heading"></h4><p id="update-message" role="status"></p><progress id="update-progress" aria-label="Update download progress" hidden></progress><p id="update-download-size" class="small-note" hidden></p><details id="update-timing" hidden><summary>Last update timing</summary><p id="update-seconds" class="small-note"></p></details><section id="update-release" hidden><ul id="update-highlights"></ul><details class="update-notes"><summary>Release notes</summary><pre id="update-notes"></pre><a id="update-release-link" target="_blank" rel="noopener noreferrer">View release ↗</a></details><p id="update-manual" class="small-note" hidden></p><div class="update-actions"><button class="primary" id="update-install" hidden>Update now</button><button class="secondary" id="update-later">Later</button><button class="text-button" id="update-skip">Skip this version</button></div></section><label class="update-policy">Updates<select id="update-policy"><option value="notify">Notify me</option><option value="auto">Update automatically when idle</option><option value="manual">Manual only</option></select></label><p class="small-note">Your workspace, connections, and custom views stay yours.</p><div class="update-bottom"><small id="update-checked"></small><button class="text-button" id="update-rollback" hidden>Use previous version</button><a href="https://github.com/deangeloscott/businessos/releases" target="_blank" rel="noopener noreferrer">Downloads ↗</a></div></div></section>`+removeSection());
+  details('Startup & updates',startupSection(startup)+`<section class="updates-section"><h3>Updates</h3><div id="update-panel"><div class="update-top"><span id="update-current" class="small-note"></span><button class="text-button" id="update-check">Check now</button></div><h4 id="update-heading"></h4><p id="update-message" role="status"></p><progress id="update-progress" aria-label="Update download progress" hidden></progress><p id="update-download-size" class="small-note" hidden></p><section id="update-release" hidden><ul id="update-highlights"></ul><details class="update-notes"><summary>Release notes</summary><pre id="update-notes"></pre><a id="update-release-link" target="_blank" rel="noopener noreferrer">View release ↗</a></details><p id="update-manual" class="small-note" hidden></p><div class="update-actions"><button class="primary" id="update-install" hidden>Update now</button><button class="secondary" id="update-later">Later</button><button class="text-button" id="update-skip">Skip this version</button></div></section><label class="update-policy">Updates<select id="update-policy"><option value="notify">Notify me</option><option value="auto">Update automatically when idle</option><option value="manual">Manual only</option></select></label><p class="small-note">Your workspace, connections, and custom views stay yours.</p><div class="update-bottom"><small id="update-checked"></small><button class="text-button" id="update-rollback" hidden>Use previous version</button><a href="https://github.com/deangeloscott/businessos/releases" target="_blank" rel="noopener noreferrer">Downloads ↗</a></div></div></section>`+removeSection());
   state.updateSignature='';renderUpdates();
   state.updates=await api('/api/updates',{action:'read'});renderUpdates();renderNotifications();
 }
@@ -1899,7 +1891,7 @@ function updateTaskTiming() {
 async function scheduleDetails(id) {
   const task=state.schedules.items.find(t=>t.id===id);if(!task)return;
   state.editingTask=task;
-  details(task.name,`${taskSummary(task)}${scheduleOperationMarkup()}${task.runtime?`<p class="small-note">${esc(task.runtime)}</p>`:''}<details class="task-options"><summary>Task settings</summary><form id="task-edit-form" class="form-grid"><label>AI app<select name="app">${state.data.connection.choices.filter(c=>c.available||c.id===task.owner).map(c=>`<option value="${esc(c.id)}" ${c.id===task.owner?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label><label>Task name<input name="name" value="${esc(task.name)}" maxlength="200" required></label><label>Instructions<textarea name="description" rows="3" maxlength="20000" ${task.description?'':'placeholder="Describe what this task should do"'}>${esc(task.description||'')}</textarea></label>${taskTiming(task)}<label>Model<select name="model" id="task-model"><option value="">App default</option>${task.model?`<option value="${esc(task.provider?task.provider+':'+task.model:task.model)}" selected>${esc(task.model)}</option>`:''}</select><small class="muted" id="task-model-note"></small></label><div class="inline-actions"><button class="primary">${task.editable?'Save changes':'Ask AI to adjust'}</button>${task.editable?`<button type="button" class="secondary" data-task-status="${task.status==='paused'?'resume':'pause'}">${task.status==='paused'?'Resume':'Pause'}</button><button type="button" class="text-button" data-task-remove>Delete task</button>`:''}</div><p class="small-note" id="task-edit-note">${task.editable?'Changes are saved in your AI app.':'Your AI confirms schedule changes in the app.'}</p></form></details>`,'context');
+  details(task.name,`${taskSummary(task)}${scheduleOperationMarkup()}${task.runtime?`<p class="small-note">${esc(task.runtime)}</p>`:''}<details class="task-options"><summary>Task settings</summary><form id="task-edit-form" class="form-grid"><label>AI app<select name="app">${state.data.connection.choices.filter(c=>c.available||c.id===task.owner).map(c=>`<option value="${esc(c.id)}" ${c.id===task.owner?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label><label>Task name<input name="name" value="${esc(task.name)}" maxlength="200" required></label><label>Instructions<textarea name="description" rows="3" maxlength="20000" ${task.description?'':'placeholder="Describe what this task should do"'}>${esc(task.description||'')}</textarea></label>${taskTiming(task)}<label>Model<select name="model" id="task-model"><option value="">App default</option>${task.model?`<option value="${esc(task.provider?task.provider+':'+task.model:task.model)}" selected>${esc(task.model)}</option>`:''}</select><small class="muted" id="task-model-note"></small></label><div class="inline-actions"><button class="primary">${task.editable?'Save changes':'Ask AI to adjust'}</button>${task.editable?`<button type="button" class="secondary" data-task-status="${task.status==='paused'?'resume':'pause'}">${task.status==='paused'?'Resume':'Pause'}</button><button type="button" class="text-button" data-task-remove>Delete task</button>`:''}</div><p class="small-note" id="task-edit-note">${task.editable?'Changes are saved in your AI app.':'Your AI confirms schedule changes in the app.'}</p></form></details>`,'context',null,'task:'+task.id);
   $('#detail-content .task-options').insertAdjacentHTML('beforebegin',`<form id="task-request-form" class="form-grid"><label>What would you like to change?<input name="request" required maxlength="2000" placeholder="Move this to Monday mornings"></label><button class="primary">Ask AI →</button></form>`);
   renderScheduleOperation();
   window.auraWork?.history(task,$('#detail-content [data-task-history]'));
@@ -1985,14 +1977,14 @@ document.addEventListener('click',event=>{if(event.target.closest('[data-memory-
 state.panelSteps=[];
 function panelSnapshot(){
   const take=el=>{const f=document.createDocumentFragment();while(el.firstChild)f.append(el.firstChild);return f;},d=$('#detail');
-  return {title:$('#detail-title').textContent,actions:take($('#detail-title-actions')),scroll:$('#detail-content').scrollTop,
+  return {title:$('#detail-title').textContent,panel:d.dataset.panel,actions:take($('#detail-title-actions')),scroll:$('#detail-content').scrollTop,
     content:take($('#detail-content')),footer:take($('#detail-footer')),footerHidden:$('#detail-footer').hidden,chatDetails:d.dataset.chatDetails};
 }
 function panelBack(){
   const step=state.panelSteps.pop(),d=$('#detail');if(!step||!d.open)return false;
   closeAnchoredSurface(false);window.auraFiles?.detach();
   if(d.dataset.mode==='page'){state.view='home';recordShellRoute(true);renderShell();}  // leaving Share or import, opened from Settings
-  $('#detail-title').textContent=step.title;$('#detail-title-actions').replaceChildren(step.actions);
+  $('#detail-title').textContent=step.title;d.dataset.panel=step.panel;$('#detail-title-actions').replaceChildren(step.actions);
   $('#detail-content').replaceChildren(step.content);$('#detail-footer').replaceChildren(step.footer);$('#detail-footer').hidden=step.footerHidden;
   d.dataset.mode='panel';if(step.chatDetails===undefined)delete d.dataset.chatDetails;else d.dataset.chatDetails=step.chatDetails;
   d.querySelector('[data-close="detail"]').hidden=false;$('#detail-expand').hidden=true;
@@ -2004,11 +1996,13 @@ function syncPanelBack(){
   state.detailBack=null;$('#detail-search-back').hidden=true;
   const previous=state.panelSteps.at(-1);if(previous)setDetailBack(previous.title,panelBack);
 }
-function details(title,html,mode='panel',anchor=null){
+/* `panel` names what the panel shows (an id, not its title, which two things can share): opening a different one inside
+   an open panel is a new step; the same one is the panel refreshing itself. */
+function details(title,html,mode='panel',anchor=null,panel=title){
   const d=$('#detail'),wasOpen=d.open&&anchoredSurface?.dialog!==d;
   const page=mode==='page'||(state.view==='sharing'&&mode!=='context'),modal=!anchor&&!page&&mode!=='context';
   // A new step inside an open panel; the same title is the panel refreshing itself.
-  if(wasOpen&&!anchor&&(modal||page)&&d.dataset.mode==='panel'&&$('#detail-title').textContent!==title)state.panelSteps.push(panelSnapshot());
+  if(wasOpen&&!anchor&&(modal||page)&&d.dataset.mode==='panel'&&d.dataset.panel!==panel)state.panelSteps.push(panelSnapshot());
   else if(!wasOpen||anchor||!(modal||page))state.panelSteps=[];
   closeAnchoredSurface(false);
   window.auraFiles?.detach();
@@ -2017,7 +2011,7 @@ function details(title,html,mode='panel',anchor=null){
   if(d.open&&d.matches(':modal')!==modal)d.close();
   syncPanelBack();
   if(!state.panelSteps.length&&state.searchReturn?.scope===JSON.stringify([state.data?.workspace,state.business])&&!anchor)setDetailBack('Results',backToSearchResults);
-  d.dataset.mode=page?'page':mode;d.dataset.opened=Date.now();$('#detail-title').textContent=title;
+  d.dataset.mode=page?'page':mode;d.dataset.opened=Date.now();$('#detail-title').textContent=title;d.dataset.panel=panel;
   if(mode!=='context')delete d.dataset.expanded;$('#detail-expand').hidden=mode!=='context';syncDetailExpand();
   $('#detail-content').innerHTML=(page&&state.view==='sharing'?workspaceLocation():'')+html;
   d.querySelector('[data-close="detail"]').hidden=page;
@@ -2027,7 +2021,6 @@ function details(title,html,mode='panel',anchor=null){
   // The browser's Back steps back inside the panel, then closes it, instead of leaving the page underneath.
   if(modal&&!wasOpen&&history.state?.aura&&!history.state.panel)history.pushState({...history.state,panel:true},'',location.href);
 }
-$('#detail').addEventListener('cancel',event=>{if(state.panelSteps.length){event.preventDefault();panelBack();}});
 function syncDetailExpand(){const d=$('#detail'),on=d.dataset.expanded==='true',b=$('#detail-expand');b.setAttribute('aria-pressed',String(on));b.setAttribute('aria-label',on?'Show beside':'Expand');b.title=on?'Show beside':'Expand';}
 $('#detail-expand').addEventListener('click',()=>{const d=$('#detail');if(d.dataset.expanded==='true')delete d.dataset.expanded;else d.dataset.expanded='true';syncDetailExpand();window.dispatchEvent(new Event('resize'));});
 $('#detail').addEventListener('close',()=>{delete $('#detail').dataset.expanded;});
@@ -2062,8 +2055,8 @@ document.addEventListener('change',event=>{
    fills in when it finishes. */
 async function openYourAI(options){
   $('#more-dialog').close();const refresh=options?.refresh===true;
-  const business=state.business,scope=JSON.stringify([state.data?.workspace,business]),here=()=>scope===JSON.stringify([state.data?.workspace,state.business])&&$('#detail').open&&$('#detail-title').textContent==='AI apps';
-  details('AI apps','<p class="shell-help" role="status">Reading your AI apps…</p>');
+  const business=state.business,scope=JSON.stringify([state.data?.workspace,business]),here=()=>scope===JSON.stringify([state.data?.workspace,state.business])&&panelShowing('ai-apps');
+  details('AI apps','<p class="shell-help" role="status">Reading your AI apps…</p>','panel',null,'ai-apps');
   const [status,usage]=await Promise.all([api('/api/app-status').catch(()=>({apps:[]})),business?api('/api/usage?business='+encodeURIComponent(business)+'&'+usageQuery()).catch(()=>({accounts:[]})):Promise.resolve({accounts:[]})]);
   if(!here())return;
   // Every AI app found on this computer, connected or not; versions come from the apps AURA already runs.
@@ -2075,9 +2068,9 @@ async function openYourAI(options){
   };
   const permission=kind=>{const mode=state.data.harness_permissions?.[kind];return !mode||mode==='native'?'Uses the app’s own settings':human(mode);};
   const card=a=>{
-    const on=connected.has(a.kind),signin=signInCommand[a.kind];
+    const on=connected.has(a.kind),signin=signInFor(a.kind);
     return `<section class="ai-card" data-ai-card="${esc(a.kind)}"><div class="ai-card-head"><strong>${esc(a.name)}</strong><span class="ai-status" data-ai-status="${esc(a.kind)}">${on?'Checking…':'Not connected yet'}</span></div>
-    ${on?`<dl class="ai-facts">${plan(a)?`<div><dt>Plan</dt><dd>${esc(plan(a))}</dd></div>`:''}${providerSignIns[a.kind]?`<div><dt>Models from</dt><dd data-ai-plans="${esc(a.kind)}">Checking…</dd></div>`:''}<div><dt>Permissions</dt><dd>${esc(permission(a.kind))}</dd></div><div><dt>Version</dt><dd>${a.version?esc(a.version):'Not read yet'}${a.latest?` · <span class="app-new">${esc(a.latest)} available</span>`:''}</dd></div></dl>`:''}
+    ${on?`<dl class="ai-facts">${plan(a)?`<div><dt>Plan</dt><dd>${esc(plan(a))}</dd></div>`:''}${providerApp(a.kind)?`<div><dt>Models from</dt><dd data-ai-plans="${esc(a.kind)}">Checking…</dd></div>`:''}<div><dt>Permissions</dt><dd>${esc(permission(a.kind))}</dd></div><div><dt>Version</dt><dd>${a.version?esc(a.version):'Not read yet'}${a.latest?` · <span class="app-new">${esc(a.latest)} available</span>`:''}</dd></div></dl>`:''}
     <div class="inline-actions">${on?`<button type="button" class="text-button" data-ai-models="${esc(a.kind)}">Models</button><button type="button" class="text-button" data-ai-permissions="${esc(a.kind)}">Permissions</button>`:`<button type="button" class="secondary compact" data-ai-connect="${esc(a.kind)}">Connect</button>`}${signin?`<button type="button" class="text-button" data-terminal-run="${esc(signin)}" data-ai-signin="${esc(a.kind)}" hidden>Sign in</button>`:''}${a.latest?`<button type="button" class="text-button" data-terminal-run="${esc(a.update)}">Update</button>`:''}</div></section>`;
   };
   $('#detail-content').innerHTML=(apps.length?apps.map(card).join(''):'<p>No AI apps found on this computer yet.</p>')
@@ -2127,20 +2120,9 @@ document.addEventListener('click',event=>{
   const kind=$('#agent-choice')?.value;
   state.terminalReturn=dialog.id==='chat-model-dialog'&&!state.chatModelDraft?.target?()=>openChatModels()
     :dialog.id==='connect-dialog'&&!$('#setup-models').hidden?()=>{if(kind)$('#agent-choice').value=kind;return openConnection(true,'models');}
-    :dialog.id==='detail'&&$('#detail-title').textContent==='AI apps'?()=>openYourAI({refresh:true}):null;
+    :dialog.id==='detail'&&panelShowing('ai-apps')?()=>openYourAI({refresh:true}):null;
   for(const open of document.querySelectorAll('dialog[open]'))open.close();
 },true);
-document.addEventListener('click',event=>{
-  const b=event.target.closest('[data-show-plan]');if(!b)return;
-  attempt(async()=>{
-    b.disabled=true;b.textContent='Adding…';
-    await api('/api/provider-signins',{kind:b.dataset.planApp,plan:b.dataset.showPlan});
-    await api('/api/model-catalog?kind='+encodeURIComponent(b.dataset.planApp)+'&refresh=1').catch(()=>{});readResponses.clear();state.catalog=null;
-    if($('#chat-model-dialog').open&&state.chatModelDraft)await loadChatModelOptions(true);
-    else if($('#connect-dialog').open&&!$('#setup-models').hidden)await loadAgentOptions(true);
-    else if($('#detail').open&&$('#detail-title').textContent==='AI apps')await openYourAI({refresh:true});
-  });
-});
 window.addEventListener('aura-terminal-ended',event=>{
   const purpose=String(event.detail?.purpose||'');if(!purpose.startsWith('sign-in:'))return;
   const kind=purpose.slice(8),back=state.terminalReturn;state.terminalReturn=null;
@@ -2197,8 +2179,7 @@ document.addEventListener('click',event=>{
   target.click();
 });
 // When the panel closes (×, Escape, or anything that closes it), forget its steps and take back its Back entry.
-// Watching the open attribute is immediate; the close event can wait while the page is in the background.
-new MutationObserver(()=>{setTimeout(()=>{if($('#detail').open)return;state.panelSteps=[];if(history.state?.panel){state.ignorePanelPop=true;history.back();}},0);}).observe($('#detail'),{attributes:true,attributeFilter:['open']});
+$('#detail').addEventListener('close',()=>{if($('#detail').open)return;state.panelSteps=[];if(history.state?.panel){state.ignorePanelPop=true;history.back();}});
 /* Ctrl+K actions: every action stays where it is in the interface; this is the fast route to it.
    Each action clicks the same control a person would, so there is one code path per action. */
 function shellCommands(){
@@ -3051,13 +3032,12 @@ $('#project-editor-form').addEventListener('submit',event=>{
     }finally{button.disabled=false;}
   });
 });
-const appLabel=kind=>({codex:'Codex',claude:'Claude Code',omp:'OMP',pi:'Pi',hermes:'Hermes',antigravity:'Antigravity'})[kind]||appName(kind);
 /* Continue in another app: the full conversation where the receiving app can import it, otherwise a handoff. Both chats link to each other. */
 function continuationNote(c){
   const to=c?.continued_to,from=c?.continued_from,caught=c?.caught_up_from;
-  if(to)return `<p>${to.method==='catch_up'?`This work moved back to the ${esc(appLabel(to.agent))} chat, now caught up.`:`You continued this work in ${esc(appLabel(to.agent))}.`} Messages here start a separate version.</p><button type="button" class="text-button" data-chat="${esc(to.chat_id)}">Open the ${esc(appLabel(to.agent))} chat →</button>`;
-  if(caught)return `<p>Caught up with what happened in the ${esc(appLabel(caught.agent))} chat.</p><button type="button" class="text-button" data-chat="${esc(caught.chat_id)}">Open it</button>`;
-  if(from)return `<p>Continued from “${esc(from.title)}” in ${esc(appLabel(from.agent))}${from.method==='import'?', with the full conversation':''}.</p><button type="button" class="text-button" data-chat="${esc(from.chat_id)}">Open the original</button><button type="button" class="text-button" data-catch-up="${esc(c.id)}" data-catch-up-into="${esc(from.chat_id)}">Back to ${esc(appLabel(from.agent))} and catch up</button>`;
+  if(to)return `<p>${to.method==='catch_up'?`This work moved back to the ${esc(appName(to.agent))} chat, now caught up.`:`You continued this work in ${esc(appName(to.agent))}.`} Messages here start a separate version.</p><button type="button" class="text-button" data-chat="${esc(to.chat_id)}">Open the ${esc(appName(to.agent))} chat →</button>`;
+  if(caught)return `<p>Caught up with what happened in the ${esc(appName(caught.agent))} chat.</p><button type="button" class="text-button" data-chat="${esc(caught.chat_id)}">Open it</button>`;
+  if(from)return `<p>Continued from “${esc(from.title)}” in ${esc(appName(from.agent))}${from.method==='import'?', with the full conversation':''}.</p><button type="button" class="text-button" data-chat="${esc(from.chat_id)}">Open the original</button><button type="button" class="text-button" data-catch-up="${esc(c.id)}" data-catch-up-into="${esc(from.chat_id)}">Back to ${esc(appName(from.agent))} and catch up</button>`;
   return '';
 }
 async function catchUp(id,into){
@@ -3070,7 +3050,7 @@ function paintContinuation(){const host=$('#chat-continuation');if(!host)return;
 async function openContinue(id,preferred=''){
   const business=state.business,d=await api('/api/chats/continue?business='+encodeURIComponent(business)+'&id='+encodeURIComponent(id));if(business!==state.business)return;
   const apps=[...(d.linked||[]),...(d.apps||[])],pick=Math.max(0,apps.findIndex(a=>a.id===preferred&&a.method!=='catch_up'));
-  details('Continue in another app',`<p>Pick up “${esc(d.chat.title)}” in another AI app.${d.continued_to?` It already continued in ${esc(appLabel(d.continued_to.agent))}; continuing again makes another copy.`:''}</p>${d.busy?'<p class="continue-busy" role="status">This chat is still working. Stop it or let it finish first.</p>':''}${apps.length?`<form id="continue-form" class="continue-options">${apps.map((a,i)=>`<label class="continue-option"><input type="radio" name="app" value="${esc(a.id)}" data-method="${esc(a.method)}" data-chat="${esc(a.chat_id||'')}" ${i===pick?'checked':''}><span class="continue-option-text"><strong>${esc(a.method==='catch_up'?a.name+' · the linked chat':a.name)}</strong><span class="source-chip ${a.method==='handoff'?'unverified':''}">${a.method==='import'?'Full conversation':a.method==='catch_up'?'Catch up':'Handoff'}</span><small>${esc(a.carries)}</small><small>${esc(a.cost)} ${esc(a.permission)}</small></span></label>`).join('')}<p class="small-note">${esc(d.privacy)} Only want a different model? Switch it in this chat instead; that keeps everything.</p>${moreAppsNote()}<div id="continue-status" class="continue-status" role="status" hidden></div><div class="inline-actions"><button class="primary" ${d.busy?'disabled':''}>Continue</button><button type="button" class="text-button" data-edit-chat="${esc(id)}">Cancel</button></div></form>`:empty('No other AI app connected','Connect another app, then continue this chat there.')+'<div class="inline-actions"><button type="button" class="secondary" data-settings-open="connection">Open AI connections</button></div>'}`);
+  details('Continue in another app',`<p>Pick up “${esc(d.chat.title)}” in another AI app.${d.continued_to?` It already continued in ${esc(appName(d.continued_to.agent))}; continuing again makes another copy.`:''}</p>${d.busy?'<p class="continue-busy" role="status">This chat is still working. Stop it or let it finish first.</p>':''}${apps.length?`<form id="continue-form" class="continue-options">${apps.map((a,i)=>`<label class="continue-option"><input type="radio" name="app" value="${esc(a.id)}" data-method="${esc(a.method)}" data-chat="${esc(a.chat_id||'')}" ${i===pick?'checked':''}><span class="continue-option-text"><strong>${esc(a.method==='catch_up'?a.name+' · the linked chat':a.name)}</strong><span class="source-chip ${a.method==='handoff'?'unverified':''}">${a.method==='import'?'Full conversation':a.method==='catch_up'?'Catch up':'Handoff'}</span><small>${esc(a.carries)}</small><small>${esc(a.cost)} ${esc(a.permission)}</small></span></label>`).join('')}<p class="small-note">${esc(d.privacy)} Only want a different model? Switch it in this chat instead; that keeps everything.</p>${moreAppsNote()}<div id="continue-status" class="continue-status" role="status" hidden></div><div class="inline-actions"><button class="primary" ${d.busy?'disabled':''}>Continue</button><button type="button" class="text-button" data-edit-chat="${esc(id)}">Cancel</button></div></form>`:empty('No other AI app connected','Connect another app, then continue this chat there.')+'<div class="inline-actions"><button type="button" class="secondary" data-settings-open="connection">Open AI connections</button></div>'}`);
   const form=$('#continue-form');if(!form)return;
   form.addEventListener('submit',event=>{event.preventDefault();if(form.dataset.busy)return;form.dataset.busy='1';form.querySelector('button.primary').disabled=true;
     const choice=form.querySelector('input[name=app]:checked'),app=choice.value,method=choice.dataset.method,status=$('#continue-status');
@@ -3113,7 +3093,8 @@ async function showChatDetails(id,note=''){
 function nativeMedia(items){
   return (items||[]).length?`<div class="native-output-media">${items.map(m=>`<button type="button" class="text-button" data-file="${esc(m.path)}" aria-label="Open ${esc(m.name||'image')}"><img class="media-preview" src="${esc(mediaURL(m.path))}" alt="${esc(m.name||'Image from your AI')}" loading="lazy"></button>`).join('')}</div>`:'';
 }
-const signInCommand={claude:'claude-login',codex:'codex-login',omp:'omp-login',pi:'pi-login',hermes:'hermes-setup'};
+// Each app's own sign-in, as AURA's app registry names it.
+const signInFor=kind=>state.data?.apps?.[kind]?.sign_in||'';
 /* What the latest reply points to: a site to look at (one on this computer opens as a preview), and another AI app
    it suggests continuing in. Both are just shortcuts; the reply itself is unchanged. */
 const LOCAL_SITE=/\bhttps?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?[^\s)\]>"'`]*/gi,WEB_LINK=/\bhttps?:\/\/[^\s)\]>"'`]+/gi;
@@ -3135,8 +3116,8 @@ function showMessages(latest=false) {
   paintContinuation();
   const failed=!state.busy&&(state.chatMeta?.status==='error'||(!state.chatMeta&&state.liveJob?.status==='error'));
   $('#request-recovery').hidden=!failed||state.needsCheck;
-  const lastReply=[...(state.chat||[])].reverse().find(m=>m.role==='assistant')?.text||'',signIn=failed&&signInCommand[state.chatMeta?.agent]&&/sign(?:ed)? ?in|log ?in|credential|authenticat/i.test(lastReply);
-  $('#signin-request-connection').hidden=!signIn;$('#signin-request-connection').dataset.terminalRun=signIn?signInCommand[state.chatMeta.agent]:'';$('#retry-request').textContent=state.chatMeta?.goal_id?'Prepare continuation':'Edit & retry';
+  const lastReply=[...(state.chat||[])].reverse().find(m=>m.role==='assistant')?.text||'',signIn=failed&&signInFor(state.chatMeta?.agent)&&/sign(?:ed)? ?in|log ?in|credential|authenticat/i.test(lastReply);
+  $('#signin-request-connection').hidden=!signIn;$('#signin-request-connection').dataset.terminalRun=signIn?signInFor(state.chatMeta.agent):'';$('#retry-request').textContent=state.chatMeta?.goal_id?'Prepare continuation':'Edit & retry';
   const detail=failed?((state.liveJob?.chat_id===state.chatMeta?.id?state.liveJob?.error_detail:'')||[...state.chat].reverse().find(m=>m.role==='assistant')?.error_detail||''):'';
   $('#request-error-details').hidden=!detail;$('#request-error-text').textContent=detail;
   const conversation=$('#conversation'), top=conversation.scrollTop, chat=state.chatMeta?.id||'';
@@ -3680,7 +3661,7 @@ async function newShellChat(draft=null,home=false){
 
 /* Continue in terminal: the same chat in its own app's full screen (every command, dialog and plugin the app has), in
    AURA's built-in terminal. While it is open, AURA leaves the chat to it; when it closes, AURA reads what happened there. */
-function terminalApp(chat){return !!chat?.native_id&&['claude','codex','pi','omp','hermes'].includes(chat.agent);}
+function terminalApp(chat){return !!chat?.native_id&&!!state.data?.apps?.[chat.agent]?.terminal;}
 async function continueInTerminal(id){
   if(!window.auraTerminal)throw new Error('The built-in terminal is not available here.');
   await window.auraTerminal.open({resume:id});
@@ -4244,50 +4225,46 @@ async function loadChatModelOptions(refresh=false){
 }
 /* Apps that sign in to model providers themselves (OMP, Pi, Hermes) offer Claude and ChatGPT models once signed in to
    that plan there. Each app's own sign-in runs in a terminal; AURA re-reads the models when it closes. */
-const providerSignIns={
-  omp:{claude:'omp-login-anthropic',chatgpt:'omp-login-openai',other:'omp-login'},
-  hermes:{claude:'hermes-login-anthropic',chatgpt:'hermes-login-openai',other:'hermes-model'},
-  pi:{other:'pi-login',hint:'(in Pi, type /login)'}};
+// From AURA's app registry: an app that signs in to model providers itself, with its plan sign-ins and full provider list.
+const providerApp=kind=>{const a=state.data?.apps?.[kind];return a?.provider_sign_in?a:null;};
 // Which plans an app already has models from. Models reached through OpenRouter or on this computer don't count.
 const signedInPlans=models=>{const has=family=>models.some(m=>m.provider===family&&!['openrouter','local'].includes(m.access));return {claude:has('anthropic'),chatgpt:has('openai')};};
 const planName={claude:'Claude',chatgpt:'ChatGPT'};
-/* Where each plan stands in an app: models listed, a sign-in that stopped working, signed in but left out of the
-   app's own model filter, or not signed in. The model list says the first; apps that report more (OMP) say the rest. */
+/* Where each plan stands in an app: models listed, a sign-in that stopped working, or not signed in. The model list
+   says the first; apps that report more about their sign-ins (OMP) say the second. */
 function planStatus(kind,models,report){
-  const has=signedInPlans(models||[]),out={have:[],stopped:[],hidden:[],missing:[]};
-  for(const p of ['claude','chatgpt']){const r=report?.[p];out[has[p]?'have':r?.filtered?'hidden':r?.state==='stopped'?'stopped':'missing'].push(p);}
+  const has=signedInPlans(models||[]),out={have:[],stopped:[],missing:[]};
+  for(const p of ['claude','chatgpt'])out[has[p]?'have':report?.[p]?.state==='stopped'?'stopped':'missing'].push(p);
   return out;
 }
 function providerSignInButtons(kind,models,report){
-  const s=providerSignIns[kind];if(!s)return '';
-  const st=planStatus(kind,models,report),open=st.missing.length+st.stopped.length+st.hidden.length;
-  if(!s.claude)return `<button type="button" class="text-button" data-terminal-run="${s.other}">${open?'Sign in…':'Sign in to more providers…'}</button> ${esc(s.hint)}`;
-  return [...st.hidden.map(p=>`<button type="button" class="text-button" data-show-plan="${p}" data-plan-app="${esc(kind)}">Show ${planName[p]} models</button>`),
-    ...st.stopped.map(p=>`<button type="button" class="text-button" data-terminal-run="${s[p]}">Sign in to ${planName[p]} again</button>`),
-    ...st.missing.map(p=>`<button type="button" class="text-button" data-terminal-run="${s[p]}">Sign in to ${planName[p]}</button>`),
-    `<button type="button" class="text-button" data-terminal-run="${s.other}">${open?'Other providers…':'Sign in to more providers…'}</button>`].join(' · ');
+  const s=providerApp(kind);if(!s)return '';
+  const st=planStatus(kind,models,report),open=st.missing.length+st.stopped.length,direct=p=>s.plans[p];
+  if(!Object.keys(s.plans).length)return `<button type="button" class="text-button" data-terminal-run="${esc(s.providers)}">${open?'Sign in…':'Sign in to more providers…'}</button> ${esc(s.sign_in_hint)}`;
+  return [...st.stopped.filter(direct).map(p=>`<button type="button" class="text-button" data-terminal-run="${esc(s.plans[p])}">Sign in to ${planName[p]} again</button>`),
+    ...st.missing.filter(direct).map(p=>`<button type="button" class="text-button" data-terminal-run="${esc(s.plans[p])}">Sign in to ${planName[p]}</button>`),
+    `<button type="button" class="text-button" data-terminal-run="${esc(s.providers)}">${open?'Other providers…':'Sign in to more providers…'}</button>`].join(' · ');
 }
 // What needs saying about an app's plans, before its buttons.
 function planNotes(kind,models,report){
   const st=planStatus(kind,models,report),app=esc(appName(kind)),list=ps=>ps.map(p=>planName[p]).join(' and ');
-  return [st.stopped.length&&`${app}'s ${list(st.stopped)} sign-in stopped working.`,
-    st.hidden.length&&`${app} is signed in to ${list(st.hidden)}, but its model list leaves those models out.`].filter(Boolean).join(' ');
+  return st.stopped.length?`${app}'s ${list(st.stopped)} sign-in stopped working.`:'';
 }
 function providerSignInText(kind,models,report){
-  const s=providerSignIns[kind];if(!s)return '';
+  if(!providerApp(kind))return '';
   const st=planStatus(kind,models,report),notes=planNotes(kind,models,report);
   return `${notes?notes+' ':st.have.length===2?'':`Have a Claude or ChatGPT plan? Sign in to it in ${esc(appName(kind))} to use its models here. `}${providerSignInButtons(kind,models,report)}`;
 }
 // Paints the line from the model list straight away, then again with what the app reports about its sign-ins.
 async function paintPlanSignins(el,kind,models,card=false){
-  if(!el||!providerSignIns[kind])return;
+  if(!el||!providerApp(kind))return;
   const paint=report=>{const st=planStatus(kind,models,report),notes=planNotes(kind,models,report);
     el.innerHTML=card?`${st.have.length?esc(st.have.map(p=>planName[p]).join(', ')):'No Claude or ChatGPT models yet'}${notes?'. '+notes:''} ${providerSignInButtons(kind,models,report)}`:providerSignInText(kind,models,report);};
   paint(null);
   try{const r=await cachedApi('/api/provider-signins?kind='+encodeURIComponent(kind));if(el.isConnected)paint(r.plans);}catch{/* the model list alone still says enough */}
 }
 function providerSignIn(kind,models){
-  return providerSignIns[kind]?`<p class="small-note provider-sign-in"><span data-plan-signin="${esc(kind)}"></span> <button type="button" class="text-button" id="chat-model-refresh">Refresh list</button></p>`:'';
+  return providerApp(kind)?`<p class="small-note provider-sign-in"><span data-plan-signin="${esc(kind)}"></span> <button type="button" class="text-button" id="chat-model-refresh">Refresh list</button></p>`:'';
 }
 document.addEventListener('click',event=>{if(event.target.closest('#chat-model-refresh')?.id==='chat-model-refresh'&&state.chatModelDraft)attempt(()=>loadChatModelOptions(true));});
 function paintChatModels(){

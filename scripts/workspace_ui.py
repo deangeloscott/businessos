@@ -38,6 +38,10 @@ import workspace_custom_agent
 import workspace_accounts
 import workspace_resume
 import workspace_agents
+import workspace_apps
+import workspace_app_updates
+import workspace_hermes_messages
+import workspace_services
 import workspace_locations
 import workspace_schedules
 import workspace_assistants
@@ -396,15 +400,10 @@ def installed_agents():
 
 def _installed_agents():
     """Small command adapters; models, accounts and tools remain host-owned."""
-    apps = [('codex', 'Codex', ['exec', '--skip-git-repo-check', '-'], '@openai/codex/bin/codex.js'),
-            ('claude', 'Claude Code', ['-p', '--output-format', 'text'], '@anthropic-ai/claude-code/cli.js'),
-            ('pi', 'Pi', ['--print'], '@mariozechner/pi-coding-agent/dist/cli.js'),
-            ('omp', 'OMP', ['--print'], '@oh-my-pi/pi-coding-agent/dist/cli.js'),
-            ('hermes', 'Hermes', ['chat', '--query-file', '-'], ''),
-            ('antigravity', 'Google (Antigravity)', ['--print'], '')]
     found = []
-    for key, name, options, entry in apps:
-        executable = shutil.which('agy' if key == 'antigravity' else key)
+    for key, app in workspace_apps.APPS.items():
+        name, options, entry = app['name'], app['print'], app.get('npm', '')
+        executable = shutil.which(app['command'])
         if not executable:
             found.append({'id': key, 'name': name, 'argv': None})
             continue
@@ -514,7 +513,7 @@ IMPORTERS={'omp':{'codex':'--from-codex','claude':'--from-claude'}}
 
 def workspace_library_app_name(app):
     import workspace_library
-    return workspace_library.APPS.get(app,app or 'its app')
+    return workspace_apps.name(app,app or 'its app')
 CONTINUE_JOBS={}
 
 
@@ -537,7 +536,7 @@ def imported_session(kind,env,source_id,since):
     return None
 
 
-class Workspace:
+class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneMessages, workspace_services.ServiceWatch):
     def __init__(self, agent=None, interface=None, settings_file=None):
         self.token = secrets.token_urlsafe(32)
         self.media_token = secrets.token_urlsafe(32)
@@ -2088,7 +2087,7 @@ class Workspace:
             except ValueError:return
         mode=workspace_accounts.mode_for(context)
         options=self.limit_options(bid,chat_id)
-        app_name={'claude':'Claude','codex':'Codex'}.get(options['app'],options['app'].capitalize())
+        app_name=workspace_apps.short(options['app'])
         if mode=='off':return
         if mode=='ask' or recovered:
             self.notify(bid,chat_id,f'{app_name} plan limit reached. Open the chat to choose how to continue.');return
@@ -2387,73 +2386,26 @@ class Workspace:
         except Exception as error:
             job.update(status='failed',step='The import did not finish: '+workspace_support.human_error(error))
 
-    TERMINAL_PRESETS={'claude-update':('claude',['update'],'Claude Code update'),'codex-update':('codex',['update'],'Codex update'),
-                      'omp-update':('omp',['update'],'OMP update'),'pi-update':('pi',['update','--self'],'Pi update'),
-                      'hermes-update':('hermes',['update'],'Hermes update'),
+    # Each app's sign-in, update and plan sign-ins come from the app registry; these are the extra named commands.
+    TERMINAL_PRESETS={**{name:preset[:3] for name,preset in workspace_apps.terminal_presets().items()},
                       'hermes-gateway-setup':('hermes',['gateway','setup'],'Hermes messages setup'),'hermes-gateway-start':('hermes',['gateway','start'],'Start Hermes messages'),
-                      'hermes-gateway-stop':('hermes',['gateway','stop'],'Stop Hermes messages'),'antigravity-update':('antigravity',['update'],'Antigravity update'),
-                      'claude-setup-token':('claude',['setup-token'],'Claude token'),'claude-login':('claude',['auth','login'],'Claude sign-in'),
-                      'codex-login':('codex',['login'],'Codex sign-in'),'omp-login':('omp',['login'],'OMP sign-in'),'pi-login':('pi',[],'Pi sign-in'),
-                      'hermes-setup':('hermes',['setup'],'Hermes setup'),
-                      # Apps that sign in to model providers themselves: straight to a Claude or ChatGPT plan, or any provider.
-                      'omp-login-anthropic':('omp',['login','anthropic'],'Claude sign-in for OMP'),
-                      'omp-login-openai':('omp',['login','openai-codex'],'ChatGPT sign-in for OMP'),
-                      'hermes-login-anthropic':('hermes',['auth','add','anthropic','--type','oauth'],'Claude sign-in for Hermes'),
-                      'hermes-login-openai':('hermes',['auth','add','openai-codex','--type','oauth'],'ChatGPT sign-in for Hermes'),
-                      'hermes-model':('hermes',['model'],'Hermes providers')}
-    SIGN_IN_PRESETS=frozenset({'claude-login','codex-login','omp-login','pi-login','hermes-setup','omp-login-anthropic','omp-login-openai',
-                               'hermes-login-anthropic','hermes-login-openai','hermes-model'})
-
-    # Plans people bring to apps that sign in to model providers themselves, by the provider ids those apps use.
-    PLAN_PROVIDERS={'claude':'anthropic','chatgpt':'openai-codex'}
-
-    def _omp(self,*args):
-        choice=self.native_choice('omp')
-        if not choice or not choice.get('argv'):raise ValueError('Install and connect OMP first.')
-        flags={'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}
-        done=subprocess.run([*workspace_agents.base_command(choice['argv']),*args],cwd=str(workspace_root()),env=self.agent_environment(choice),
-                            stdin=subprocess.DEVNULL,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=25,**flags)
-        if done.returncode:raise ValueError('OMP did not answer: '+(done.stderr or done.stdout).strip()[:200])
-        return json.loads(done.stdout)
+                      'hermes-gateway-stop':('hermes',['gateway','stop'],'Stop Hermes messages'),'claude-setup-token':('claude',['setup-token'],'Claude token')}
 
     def provider_signins(self,kind):
-        """What an app reports about its own sign-ins beyond its model list: plans signed in, sign-ins that stopped
-        working, and whether the app's model filter hides some models. OMP reports these; other apps' model lists
-        already reflect their sign-ins."""
+        """What an app reports about its own plan sign-ins beyond its model list (OMP: sign-ins that stopped working)."""
         if self.native_kind(kind)!='omp':return {'plans':{}}
-        usage=self._omp('usage','--json','--no-extensions')
-        try:enabled=self._omp('config','get','enabledModels','--json').get('value') or []
-        except (ValueError,OSError,subprocess.SubprocessError):enabled=[]
-        active={r.get('provider') for r in usage.get('reports') or [] if isinstance(r,dict)}
-        broken={r.get('provider') for r in usage.get('disabledCredentials') or [] if isinstance(r,dict)}
-        plans={}
-        for plan,provider in self.PLAN_PROVIDERS.items():
-            state='signed_in' if provider in active else 'stopped' if provider in broken else 'none'
-            shown=not enabled or any(p in {'*','**','*/*','**/*'} or str(p).startswith(provider+'/') for p in enabled)
-            plans[plan]={'state':state,'filtered':state=='signed_in' and not shown}
-        return {'plans':plans}
+        choice=self.native_choice('omp')
+        if not choice or not choice.get('argv'):raise ValueError('Install and connect OMP first.')
+        return {'plans':workspace_agents.omp_plan_signins(choice['argv'],workspace_root(),self.agent_environment(choice))}
 
-    def show_plan_models(self,kind,plan):
-        """Add a signed-in plan's models to OMP's own model filter, with OMP's own config command."""
-        if self.native_kind(kind)!='omp' or plan not in self.PLAN_PROVIDERS:raise ValueError('Choose OMP and Claude or ChatGPT.')
-        enabled=self._omp('config','get','enabledModels','--json').get('value') or []
-        if not enabled:return {'ok':True}  # no filter: OMP already lists every signed-in model
-        pattern=self.PLAN_PROVIDERS[plan]+'/*'
-        if pattern not in enabled:self._omp_set('enabledModels',[*enabled,pattern])
-        self.option_cache.pop('omp',None)
-        return {'ok':True}
-
-    def _omp_set(self,key,value):
-        choice=self.native_choice('omp');flags={'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}
-        done=subprocess.run([*workspace_agents.base_command(choice['argv']),'config','set',key,json.dumps(value)],cwd=str(workspace_root()),
-                            env=self.agent_environment(choice),stdin=subprocess.DEVNULL,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=25,**flags)
-        if done.returncode:raise ValueError('OMP did not save the change: '+(done.stderr or done.stdout).strip()[:200])
+    def installed_apps(self):
+        """The AI apps on this computer, for the feature modules mixed into this class."""
+        return installed_agents()
 
     def terminal_purpose(self,name):
         """What a named terminal is for, so the interface can re-read what it changed once it closes."""
-        if name.endswith('-update'):return 'app-update:'+name[:-7]
-        if name in self.SIGN_IN_PRESETS:return 'sign-in:'+self.TERMINAL_PRESETS[name][0]
-        return ''
+        preset=workspace_apps.terminal_presets().get(name)
+        return f'{preset[3]}:{preset[0]}' if preset else ''
 
     def terminal_command(self,name):
         """A plain shell gets the person's normal environment, never AURA's saved keys. Named app commands run as AURA runs that app."""
@@ -2506,311 +2458,6 @@ class Workspace:
                 for kind in made:row['saved'][kind]=row['saved'].get(kind,0)+1
         return {'services':sorted(by.values(),key=lambda r:(-r['calls'],r['name']))}
 
-    def missing_app(self,kind):
-        """What to say when a chat's app is no longer installed here: plainly, with the way forward."""
-        known={a['id']:a['name'] for a in installed_agents()}
-        installed=any(a['id']==kind and a.get('argv') for a in installed_agents())
-        name=known.get(kind) or {'configured':'Your custom AI app'}.get(kind,kind or 'This app')
-        return f"{name} isn't working from AURA right now. Open it once to check it, then try again." if installed else f"{name} isn't installed on this computer anymore. Reinstall it, or continue this chat in another app."
-
-    APP_CHECK_EVERY=6*3600
-
-    def apps_in_use(self):
-        """The AI apps AURA works with here (connected and installed), each once."""
-        import workspace_app_updates
-        kinds=set(self.preferences.get('connected_apps',{}))|{self.connection_kind}
-        return [a for a in installed_agents() if a['id'] in workspace_app_updates.APPS and a['id'] in kinds and a.get('argv')]
-
-    def app_note(self,title,kind,**refs):
-        """One line in every business's bell here: app updates belong to the computer, not to one business."""
-        base=workspace_root()/'instances'
-        for folder in sorted(base.iterdir()) if base.is_dir() else []:
-            self.notify(folder.name,None,title,kind=kind,**refs)
-
-    def observe_app(self,kind,name,items):
-        """Keep the latest list an app reports (its models, commands, skills). After the app's version changed, what
-        appeared since is new in that version, said once in one line."""
-        import workspace_app_updates as ups
-        items=[str(x) for x in items or [] if x][:3000]
-        if not items:return
-        with self.lock:
-            state=self.preferences.setdefault('app_versions',{}).setdefault(kind,{})
-            lists=state.setdefault('lists',{});before=lists.get(name);current=state.get('version')
-            lists[name]=items
-            if before is None or not current or state.get('lists_version',current)==current:
-                state.setdefault('lists_version',current);self.save_preferences();return
-            found=ups.added(before,items)
-            news=state.setdefault('news',{}).setdefault(current,{})
-            if found:news[name]=list(dict.fromkeys([*news.get(name,[]),*found]))
-            done=state.setdefault('news_seen',{}).setdefault(current,[])
-            if name not in done:done.append(name)
-            # Every list is compared once after an update; then this version is the new baseline.
-            if set(done)>=set(lists):state['lists_version']=current
-            text=ups.news(ups.APPS[kind]['name'],current,news)
-            self.save_preferences()
-        if text and found:
-            ident='app-new-'+kind+'-'+current
-            with self.lock:
-                existing=[n for n in self.preferences['notification_items'] if n.get('app_note')==ident]
-                for n in existing:n.update(title=text,read=False,delivered=False)
-                if existing:self.save_preferences();return
-            base=workspace_root()/'instances'
-            for folder in sorted(base.iterdir()) if base.is_dir() else []:
-                with self.lock:
-                    self.preferences['notification_items']=[*self.preferences['notification_items'],{'id':new_id(12),'business_id':folder.name,'chat_id':None,
-                        'kind':'app_new','agent':'AURA','title':text,'status':'complete','at':time.time(),'read':False,'delivered':False,'app_note':ident}][-50:]
-            with self.lock:self.save_preferences()
-
-    def check_apps(self,force=False):
-        """Read each app's version; after an update, check what AURA relies on and note what is new; say when the app
-        reports a newer version. No AI request is made, and nothing runs while another check is going."""
-        import workspace_app_updates as ups
-        if not self.app_check_lock.acquire(blocking=False):return
-        try:
-            now=time.time()
-            for choice in self.apps_in_use():
-                kind=choice['id'];spec=ups.APPS[kind]
-                with self.lock:state=dict(self.preferences.setdefault('app_versions',{}).setdefault(kind,{}))
-                if not force and now-state.get('checked_at',0)<self.APP_CHECK_EVERY:continue
-                argv=self.interactive_command(kind,choice);env=self.agent_environment(choice)
-                found=ups.version(argv,env)
-                with self.lock:
-                    saved=self.preferences['app_versions'][kind];previous=saved.get('version')
-                    saved['checked_at']=now
-                    if found:saved['version']=found
-                    self.save_preferences()
-                if found and previous and found!=previous:self.after_app_update(kind,choice,previous,found)
-                elif found and not previous:
-                    try:self.observe_app(kind,'models',[m['id'] for m in self.agent_options(kind)['models']])
-                    except (OSError,ValueError,subprocess.SubprocessError):pass
-                if spec.get('check') and (force or now-state.get('latest_at',0)>86400):
-                    newer=ups.latest(kind,argv,env)
-                    with self.lock:
-                        saved=self.preferences['app_versions'][kind];saved.update(latest=newer,latest_at=now)
-                        tell=newer and newer!=saved.get('version') and saved.get('latest_told')!=newer
-                        if tell:saved['latest_told']=newer
-                        self.save_preferences()
-                    if tell:self.app_note(f"{spec['name']} {newer} is available.",'app_update',item_id=kind)
-            self.check_retired()
-        finally:self.app_check_lock.release()
-
-    def after_app_update(self,kind,choice,old,new):
-        """An app updated itself: check, without any AI request, that AURA can still list its models, reach it and
-        read its scheduled tasks. A problem is one short line; what is new is noted as it is seen."""
-        import workspace_app_updates as ups,workspace_schedules
-        name=ups.APPS[kind]['name'];problems=[]
-        try:
-            models=[m['id'] for m in self.agent_options(kind,refresh=True)['models']]
-            if not models and kind!='hermes':problems.append('list its models')
-            self.observe_app(kind,'models',models)
-        except (OSError,ValueError,subprocess.SubprocessError):problems.append('list its models')
-        model=(self.preferences.get('connected_apps',{}).get(kind) or {}).get('model','')
-        try:
-            if kind=='hermes':workspace_agents.check_transport(choice['argv'],kind,workspace_root(),self.agent_environment(choice))
-            elif model:workspace_agents.check_signin(choice['argv'],kind,model,workspace_root(),self.agent_environment(choice))
-        except (OSError,ValueError,subprocess.SubprocessError):problems.append('reach it')
-        label=ups.SCHEDULE_NAMES.get(kind)
-        if label:
-            try:notes=workspace_schedules.inventory(workspaces=[workspace_root().resolve()])['notes']
-            except (OSError,ValueError):notes=[label]
-            if any(str(n).startswith(label) for n in notes):problems.append('read its scheduled tasks')
-        with self.lock:self.preferences['app_versions'][kind].update(updated_from=old,problems=problems)
-        if problems:self.app_note(f"{name} updated to {new}, and AURA can't {' or '.join(problems)} yet.",'app_problem',item_id=kind)
-
-    def retired_choices(self):
-        """Saved choices naming a model its app no longer offers: a chat, an agent, or an app's default. Only checked
-        against a model list the app actually returned, so a failed listing never looks like a retirement."""
-        out=[]
-        for kind,options in list(self.option_cache.items()):
-            if not isinstance(kind,str) or not isinstance(options,dict):continue
-            ids={m.get('id') for m in options.get('models') or [] if isinstance(m,dict)}
-            if not ids:continue
-            app=next((a['name'] for a in installed_agents() if a['id']==kind),kind)
-            gone=lambda model:bool(model) and model not in ids and model.lower() not in {'default','app default'}
-            default=(self.preferences.get('connected_apps',{}).get(kind) or {}).get('model','')
-            if gone(default):out.append({'where':'default','id':kind,'name':app+' default','model':default,'app':app})
-            for chat in self.preferences.get('chats',[]):
-                if chat.get('agent')==kind and not chat.get('archived') and gone(chat.get('model','')):
-                    out.append({'where':'chat','id':chat['id'],'name':chat.get('title') or 'A chat','model':chat['model'],'app':app,'business_id':chat.get('business_id')})
-            for bid,profiles in (self.preferences.get('assistants') or {}).items():
-                for p in profiles or []:
-                    if p.get('archived_at') or (p.get('native_agent') or {}).get('app')=='hermes':continue
-                    if (p.get('app') or self.connection_kind)==kind and gone(p.get('model','')):
-                        out.append({'where':'agent','id':p['id'],'name':p.get('name') or 'An agent','model':p['model'],'app':app,'business_id':bid})
-        return out
-
-    def check_retired(self):
-        """Say once when a saved choice names a model its app no longer offers, with where to choose another."""
-        for r in self.retired_choices():
-            key=f"{r['where']}:{r['id']}:{r['model']}"
-            with self.lock:
-                seen=self.preferences.setdefault('retired_seen',[])
-                if key in seen:continue
-                self.preferences['retired_seen']=[*seen,key][-300:]
-            title=f"{r['name']} uses {r['model']}, which {r['app']} no longer offers. Choose another model."
-            refs={'item_id':r['id'],'item_title':r['where']}
-            if r.get('business_id'):self.notify(r['business_id'],r['id'] if r['where']=='chat' else None,title,kind='retired',**refs)
-            else:self.app_note(title,'retired',**refs)
-
-    def app_status(self):
-        """Each app AURA works with here: its version, a newer one when the app reports it, what the last check found,
-        the command to update it, and saved choices whose model is gone."""
-        import workspace_app_updates as ups
-        with self.lock:versions=copy.deepcopy(self.preferences.get('app_versions',{}))
-        apps=[]
-        for a in self.apps_in_use():
-            v=versions.get(a['id'],{})
-            apps.append({'kind':a['id'],'name':a['name'],'installed':bool(a.get('argv')),'version':v.get('version'),'latest':v.get('latest') if v.get('latest')!=v.get('version') else None,
-                         'checked_at':v.get('checked_at'),'problems':v.get('problems',[]),'updated_from':v.get('updated_from'),'update':a['id']+'-update'})
-        return {'apps':apps,'retired':self.retired_choices()}
-
-    # ---- Hermes messages: phone chats in AURA, and notices back to the phone -------------------------------------
-    PHONE_AWAY=600  # no AURA window in use for this long counts as away from the computer, unless you chose otherwise
-    PHONE_AFTER=(5,10,30,60)  # the minutes you can choose
-
-    def hermes_messages_status(self):
-        """Hermes's gateway as Hermes reports it, and the two opt-in settings."""
-        import workspace_hermes_messages as hm
-        choice=self.native_choice('hermes')
-        with self.lock:chats=dict(self.preferences.get('hermes_messages') or {});phone=dict(self.preferences.get('phone_notices') or {})
-        if not choice:return {'installed':False,'chats':chats,'phone':phone}
-        return {'installed':True,'gateway':hm.gateway(self.agent_environment(choice)),'chats':chats,'phone':phone,'workspace':self.workspace_path}
-
-    def hermes_messages_settings(self,data):
-        """Turn phone chats (into one business) and phone notices on or off. Turning chats on brings in the past week."""
-        import workspace_hermes_messages as hm
-        choice=self.native_choice('hermes')
-        if not choice:raise ValueError('Install Hermes to use it from your phone.')
-        with self.lock:
-            if 'chats' in data:
-                bid=data['chats']
-                if bid:
-                    if not (workspace_root()/'instances'/str(bid)).is_dir():raise ValueError('Choose a business in this workspace.')
-                    old=self.preferences.get('hermes_messages') or {}
-                    self.preferences['hermes_messages']={'business':bid,'workspace':self.workspace_path,'since':old.get('since') if old.get('business') else time.time()-7*86400}
-                else:self.preferences.pop('hermes_messages',None)
-            after=data.get('phone_after')
-            if after is not None and (isinstance(after,bool) or after not in self.PHONE_AFTER):raise ValueError('Choose 5, 10, 30 or 60 minutes.')
-            if 'phone' in data:
-                if data['phone'] is True:
-                    home=hm.gateway(self.agent_environment(choice))['home']
-                    if not home:raise ValueError("Set up Hermes messages first, so Hermes knows your chat.")
-                    self.preferences['phone_notices']={'on':True,'platform':home,'since':time.time()}
-                else:self.preferences.pop('phone_notices',None)
-            if after is not None and self.preferences.get('phone_notices'):self.preferences['phone_notices']['after']=after*60
-            self.save_preferences()
-        if data.get('chats'):threading.Thread(target=self.check_hermes_messages,daemon=True,name='aura-hermes-messages').start()
-        return self.hermes_messages_status()
-
-    def check_hermes_messages(self):
-        """Bring your new phone conversations into the chosen business, each once, with one bell note. Conversations
-        from anyone else stay in Add existing, named by sender. Reads Hermes's records only; no AI request."""
-        import workspace_hermes_messages as hm
-        if not self.hermes_check_lock.acquire(blocking=False):return
-        try:
-            with self.lock:setting=dict(self.preferences.get('hermes_messages') or {})
-            bid=setting.get('business');choice=self.native_choice('hermes')
-            if not bid or not choice or setting.get('workspace')!=self.workspace_path:return
-            found=hm.conversations(self.agent_environment(choice),setting.get('since',0))
-            with self.lock:
-                chats={c.get('native_id'):c for c in self.preferences['chats'] if c.get('agent')=='hermes'}
-                seen=set(self.preferences.get('hermes_seen',[]));tries=self.preferences.setdefault('hermes_tries',{})
-                for c in found:  # chats added by hand earlier also say where they came from
-                    if c['id'] in chats and not chats[c['id']].get('gateway'):chats[c['id']]['gateway']=c['from'];self.save_preferences()
-            for c in reversed(found):
-                if c['id'] in chats or c['id'] in seen:continue
-                if c['yours']:
-                    try:added=self.native_chats(bid,'hermes',c['id'],add=True)
-                    except (OSError,ValueError,subprocess.SubprocessError):
-                        with self.lock:
-                            tries[c['id']]=tries.get(c['id'],0)+1  # a conversation Hermes can't export is left to Add existing
-                            if tries[c['id']]<3:self.save_preferences();continue
-                        added=None
-                    with self.lock:
-                        chat=next((x for x in self.preferences['chats'] if added and x['id']==added['id']),None)
-                        if chat:chat.update(gateway=c['from'],gateway_marker=hm.marker(self.agent_environment(choice),c['id']))
-                with self.lock:
-                    self.preferences['hermes_seen']=[*self.preferences.get('hermes_seen',[]),c['id']][-500:];tries.pop(c['id'],None);self.save_preferences()
-                if c['yours'] and chat:self.notify(bid,chat['id'],f"New chat from {c['from']}: {chat.get('title') or 'Hermes conversation'}",kind='phone_chat')
-        finally:self.hermes_check_lock.release()
-
-    def phone_line(self,item):
-        """The one line a bell item becomes on the phone, or '' when it isn't one of the three kinds worth it."""
-        kind=item.get('kind');chat=next((c for c in self.preferences['chats'] if c['id']==item.get('chat_id')),None) if item.get('chat_id') else None
-        title=(chat or {}).get('title') or item.get('title') or ''
-        if not kind and item.get('status')=='complete':label='Finished'
-        elif not kind and item.get('status')=='error':label='Stopped with a problem'
-        elif kind=='input':label='Waiting for you'
-        elif kind in {'app_problem','service'}:label='Problem';title=item.get('title') or title
-        elif kind in {'limit','task_limit'}:label='Plan limit';title=item.get('title') or title  # says what happened and what's next
-        else:return ''
-        try:name=json.loads((workspace_root()/'instances'/item['business_id']/'context/business.json').read_text(encoding='utf-8')).get('name')
-        except (OSError,ValueError,KeyError,TypeError):name=''
-        return f"AURA{' · '+name if name else ''}: {label}{' · '+title if title else ''}"
-
-    def send_phone_notices(self):
-        """While you're away from AURA, send what finished, is waiting for you or hit a problem after you left, to your
-        own chat, once each. A few at a time, the rest as one line. A send that fails is tried again a few minutes later."""
-        import workspace_hermes_messages as hm
-        if not self.phone_lock.acquire(blocking=False):return  # a slow send is still going
-        try:
-            with self.lock:setting=dict(self.preferences.get('phone_notices') or {})
-            left=getattr(self,'ui_active_at',0)
-            if not setting.get('on') or time.time()-left<setting.get('after',self.PHONE_AWAY):return
-            if time.time()<getattr(self,'phone_retry_at',0):return  # after a failed send, wait a few minutes, not 15 seconds
-            choice=self.native_choice('hermes')
-            if not choice:return
-            now=time.time()
-            with self.lock:
-                due=[([n],line) for n in self.preferences['notification_items'] if not n.get('phone') and not n.get('read') and max(setting.get('since',now),left)<n.get('at',0)<=now-30
-                     and now-n.get('at',0)<6*3600 for line in [self.phone_line(n)] if line]
-            if len(due)>3:due=[*due[:2],([n for items,_ in due[2:] for n in items],f'AURA: {len(due)-2} more updates. Open AURA to see them.')]
-            argv=self.interactive_command('hermes',choice);env=self.agent_environment(choice)
-            for items,line in due:
-                problem=hm.send(argv,env,setting.get('platform','telegram'),line)
-                with self.lock:
-                    # A send that ran out of time may have arrived: try once more, then stop, so at worst it comes twice.
-                    retrying=problem==hm.TIMED_OUT and not all(n.get('phone_timed_out') for n in items)
-                    if not problem or problem==hm.TIMED_OUT and not retrying:
-                        for n in items:n['phone']=True
-                    elif retrying:
-                        for n in items:n['phone_timed_out']=True
-                    saved=self.preferences.get('phone_notices')
-                    if saved:saved['problem']='' if retrying else problem  # "check your phone" only once AURA stops trying
-                    self.save_preferences()
-                if problem:self.phone_retry_at=time.time()+300;break
-        finally:self.phone_lock.release()
-
-    def hermes_answering(self,chat):
-        """A phone conversation Hermes is answering right now takes one message at a time."""
-        import workspace_hermes_messages as hm
-        choice=self.native_choice('hermes')
-        return bool(choice and chat.get('gateway') and hm.answering(self.agent_environment(choice),chat.get('native_id')))
-
-    def service_problems(self,bid):
-        """Connected services this business's work relied on that its app's settings now show as turned off, or that were
-        connected there before and are gone. Connections an app keeps elsewhere (claude.ai connectors) are never flagged."""
-        import workspace_services,workspace_library
-        if not self.reads_app_records():return []
-        with self.lock:
-            chats=[c for c in self.preferences['chats'] if c['business_id']==bid and c.get('workspace',self.workspace_path)==self.workspace_path and c.get('native_id')]
-        apps={str(c['native_id']):c.get('agent') for c in chats}
-        relied={}
-        for ident,called in workspace_services.used(apps,workspace_root()).items():
-            for name in called:relied.setdefault(name,set()).add(apps[ident])
-        if not relied:return []
-        now={}
-        for app,name,disabled in workspace_library.connections(workspace_root(),workspace_library.APPS,every_folder=True):
-            key=app+':'+workspace_library.normalized(workspace_library.service_title(name));now[key]=now.get(key,True) and disabled
-        before={app+':'+workspace_library.normalized(workspace_library.service_title(name)) for app,names in workspace_services.known().items() for name in names}
-        problems=[]
-        for name,owners in sorted(relied.items()):
-            for app in sorted(a for a in owners if a):
-                key=app+':'+workspace_library.normalized(name)
-                if now.get(key) is True:problems.append({'service':name,'app':app,'problem':'off'})
-                elif key not in now and key in before:problems.append({'service':name,'app':app,'problem':'gone'})
-        return problems
-
     def check_saved_work(self):
         """The after part of working anywhere: when findings, decisions or outputs are saved outside a chat AURA is showing
         (directly in an AI app, or by a scheduled task), ring the bell once per app with what was saved. Work saved in an
@@ -2844,22 +2491,6 @@ class Workspace:
                 what=parts[0] if len(parts)==1 else ', '.join(parts[:-1])+' and '+parts[-1]
                 title=next((str(o.get('statement') or o.get('title') or o.get('business_role') or '') for o in rows if o.get('statement') or o.get('title')),'')
                 self.notify(bid,None,f"{who} saved {what}"+(f": “{title[:80]}”" if len(rows)==1 and title else '.'),kind='saved',item_id=rows[0]['id'])
-
-    def check_service_problems(self):
-        """Ring the bell once when a connected service that work relied on is turned off or gone from its app."""
-        base=workspace_root()/'instances'
-        for folder in sorted(base.iterdir()) if base.is_dir() else []:
-            bid=folder.name
-            try:problems=self.service_problems(bid)
-            except (OSError,ValueError):continue
-            for p in problems:
-                key=f"{bid}:{p['app']}:{p['service']}:{p['problem']}"
-                with self.lock:
-                    seen=self.preferences.setdefault('service_problems_seen',[])
-                    if key in seen:continue
-                    self.preferences['service_problems_seen']=[*seen,key][-200:]
-                app_name=workspace_library_app_name(p['app'])
-                self.notify(bid,None,f"{p['service']} is {'turned off' if p['problem']=='off' else 'no longer connected'} in {app_name}. Work in this business relied on it.",kind='service')
 
     def resumed_in_terminal(self,chat_id):
         """The open terminal that has this chat in its app's own screen, if any."""
@@ -2931,7 +2562,7 @@ class Workspace:
         import workspace_terminal,workspace_native_chats
         with self.lock:
             source=self.source_chat(bid,chat_id);connected=dict(self.preferences['connected_apps'])
-        names={'codex':'Codex','claude':'Claude Code','omp':'OMP','pi':'Pi','hermes':'Hermes','antigravity':'Antigravity'}
+        names={kind:workspace_apps.short(kind) for kind in workspace_apps.APPS}
         estimate=None
         if source.get('agent') in IMPORTERS.get('omp',{}) and source.get('native_id'):
             choice=self.native_choice(source['agent'])
@@ -3385,6 +3016,8 @@ class Workspace:
             result={'aura':{'version':os_version(),'selected_app':owner.connection_kind or 'not selected','configured_command_available':bool(owner.configured_agent),'interface':'standard' if owner.static==STATIC else 'custom','chats':chats,'working_requests':running},
                     'computer':optional(lambda:owner.cached_read(('support-machine',),lambda:workspace_support.machine(owner.workspace_path),seconds=30),'Computer details',{}),'apps':apps,'reported_app_versions':versions,'connections':services,
                     'library_counts':kinds,'performance':self.performance.snapshot(),'recent_errors':self.errors.snapshot(),'notes':notes,
+                    # How the last AURA update went, step by step, for whoever looks into a slow or failed one.
+                    'last_update':optional(lambda:{k:v for k,v in (workspace_updates.read(self.updates.path).get('last_update') or {}).items() if k in {'version','outcome','seconds'}},'Update details',{}),
                     'excluded':['credentials','account identities','environment variables','chat contents','business records','workspace names and paths','raw logs']}
             if names and catalog is not None:result['library_names']=[{'kind':r.get('kind'),'title':owner.connections.redact(str(r.get('title','')))[:160],**({'version':str(r['version'])} if re.fullmatch(r'[0-9][0-9A-Za-z.+-]{0,60}',str(r.get('version',''))) else {})} for r in catalog]
             return result
@@ -3416,6 +3049,7 @@ class Workspace:
                 'usage_alerts': self.preferences.get('usage_settings',{}).get(bid,{}).get('alerts') is True,
                 'model_picker': self.preferences['model_picker'],
                 'harness_permissions': self.preferences.get('harness_permissions',{}),
+                'apps': workspace_apps.interface(),
                 'full_access_modes': list(workspace_permissions.FULL_ACCESS_MODES),
                 'library_preferences': self.preferences['library'].get(bid, {'favorites':[],'recent':[]}),
                 'dismissed_suggestions': self.preferences['dismissed_suggestions'].get(bid, []),
@@ -3701,7 +3335,7 @@ class Workspace:
                     'chat':{'kind':self.connection_kind,'model':main.get('model',''),'effort':main.get('effort',''),'title':'Schedule · '+task['name'][:80],
                             'text':f"If you can control my screen, please open the {choice['name']} app, find my scheduled task “{task['name']}” and {ask}. "
                                    "Tell me what you did, or that you can't control the screen."}}
-        for field, limit in [('name',200),('description',20000),('when',300),('schedule',300),('model',500),('effort',32),('request',2000)]:
+        for field, limit in [('name',200),('description',20000),('when',300),('schedule',300),('model',500),('model_name',200),('effort',32),('request',2000)]:
             if field in payload and (not isinstance(payload[field],str) or len(payload[field])>limit or '\x00' in payload[field]):
                 raise ValueError('Keep the task name, instructions and timing within the field limits.')
         if action=='create' and any(not str(payload.get(k) or '').strip() for k in ('name','description','when','model')):
@@ -3739,7 +3373,7 @@ class Workspace:
         if when and kind in computer.APPS:
             # A timing chosen in the form needs no AI to understand it: AURA puts the task on the computer's scheduler
             # itself, the same way its helper does when an AI sets one up.
-            made=computer.create(bid,kind,payload['name'],raw,payload['description'],payload.get('model',''),payload.get('effort',''),workspace=root)
+            made=computer.create(bid,kind,payload['name'],raw,payload['description'],payload.get('model',''),payload.get('effort',''),workspace=root,model_name=payload.get('model_name',''))
             items=workspace_schedules.inventory(workspaces=folders)['items']
             self.sync_task_links(bid,items)
             listed=next((t for t in items if t.get('native_id')==made['id']),None)

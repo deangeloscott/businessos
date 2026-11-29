@@ -29,10 +29,12 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from _common import PRODUCT_ROOT,new_id,workspace_root
 from workspace_startup import state_dir,takes_over
 
-APPS = ('claude','codex','omp','pi')  # apps whose own scheduler AURA cannot reach from their command line
-NAMES = {'claude':'Claude Code','codex':'Codex','omp':'OMP','pi':'Pi'}
-# Each app's own name for running without asking; Pi has no permission modes.
-FULL = {'claude':'bypassPermissions','codex':'full','omp':'yolo','pi':'native'}
+import workspace_apps
+# Apps whose own scheduler AURA cannot reach from their command line, with each one's own word for running without
+# asking (Pi has no permission modes).
+FULL = workspace_apps.unattended()
+APPS = tuple(FULL)
+NAMES = {kind:workspace_apps.name(kind) for kind in APPS}
 DAYS = ('mon','tue','wed','thu','fri','sat','sun')
 FLAGS = {'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}
 
@@ -268,7 +270,7 @@ def follow():
     return moved
 
 
-def create(bid,app,name,when,prompt,model='',effort='',permission='',workspace=None):
+def create(bid,app,name,when,prompt,model='',effort='',permission='',workspace=None,model_name=''):
     """Add a task to the computer's scheduler. Permission is chosen once here, so unattended runs don't stop to ask."""
     import workspace_permissions
     if app not in APPS:raise ValueError('This app keeps its own scheduler; set the task up there.')
@@ -278,11 +280,12 @@ def create(bid,app,name,when,prompt,model='',effort='',permission='',workspace=N
     if app!='pi':workspace_permissions.validate(app,permission)
     root=Path(workspace or workspace_root()).resolve()
     if not (root/'instances'/bid).is_dir():raise ValueError('Choose a business in this workspace.')
-    task={'id':new_id(9).replace('-','x'),'business_id':bid,'app':app,'name':name,'prompt':prompt,'when':parse_when(when),'model':model,'effort':effort,
+    task={'id':new_id(9).replace('-','x'),'business_id':bid,'app':app,'name':name,'prompt':prompt,'when':parse_when(when),'model':model,'model_name':str(model_name or '')[:120],'effort':effort,
           'permission':permission,'workspace':str(root),'created':time.time(),'paused':False,'path':os.environ.get('PATH','')}
     save(task)
     try:_place(task)
     except Exception:definition_path(task['id']).unlink(missing_ok=True);raise
+    _STATUS['at']=0  # the next list reads the scheduler again, so the new task shows as it is
     return task
 
 

@@ -338,7 +338,8 @@ def handoff_brief(app,bid,chat_id,returning=False,after=None):
             reply=None
 
     if not exchanges:raise ValueError('This conversation has nothing to continue from yet.')
-    source={'codex':'Codex','claude':'Claude Code','omp':'OMP','pi':'Pi','hermes':'Hermes','antigravity':'Antigravity'}.get(chat.get('agent'),str(chat.get('agent') or 'another app'))
+    import workspace_apps
+    source=workspace_apps.short(chat.get('agent')) if chat.get('agent') in workspace_apps.APPS else str(chat.get('agent') or 'another app')
     origin=f'the chat “{chat.get("title","Untitled")}” in {source}'+(f' ({chat["model"]})' if chat.get('model') else '')
     lines=[f'While this chat was paused, the work continued in {origin}. Here are the available updates. Continue from where it now stands.' if returning else
            f'This continues work from {origin}. It is a new conversation for you: only what is below was carried over.']

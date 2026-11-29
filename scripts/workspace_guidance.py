@@ -28,7 +28,8 @@ def attachment_block(product, workspace):
 
 def attach(kind, product, workspace):
     product, workspace = Path(product).resolve(), Path(workspace).resolve()
-    name = {'claude':'CLAUDE.md', 'pi':'AGENTS.md', 'omp':'AGENTS.md'}.get(kind)
+    import workspace_apps
+    name = workspace_apps.APPS.get(kind, {}).get('guidance') if kind in {'claude', 'pi', 'omp'} else None
     if kind == 'claude' and not (workspace / name).exists() and (workspace / '.claude/CLAUDE.md').is_file():
         name = '.claude/CLAUDE.md'
     if kind == 'pi' and (workspace / 'AGENTS.override.md').exists():

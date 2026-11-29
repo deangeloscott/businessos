@@ -436,7 +436,7 @@ window.auraView=(()=>{
   }
   const costLabel=g=>[g.cost_usd?(g.app_estimates?'≈ ':'')+money(g.cost_usd):'',g.api_count?`≈ ${money(g.api_usd)} at API prices`:''].filter(Boolean).join(' · ');
   const planLabel=(v,approx,window)=>`${approx?'≈ ':''}${v<10?v.toFixed(1):Math.round(v)}% of ${String(window||'plan').toLowerCase()}`;
-  const effortAmount=(v,metric,g)=>metric==='plan'?planLabel(v,g?.planApprox,g?.plan_of?.window):metric==='cost_usd'&&g?costLabel(g)||money(v):metric==='tokens'?compact(v)+' tokens':metric==='saved'?count(v,'saved record'):count(v,'request');
+  const effortAmount=(v,metric,g)=>metric==='plan'?planLabel(v,g?.planApprox,g?.plan_of?.share_window||g?.plan_of?.window):metric==='cost_usd'&&g?costLabel(g)||money(v):metric==='tokens'?compact(v)+' tokens':metric==='saved'?count(v,'saved record'):count(v,'request');
   const perSaved=g=>g.saved&&g.cost_usd&&!g.missing_costs?money(g.cost_usd/g.saved)+' per saved record':'';
   // Compared with the period of the same length just before it, so a few days are never set against a whole month.
   const versus=(now,before,metric)=>before==null||metric==='saved'?'':before===0?(now?'new in this period':''):`${now>=before?'▲':'▼'} ${Math.round(Math.abs(now-before)/before*100)}% on the period before`;

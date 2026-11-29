@@ -12,14 +12,16 @@ import tomllib
 import yaml
 
 
-APPS = {'codex':'Codex','omp':'OMP','pi':'Pi','claude':'Claude Code','antigravity':'Antigravity'}
+import workspace_apps
+# Apps that keep agents as files in their own folders.
+APPS = {kind:workspace_apps.name(kind) for kind in ('codex','omp','pi','claude','antigravity')}
 
 
 def roots(kind, cwd, env):
     home=Path(env.get('USERPROFILE') or env.get('HOME') or Path.home())
     cwd=Path(cwd).resolve()
     if kind not in APPS:return {}
-    project={'codex':'.codex','omp':'.omp','pi':'.pi','claude':'.claude','antigravity':'.agents'}[kind]
+    project=workspace_apps.APPS[kind]['project_dir']
     # Use the nearest native project root, then the repository, then the working folder.
     candidates=[]
     for candidate in (cwd,*cwd.parents):
@@ -28,12 +30,7 @@ def roots(kind, cwd, env):
         if (candidate/'.git').exists():break
     parent=next((p for p in candidates if (p/project).is_dir()),None)
     parent=parent or next((p for p in candidates if (p/'.git').exists()),cwd)
-    user={'codex':env.get('CODEX_HOME') or home/'.codex',
-          'omp':env.get('PI_CODING_AGENT_DIR') or home/'.omp/agent',
-          'pi':env.get('PI_CODING_AGENT_DIR') or home/'.pi/agent',
-          'claude':env.get('CLAUDE_CONFIG_DIR') or home/'.claude',
-          'antigravity':home/'.gemini/config'}[kind]
-    user=Path(user)
+    user=workspace_apps.user_dir(kind,env,home)
     if not user.is_absolute():user=cwd/user
     return {'project':parent/project/'agents','user':user/'agents'}
 

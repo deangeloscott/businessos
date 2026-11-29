@@ -41,7 +41,7 @@ def main():
                                            {'business_id':'b','agent':'Codex','chat_id':'c2','at':now-30,'input_tokens':300,'output_tokens':0},
                                            {'business_id':'b','agent':'Codex','chat_id':'old','at':now-9*86400,'input_tokens':999,'output_tokens':0}]}
         plans,shares=world._plans('b',app)
-        assert plans==[{'app':'Codex','window':'Weekly limit','used_percent':30,'resets_at':now+86400}]
+        assert plans==[{'app':'Codex','window':'Weekly limit','used_percent':30,'resets_at':now+86400,'share_window':'Weekly limit'}]
         assert shares['c1']=={'used':2.0,'approx':False,'window':'Weekly limit','app':'Codex'} and shares['c2']['approx'] and shares['c2']['used']==22.5 and 'old' not in shares,shares
     print('Workspace costs passed: plan shares around requests, price history kept by change, estimates at the day\'s price, plan shares by conversation.')
 

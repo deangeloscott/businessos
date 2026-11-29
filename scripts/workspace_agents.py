@@ -101,6 +101,35 @@ class Metadata:
             self.process.wait(timeout=5)
 
 
+def _omp_models(command, cwd, env):
+    """Every chat model OMP can use with its current sign-ins, from its own `models` command; None when it can't say."""
+    flags = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
+    try:
+        done = subprocess.run([*base_command(command), 'models', '--json'], cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60, **flags)
+        rows = json.loads(done.stdout).get('models') if done.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if not isinstance(rows, list):return None
+    return {'models': [{'provider': m['provider'], 'id': m['id'], 'name': m.get('name') or m['id']} for m in rows
+                       if isinstance(m, dict) and m.get('kind', 'chat') == 'chat' and m.get('provider') and m.get('id')]}
+
+
+def omp_plan_signins(command, cwd, env):
+    """Where OMP's Claude and ChatGPT sign-ins stand, from its own usage report: signed in, stopped working (to sign in
+    to again), or none. Nothing is changed."""
+    import workspace_apps
+    flags = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
+    done = subprocess.run([*base_command(command), 'usage', '--json', '--no-extensions'], cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=25, **flags)
+    if done.returncode:raise ValueError('OMP did not answer: ' + (done.stderr or done.stdout).strip()[:200])
+    usage = json.loads(done.stdout)
+    active = {r.get('provider') for r in usage.get('reports') or [] if isinstance(r, dict)}
+    broken = {r.get('provider') for r in usage.get('disabledCredentials') or [] if isinstance(r, dict)}
+    return {plan: {'state': 'signed_in' if provider in active else 'stopped' if provider in broken else 'none'}
+            for plan, provider in workspace_apps.PLAN_PROVIDERS.items()}
+
+
 def options(command, kind, cwd, env, profile=None):
     if kind in {'hermes','antigravity','acp'}:return acp_options(command,kind,cwd,env,**({'profile':profile} if profile else {}))
     host = Metadata(command, kind, cwd, env)
@@ -112,7 +141,11 @@ def options(command, kind, cwd, env, profile=None):
                     for m in result.get('models', [])]
             return {'models': rows, 'model': '', 'effort': '', 'sessions': True,
                     'note': 'Choices come from Claude Code. Effort stays at app default when this version does not report supported levels.'}
-        result, state = host.call('get_available_models'), host.call('get_state')
+        state = host.call('get_state')
+        # OMP's RPC list follows its own quick-switch filter (enabledModels); its `models` command lists every model
+        # it can use, and a chat can use any of them. People narrow the list with AURA's own favorites and providers.
+        result = _omp_models(command, cwd, env) if kind == 'omp' else None
+        if result is None:result = host.call('get_available_models')
         current = state.get('model') or {}
         rows = [{'id': m['provider'] + '/' + m['id'], 'name': m.get('name', m['id']) + ' · ' + m['provider'], 'provider': m['provider'],
                  'efforts': [], 'default_effort': '', 'discover_efforts': True} for m in result.get('models', [])]
@@ -256,9 +289,8 @@ def display_text(value):
 
 
 def resume_command(kind, native_id):
-    return {'pi':['pi','--session',native_id], 'omp':['omp','--resume',native_id],
-            'claude':['claude','--resume',native_id], 'hermes':['hermes','--resume',native_id], 'codex':['codex','resume',native_id], 'codex':['codex','resume',native_id],
-            'antigravity':['agy','--conversation',native_id]}.get(kind,[])
+    import workspace_apps
+    return workspace_apps.resume(kind, native_id)
 
 
 def session_reference(kind, native_id, env, source_file=''):

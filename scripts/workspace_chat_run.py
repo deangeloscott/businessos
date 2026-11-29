@@ -110,7 +110,7 @@ class ChatRun:
                     elif item and request['status']!='pending':item.update(read=True,delivered=True)
             # Plan limits reported during a request (Claude events, Codex notifications).
             if values.get('quota_windows') or values.get('limit_windows'):
-                kind=self.kind;provider={'claude':'anthropic','codex':'openai'}.get(kind,kind)
+                kind=self.kind;provider=__import__('workspace_apps').APPS.get(kind,{}).get('plan_provider',kind)
                 windows=values.pop('limit_windows',None) or values['quota_windows']
                 saved=app.saved_account(chat.get('account_id')) if kind=='claude' and chat and chat.get('account_id') else None
                 # This request's share of the plan, from reports the app already sends: the level before it (the last
