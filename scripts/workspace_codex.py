@@ -231,7 +231,7 @@ def history_turns(thread, native_id):
                 if text.lstrip().startswith('<environment_context>') or (text.startswith('# AGENTS.md instructions for ') and '<environment_context>' in text):continue
                 reference=message_ref(text);observation={'request_id':reference,'state':'unfinished'}
                 text=workspace_chats.request_parts(text)[0]
-                if text.startswith('Welcome me to my AURA workspace'):text='Set up my AURA workspace and suggest a useful next step.'
+                text=workspace_chats.person_words(text)
             elif item.get('type')=='agentMessage' and item.get('phase') in {None,'final_answer'}:
                 role='assistant';text=item.get('text','');at=turn.get('completedAt');reference=''
                 if observation['request_id'] and turn.get('status')=='completed':observation['state']='complete'
@@ -304,8 +304,7 @@ def history(command, cwd, native_id, env=None):
             elif role=='assistant' and observation['request_id'] and payload.get('phase')=='final_answer':observation['state']='complete'
             if role == 'user':
                 text = workspace_chats.request_parts(text)[0]
-                if text.startswith('Welcome me to my AURA workspace'):
-                    text = 'Set up my AURA workspace and suggest a useful next step.'
+                text = workspace_chats.person_words(text)
             candidate=workspace_chats.brief(text) if role=='assistant' else None
             text = workspace_chats.clean(re.sub(r'(?m)^\s*AURA_SETUP[^\n]*', '', text)).strip()
             if text:

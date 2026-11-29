@@ -612,6 +612,13 @@ class Workspace:
             self.preferences['seen'] = []
         if not isinstance(self.preferences.get('chats'), list):
             self.preferences['chats'] = []
+        # Before 0.7.7, opening a chat could keep the previous model's name beside a different model. A name nothing
+        # pairs with the saved model is dropped, so the message box shows the model itself rather than another's name.
+        connection=self.preferences['connection'];name=connection.get('model_name')
+        if name:
+            pairs=[*(c for c in self.preferences['chats'] if isinstance(c,dict)),*((self.preferences.get('connected_apps') or {}).values())]
+            if not any(isinstance(p,dict) and p.get('model')==connection.get('model') and p.get('model_name')==name for p in pairs):
+                connection.pop('model_name',None)
         if not isinstance(self.preferences.get('notification_items'), list):
             self.preferences['notification_items'] = []
         # A restarted client cannot answer requests owned by an old native process.
@@ -2371,8 +2378,22 @@ class Workspace:
                       'hermes-gateway-setup':('hermes',['gateway','setup'],'Hermes messages setup'),'hermes-gateway-start':('hermes',['gateway','start'],'Start Hermes messages'),
                       'hermes-gateway-stop':('hermes',['gateway','stop'],'Stop Hermes messages'),'antigravity-update':('antigravity',['update'],'Antigravity update'),
                       'claude-setup-token':('claude',['setup-token'],'Claude token'),'claude-login':('claude',['auth','login'],'Claude sign-in'),
-                      'codex-login':('codex',['login'],'Codex sign-in'),'omp-login':('omp',['login'],'OMP sign-in'),'pi-login':('pi',[],'Pi'),
-                      'hermes-setup':('hermes',['setup'],'Hermes setup')}
+                      'codex-login':('codex',['login'],'Codex sign-in'),'omp-login':('omp',['login'],'OMP sign-in'),'pi-login':('pi',[],'Pi sign-in'),
+                      'hermes-setup':('hermes',['setup'],'Hermes setup'),
+                      # Apps that sign in to model providers themselves: straight to a Claude or ChatGPT plan, or any provider.
+                      'omp-login-anthropic':('omp',['login','anthropic'],'Claude sign-in for OMP'),
+                      'omp-login-openai':('omp',['login','openai-codex'],'ChatGPT sign-in for OMP'),
+                      'hermes-login-anthropic':('hermes',['auth','add','anthropic','--type','oauth'],'Claude sign-in for Hermes'),
+                      'hermes-login-openai':('hermes',['auth','add','openai-codex','--type','oauth'],'ChatGPT sign-in for Hermes'),
+                      'hermes-model':('hermes',['model'],'Hermes providers')}
+    SIGN_IN_PRESETS=frozenset({'claude-login','codex-login','omp-login','pi-login','hermes-setup','omp-login-anthropic','omp-login-openai',
+                               'hermes-login-anthropic','hermes-login-openai','hermes-model'})
+
+    def terminal_purpose(self,name):
+        """What a named terminal is for, so the interface can re-read what it changed once it closes."""
+        if name.endswith('-update'):return 'app-update:'+name[:-7]
+        if name in self.SIGN_IN_PRESETS:return 'sign-in:'+self.TERMINAL_PRESETS[name][0]
+        return ''
 
     def terminal_command(self,name):
         """A plain shell gets the person's normal environment, never AURA's saved keys. Named app commands run as AURA runs that app."""

@@ -42,6 +42,18 @@ def useful_title(title):
     title=str(title or '').strip()
     return bool(title) and not title.startswith(AURA_FRAMING)
 
+# AURA's own starter instructions read as the words of the button that sent them, in the chat and in its name.
+STARTERS=(('Welcome me to my AURA workspace','Set up my AURA workspace and suggest a useful next step.'),
+          ('Help me get started with this workspace. Start a friendly conversation','Help me get started.'))
+def person_words(text):
+    text=str(text or '')
+    return next((words for start,words in STARTERS if text.startswith(start)),text)
+
+def chat_name(native_title):
+    """An app's name for a session, in the person's words when it was named after a starter."""
+    title=str(native_title or '').strip()
+    return person_words(title).rstrip('.') if title!=person_words(title) else title
+
 def short(value, limit):
     if not isinstance(value, str):return ''
     value=' '.join(value.split())
@@ -114,9 +126,11 @@ def update(chat, messages, candidate=None, native_summary='', native_title='', n
         if text and (text!=chat.get('summary') or chat.get('summary_source')!='App' or native_updated and native_updated>(chat.get('summary_updated') or 0)):
             chat.update(summary=text,summary_basis=basis,summary_updated=native_updated,summary_source='App')
     if useful_title(native_title) and not chat.get('title_edited') and not chat.get('title_generated'):
-        chat.update(title=short(native_title,80),title_generated=True)
+        chat.update(title=short(chat_name(native_title),80),title_generated=True)
+    if not chat.get('title_edited') and chat.get('title') and chat_name(chat['title'])!=chat['title']:
+        chat['title']=short(chat_name(chat['title']),80)  # named earlier after a starter's instructions
     if not chat.get('title_edited') and chat.get('title') and not useful_title(chat['title']):
-        first=next((short(m.get('text'),80) for m in messages if m.get('role')=='user' and str(m.get('text','')).strip()),'')
+        first=next((short(chat_name(m.get('text')),80) for m in messages if m.get('role')=='user' and str(m.get('text','')).strip()),'')
         if first:chat['title']=first  # an earlier session name that was only AURA's framing
     if messages:
         latest=next((short(m.get('text'),180) for m in reversed(messages) if m.get('role')=='user' and not str(m.get('text','')).startswith('Keep this chat’s cache warm. Reply with OK only.')), '')

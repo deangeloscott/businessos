@@ -74,7 +74,7 @@ class ChatRun:
             if 'reply' in values:
                 values['reply'] = app.connections.redact(workspace_chats.clean(values['reply'],streaming=True))
             if workspace_chats.useful_title(values.get('native_title')) and not chat.get('title_edited'):
-                title=app.connections.redact(str(values['native_title'])[:100])
+                title=app.connections.redact(workspace_chats.chat_name(values['native_title'])[:100])
                 if chat.get('title')!=title:chat['title']=title;app.save_preferences()
             for key in ('requests','native_notices','native_editor','native_modes','native_config','native_commands'):
                 if key in values:values[key]=json.loads(app.connections.redact(json.dumps(values[key])))

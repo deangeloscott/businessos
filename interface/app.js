@@ -67,7 +67,7 @@ async function cachedApi(path){
 // Whatever someone just pressed shows that it is working when what it started takes more than a moment: the button
 // waits (no second press) with a small spinner, and says what is happening where it has words for it (data-busy).
 let lastPressed=null;
-const pressed=el=>{if(el&&!el.closest('#chat-refresh'))lastPressed={el,at:performance.now()};};
+const pressed=el=>{if(el)lastPressed={el,at:performance.now()};};
 document.addEventListener('click',event=>pressed(event.target.closest?.('button')),true);
 document.addEventListener('submit',event=>pressed(event.submitter||event.target.querySelector('[type=submit],button.primary')),true);
 const busyCount=new WeakMap();
@@ -433,7 +433,7 @@ function limitNotice(){
 const effortLabel=e=>e?({xhigh:'Extra high',max:'Maximum'})[e]||human(e):'App default';
 const effortChoices=(efforts,fallback)=>[...(efforts.length&&!fallback?['']:[]),...efforts];
 const effortPick=(efforts,fallback,preferred)=>effortChoices(efforts,fallback).includes(preferred)?preferred:fallback||'';
-const modelDisplay=id=>id&&(catalogModels().find(m=>m.routes?.some(r=>r.model===id))?.name||state.chatModelOptions?.models?.find(m=>m.id===id)?.name||(state.chatMeta?.model===id?state.chatMeta.model_name:'')||(state.data?.connection?.model===id?state.data.connection.model_name:''))||id;
+const modelDisplay=id=>id&&(catalogModels().find(m=>m.routes?.some(r=>r.model===id))?.name||state.chatModelOptions?.models?.find(m=>m.id===id)?.name||(state.chatMeta?.model===id?state.chatMeta.model_name:'')||(state.data?.connection?.model===id?state.data.connection.model_name:''))||(/^[a-z]+$/.test(id)?id[0].toUpperCase()+id.slice(1):id);  // an app's short alias, such as haiku
 const chosenModel=()=>catalogModels().find(m=>m.id===$('#model-choice').value);
 const selectedRoute=()=>chosenModel()?.routes.find(r=>r.agent===$('#agent-choice').value);
 const modelSource=model=>!model?'':model.access==='signin'?providerLabel(model.provider)+' sign-in':model.access==='api'?providerLabel(model.provider)+' API':model.access==='provider'?providerLabel(model.provider)+' connection':({openrouter:'OpenRouter',local:'Local model','google-app':'Google Antigravity'})[model.access]||'Configured in '+(model.routes.find(r=>r.agent===$('#agent-choice').value)?.app||'your AI app');
@@ -474,6 +474,7 @@ async function loadAgentOptions(refresh=false) {
     // Claude Code, Codex and Antigravity use your plan's sign-in; API keys matter for apps that use them (OMP, Pi, Hermes).
     $('#model-api-connections').hidden=['claude','codex','antigravity'].includes(kind);
     $('#model-api-connections').textContent='API keys'+(added?' · '+added+' added':'');
+    $('#model-sign-in').innerHTML=providerSignInText(kind,catalog.models.filter(m=>m.routes.some(r=>r.agent===kind)));$('#model-sign-in').hidden=!providerSignIns[kind];
     const preferred=$('#agent-choice').value,saved=state.data.connection;
     const active=catalog.models.find(m=>m.routes.some(r=>r.agent===saved.selected&&r.model===saved.model));
     const defaultModel=catalog.models.find(m=>m.routes.some(r=>r.agent===preferred&&r.current));
@@ -1156,7 +1157,16 @@ async function refreshLibrary(){
   try{const result=await api('/api/library?discover=1&details=1');if(state.data.workspace!==workspace)return;state.library=result.items;state.libraryNotes=result.notes;state.libraryRefreshed=workspace;quickMethods();if(state.view==='work')renderWork();}
   finally{state.libraryRefreshing=false;if(button?.isConnected&&state.view==='work'){button.disabled=false;button.textContent='Refresh';renderWork();}}
 }
-function methodRow(method,{grouped=false}={}) {const favorite=libraryMarked(method),apps=method.apps||[],source=apps.length>1?'Shared · '+apps.length+' apps':apps.map(appName).join(', '),sources=method.sources||[],status=!sources.length?'':sources.every(s=>s.status==='Disabled')?'Disabled':sources.some(s=>s.connection_reported)?'Connection listed':sources.every(s=>s.status==='Found locally')?'Found locally':sources.some(s=>s.status==='Installed')?'Installed':sources.every(s=>s.status==='Configured')?'Configured':'',type=method.subtype==='Playbook'?'Playbook':method.kind;return `<div class="library-row"><button class="row compact" data-method="${esc(method.key)}"><span class="row-text"><span class="row-title">${esc(method.title)}</span>${state.view==='work'&&(method.example||method.description)?`<span class="library-description">${esc(method.example?'For example: “'+method.example+'”':method.description)}</span>`:''}<span class="row-meta">${esc([grouped?'':type,method.subtype==='Playbook'?(method.routes?.length?method.routes.length+' ways in':method.entry?'Starts with '+method.entry.title:''):''].filter(Boolean).join(' · '))}${method.members?.length?' · '+method.members.length+' actions':''}${source?' · '+esc(source):''}${status&&status!=='Found locally'?' · '+esc(status):''}${sources.some(s=>s.stale)?' · Needs refresh':''}</span></span><span class="arrow">→</span></button><button class="library-star ${favorite?'active':''}" data-library-favorite="${esc(method.key)}" aria-label="${favorite?'Remove':'Add'} ${esc(method.title)} ${favorite?'from':'to'} favorites" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}
+/* A Library list line people can read at a glance: the first sentence of a description, without the qualifications
+   written for a model ("…without…", "Use this skill when the user…"). The full description stays on the item itself. */
+function plainSummary(text){
+  let t=String(text||'').replace(/\*\*|__|`/g,'').replace(/\s+/g,' ').trim().split(/(?<=[.!?])\s+(?=[A-Z])/)[0];
+  t=t.replace(/^(?:use|read|load|invoke)(?: (?:this|the) (?:skill|plugin|tool|agent))?\s+(whenever|when|before|if)\s+/i,(m,w)=>({whenever:'When',when:'When',before:'Before',if:'If'})[w.toLowerCase()]+' ');
+  const core=t.replace(/[,;]?\s+(?:without|while|rather than|instead of|so that|by drawing on)\s.*$/i,'');if(core.length>=24)t=core;
+  return t.replace(/\bthe user's\b/gi,'your').replace(/\bthe user has\b/gi,'you have').replace(/\bthe user (\w{2,}?)s\b/gi,'you $1').replace(/\bthe user\b/gi,'you')
+    .replace(/[\s,;:—-]+$/,'').replace(/\.$/,'');
+}
+function methodRow(method,{grouped=false}={}) {const favorite=libraryMarked(method),apps=method.apps||[],source=apps.length>1?'Shared · '+apps.length+' apps':apps.map(appName).join(', '),sources=method.sources||[],status=!sources.length?'':sources.every(s=>s.status==='Disabled')?'Disabled':sources.some(s=>s.connection_reported)?'Connection listed':sources.every(s=>s.status==='Found locally')?'Found locally':sources.some(s=>s.status==='Installed')?'Installed':sources.every(s=>s.status==='Configured')?'Configured':'',type=method.subtype==='Playbook'?'Playbook':method.kind;return `<div class="library-row"><button class="row compact" data-method="${esc(method.key)}"><span class="row-text"><span class="row-title">${esc(method.title)}</span>${state.view==='work'&&(method.example||method.description)?`<span class="library-description">${esc(method.example?'For example: “'+method.example+'”':plainSummary(method.description))}</span>`:''}<span class="row-meta">${esc([grouped?'':type,method.subtype==='Playbook'?(method.routes?.length?method.routes.length+' ways in':method.entry?'Starts with '+method.entry.title:''):''].filter(Boolean).join(' · '))}${method.members?.length?' · '+method.members.length+' actions':''}${source?' · '+esc(source):''}${status&&status!=='Found locally'?' · '+esc(status):''}${sources.some(s=>s.stale)?' · Needs refresh':''}</span></span><span class="arrow">→</span></button><button class="library-star ${favorite?'active':''}" data-library-favorite="${esc(method.key)}" aria-label="${favorite?'Remove':'Add'} ${esc(method.title)} ${favorite?'from':'to'} favorites" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}
 
 async function openLibrary(key,option='',returning=false){
   const previous=state.libraryPage&&state.libraryPage.ticket===state.fileDetailTicket&&state.libraryPage.scope===JSON.stringify([state.data?.workspace,state.business])&&$('#detail').open?{...state.libraryPage,scroll:$('#detail-content').scrollTop}:null;
@@ -1547,7 +1557,7 @@ async function scheduleOperation(payload) {
     if(result.status==='chat'){state.scheduleAdding=false;await startScheduleChat(result.chat);return;}
     if(result.status==='in_app'){state.scheduleJob={id:'in-app-'+Date.now(),status:'error',message:result.message,screen:result.chat};state.dismissedScheduleJob=null;return;}
     state.scheduleJob=result;
-    state.dismissedScheduleJob=null;renderScheduleOperation();if(state.scheduleJob.status!=='working')await syncSchedules(true).catch(()=>{});
+    state.dismissedScheduleJob=null;renderScheduleOperation();if(state.scheduleJob.status!=='working'){await syncSchedules(true).catch(()=>{});refreshTaskPanel(state.scheduleJob);}
   } catch(error){
     state.scheduleJob={id:'local-'+Date.now(),status:'error',message:error.status===400?humanError(error):'Task setup couldn’t connect to AURA. Try again when the connection is back.'};state.dismissedScheduleJob=null;
   } finally {state.scheduleStarting=false;renderScheduleOperation();}
@@ -1563,6 +1573,13 @@ async function createSchedule(chosen) {
   await scheduleOperation({...chosen,action:'create'});
   if(draft?.collection_id&&state.scheduleDraft===draft&&state.scheduleJob?.action==='create')draft.operationId=state.scheduleJob.id;
 }
+// The open task shows what just changed (paused, resumed, edited); a deleted task's panel closes.
+const taskPanelOpen=()=>state.editingTask&&$('#detail').open&&$('#detail-title').textContent===state.editingTask.name;
+function refreshTaskPanel(job){
+  const task=state.editingTask;if(!taskPanelOpen())return;
+  const gone=job?.action==='remove'&&job.task_id===task.id||Array.isArray(state.schedules?.items)&&!state.schedules.items.some(t=>t.id===task.id);
+  if(gone){state.editingTask=null;$('#detail').close();}else attempt(()=>scheduleDetails(task.id));
+}
 function scheduleOperationMarkup(){return '<div data-schedule-operation class="schedule-operation" hidden role="status"></div>';}
 function renderScheduleOperation() {
   const job=state.scheduleJob,working=state.scheduleStarting||job?.status==='working';
@@ -1570,8 +1587,8 @@ function renderScheduleOperation() {
     // A finished message about a task that no longer exists has nothing left to say.
     const gone=job?.status==='complete'&&job.task_id&&Array.isArray(state.schedules?.items)&&!state.schedules.items.some(t=>t.id===job.task_id);
     box.hidden=!job||job.id===state.dismissedScheduleJob||gone;if(box.hidden)return;
-    const signature=JSON.stringify([job.id,job.status,job.message,job.task_id,working&&job.created?Math.floor((Date.now()/1000-job.created)/60):0]);if(box.dataset.signature===signature)return;box.dataset.signature=signature;
-    box.innerHTML=`<div class="schedule-feedback"><span class="${job.status==='error'?'error':''}">${job.status==='complete'?'✓ ':''}${esc(job.message)}${working&&job.created&&Date.now()/1000-job.created>=60?` · still working, ${Math.floor((Date.now()/1000-job.created)/60)} min. Your AI app is taking its time; Stop if you'd rather not wait.`:''}</span><span class="schedule-feedback-actions">${working?'<button type="button" class="text-button" data-stop-schedule>Stop</button>':`${job.screen?'<button type="button" class="text-button" data-schedule-screen>Ask my AI to do it on screen</button>':''}${job.task_id?`<button type="button" class="text-button" data-open-schedule="${esc(job.task_id)}">View task</button>`:''}<button type="button" class="text-button" data-dismiss-schedule aria-label="Dismiss task status">✕</button>`}</span></div>`;
+    const signature=JSON.stringify([job.id,job.status,job.message,job.task_id,working,working&&job.created?Math.floor((Date.now()/1000-job.created)/60):0]);if(box.dataset.signature===signature)return;box.dataset.signature=signature;
+    box.innerHTML=`<div class="schedule-feedback"><span class="${job.status==='error'?'error':''}">${job.status==='complete'?'✓ ':''}${esc(job.message)}${working&&job.created&&Date.now()/1000-job.created>=60?` · still working, ${Math.floor((Date.now()/1000-job.created)/60)} min. Your AI app is taking its time; Stop if you'd rather not wait.`:''}</span><span class="schedule-feedback-actions">${working?'<button type="button" class="text-button" data-stop-schedule>Stop</button>':`${job.screen?'<button type="button" class="text-button" data-schedule-screen>Ask my AI to do it on screen</button>':''}${job.task_id&&!(box.closest('#detail')&&state.editingTask?.id===job.task_id)?`<button type="button" class="text-button" data-open-schedule="${esc(job.task_id)}">View task</button>`:''}<button type="button" class="text-button" data-dismiss-schedule aria-label="Dismiss task status">✕</button>`}</span></div>`;
   });
   for(const selector of ['#create-schedule','#task-edit-form .primary','#task-request-form .primary','#task-edit-form [data-task-status]']){const button=$(selector);if(button)button.disabled=working||(selector==='#create-schedule'&&(!$('#schedule-model')?.value||$('#schedule-model')?.disabled));}
 }
@@ -1641,7 +1658,7 @@ function orderedSchedules(items,query='',filter='all') {
 }
 function scheduleRow(task,preview=false) {
   const info=scheduleInfo(task),[health,healthLabel]=scheduleHealth(task,info),next=info.paused?'Paused':info.next?'Next · '+new Date(info.next).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Next run not reported';
-  return `<button class="row schedule-row" data-health="${health}" ${preview?'data-example-task':'data-schedule'}="${esc(task.id)}"><span class="row-text"><span class="schedule-name"><span class="row-title">${esc(task.name)}</span><span class="source-chip schedule-health ${health==='attention'?'challenged':health==='ok'?'':'unverified'}">${esc(healthLabel)}</span><span class="schedule-timing"><span class="frequency-label">${esc(info.label)}</span><span>${esc(info.summary)}</span></span></span><span class="schedule-meta"><span>${esc(task.app)} · ${esc(task.model||'App default')}${task.effort?' · '+esc(human(task.effort)):''}${!info.paused&&task.status&&!['active','enabled','scheduled'].includes(String(task.status).toLowerCase())?' · '+esc(human(task.status)):''}</span><span class="schedule-next">${esc(next)}</span>${taskLastRun(task)?`<span>${esc(taskLastRun(task))}${task.has_result?' · Result saved':''}</span>`:''}</span></span><span class="arrow">→</span></button>`;
+  return `<button class="row schedule-row" data-health="${health}" ${preview?'data-example-task':'data-schedule'}="${esc(task.id)}"><span class="row-text"><span class="schedule-name"><span class="row-title">${esc(task.name)}</span><span class="source-chip schedule-health ${health==='attention'?'challenged':health==='ok'?'':'unverified'}">${esc(healthLabel)}</span><span class="schedule-timing"><span class="frequency-label">${esc(info.label)}</span><span>${esc(info.summary)}</span></span></span><span class="schedule-meta"><span>${esc(task.app)} · ${esc(task.model?modelDisplay(task.model):'App default')}${task.effort?' · '+esc(human(task.effort)):''}${!info.paused&&task.status&&!['active','enabled','scheduled'].includes(String(task.status).toLowerCase())?' · '+esc(human(task.status)):''}</span><span class="schedule-next">${esc(next)}</span>${taskLastRun(task)?`<span>${esc(taskLastRun(task))}${task.has_result?' · Result saved':''}</span>`:''}</span></span><span class="arrow">→</span></button>`;
 }
 function scheduleMarkup(items,query,filter,limit=Infinity,preview=false) {
   const visible=items.filter(t=>(preview?state.exampleShowPaused:state.showPaused)||!scheduleInfo(t).paused),ordered=orderedSchedules(visible,query,filter);
@@ -1693,7 +1710,7 @@ function taskSummary(task) {
   const next=info.paused?'Paused':info.next?'Next run · '+new Date(info.next).toLocaleString():'Next run time not reported';
   const reason=task.last_error&&/error|fail|block|interrupt|attention|review/i.test(task.last_status||'')?task.last_error:'';
   const [health,healthLabel]=scheduleHealth(task,info);
-  return `<div class="task-outcome"><p><span class="source-chip schedule-health ${health==='attention'?'challenged':health==='ok'?'':'unverified'}">${esc(healthLabel)}</span></p><strong>${esc(taskLastRun(task)||'No previous run reported')}</strong>${reason?`<p class="small-note">${esc(reason)}</p>`:''}<p>${esc(next)}</p><div data-task-collection></div><div data-task-history></div></div><div class="task-summary"><span>${esc(task.app)} · ${esc(task.model||'App default')}${task.effort?' · '+esc(human(task.effort)):''}</span><span>${esc(info.label)} · ${esc(info.summary)}</span></div><p class="task-description">${esc(task.description||'Task instructions aren’t reported by this app.')}</p>`;
+  return `<div class="task-outcome"><p><span class="source-chip schedule-health ${health==='attention'?'challenged':health==='ok'?'':'unverified'}">${esc(healthLabel)}</span></p><strong>${esc(taskLastRun(task)||'No previous run reported')}</strong>${reason?`<p class="small-note">${esc(reason)}</p>`:''}<p>${esc(next)}</p><div data-task-collection></div><div data-task-history></div></div><div class="task-summary"><span>${esc(task.app)} · ${esc(task.model?modelDisplay(task.model):'App default')}${task.effort?' · '+esc(human(task.effort)):''}</span><span>${esc(info.label)} · ${esc(info.summary)}</span></div><p class="task-description">${esc(task.description||'Task instructions aren’t reported by this app.')}</p>`;
 }
 /* How a scheduled task is doing, in plain words: the first thing to know about repeating work. */
 function scheduleHealth(task,info){
@@ -1725,6 +1742,7 @@ async function syncSchedules(force=false) {
   try {
     const schedules=await api('/api/schedules');
     if(root!==state.data.workspace)return;state.schedules=schedules;renderSchedules();
+    if(taskPanelOpen()&&!schedules.items.some(t=>t.id===state.editingTask.id)){state.editingTask=null;$('#detail').close();}  // removed elsewhere
     const notes=$('#schedule-read-notes');if(notes){notes.textContent=schedules.notes.join(' ');notes.hidden=!schedules.notes.length;}
   } finally {state.scheduleLoading=false;}
 }
@@ -2030,8 +2048,8 @@ document.addEventListener('change',event=>{
 /* AI apps: one card per AI app on this computer, saying where it stands (signed in, plan and limits, permissions,
    version) with that app's own actions beside it. Each piece comes from what AURA already reads; the sign-in check
    fills in when it finishes. */
-async function openYourAI(){
-  $('#more-dialog').close();
+async function openYourAI(options){
+  $('#more-dialog').close();const refresh=options?.refresh===true;
   const business=state.business,scope=JSON.stringify([state.data?.workspace,business]),here=()=>scope===JSON.stringify([state.data?.workspace,state.business])&&$('#detail').open&&$('#detail-title').textContent==='AI apps';
   details('AI apps','<p class="shell-help" role="status">Reading your AI apps…</p>');
   const [status,usage]=await Promise.all([api('/api/app-status').catch(()=>({apps:[]})),business?api('/api/usage?business='+encodeURIComponent(business)+'&'+usageQuery()).catch(()=>({accounts:[]})):Promise.resolve({accounts:[]})]);
@@ -2047,12 +2065,21 @@ async function openYourAI(){
   const card=a=>{
     const on=connected.has(a.kind),signin=signInCommand[a.kind];
     return `<section class="ai-card" data-ai-card="${esc(a.kind)}"><div class="ai-card-head"><strong>${esc(a.name)}</strong><span class="ai-status" data-ai-status="${esc(a.kind)}">${on?'Checking…':'Not connected yet'}</span></div>
-    ${on?`<dl class="ai-facts">${plan(a)?`<div><dt>Plan</dt><dd>${esc(plan(a))}</dd></div>`:''}<div><dt>Permissions</dt><dd>${esc(permission(a.kind))}</dd></div><div><dt>Version</dt><dd>${a.version?esc(a.version):'Not read yet'}${a.latest?` · <span class="app-new">${esc(a.latest)} available</span>`:''}</dd></div></dl>`:''}
+    ${on?`<dl class="ai-facts">${plan(a)?`<div><dt>Plan</dt><dd>${esc(plan(a))}</dd></div>`:''}${providerSignIns[a.kind]?`<div><dt>Models from</dt><dd data-ai-plans="${esc(a.kind)}">Checking…</dd></div>`:''}<div><dt>Permissions</dt><dd>${esc(permission(a.kind))}</dd></div><div><dt>Version</dt><dd>${a.version?esc(a.version):'Not read yet'}${a.latest?` · <span class="app-new">${esc(a.latest)} available</span>`:''}</dd></div></dl>`:''}
     <div class="inline-actions">${on?`<button type="button" class="text-button" data-ai-models="${esc(a.kind)}">Models</button><button type="button" class="text-button" data-ai-permissions="${esc(a.kind)}">Permissions</button>`:`<button type="button" class="secondary compact" data-ai-connect="${esc(a.kind)}">Connect</button>`}${signin?`<button type="button" class="text-button" data-terminal-run="${esc(signin)}" data-ai-signin="${esc(a.kind)}" hidden>Sign in</button>`:''}${a.latest?`<button type="button" class="text-button" data-terminal-run="${esc(a.update)}">Update</button>`:''}</div></section>`;
   };
   $('#detail-content').innerHTML=(apps.length?apps.map(card).join(''):'<p>No AI apps found on this computer yet.</p>')
     +`<div class="ai-more"><button type="button" class="text-button" data-settings-open="accounts-settings">When a plan runs out, and more accounts →</button><button type="button" class="text-button" data-settings-open="api-connections">API keys →</button><button type="button" class="text-button" data-settings-open="app-versions">Check for app updates →</button><button type="button" class="text-button" data-ai-connect="">Connect another app →</button></div>`;
   if(!connected.size)return;
+  // Apps that sign in to model providers themselves: which plans their models come from, and a sign-in for the rest.
+  for(const el of document.querySelectorAll('[data-ai-plans]')){
+    const kind=el.dataset.aiPlans;
+    cachedApi('/api/model-catalog?kind='+encodeURIComponent(kind)+(refresh?'&refresh=1':'')).then(catalog=>{
+      if(!here()||!el.isConnected)return;
+      const models=catalog.models.filter(m=>m.routes.some(r=>r.agent===kind)),plans=signedInPlans(models),names=[plans.claude&&'Claude',plans.chatgpt&&'ChatGPT'].filter(Boolean);
+      el.innerHTML=`${names.length?esc(names.join(', ')):'No Claude or ChatGPT models yet'} ${providerSignInButtons(kind,models)}`;
+    }).catch(()=>{if(el.isConnected)el.textContent='Not checked';});
+  }
   try{
     const checks=await api('/api/connection-check?business='+encodeURIComponent(business));
     if(!here())return;
@@ -2083,6 +2110,25 @@ async function openAppVersions(check=false){
 document.addEventListener('click',event=>{if(event.target.closest?.('[data-app-check]')){attempt(async()=>{await openAppVersions(true);notice('Checking your AI apps. This takes a moment.');setTimeout(()=>attempt(()=>openAppVersions()),15000);});}});
 // An app's update finished in the terminal: check it now rather than in a few hours.
 window.addEventListener('aura-terminal-ended',event=>{if(String(event.detail?.purpose||'').startsWith('app-update:'))api('/api/app-status?check=1').catch(()=>{});});
+/* A terminal can't be used behind a dialog, so a button in one that opens a terminal closes it first. A sign-in then
+   returns to where the person was once its terminal closes, showing what the sign-in added. */
+document.addEventListener('click',event=>{
+  const b=event.target.closest('[data-terminal-run]'),dialog=b?.closest('dialog[open]');if(!dialog)return;
+  const kind=$('#agent-choice')?.value;
+  state.terminalReturn=dialog.id==='chat-model-dialog'&&!state.chatModelDraft?.target?()=>openChatModels()
+    :dialog.id==='connect-dialog'&&!$('#setup-models').hidden?()=>{if(kind)$('#agent-choice').value=kind;return openConnection(true,'models');}
+    :dialog.id==='detail'&&$('#detail-title').textContent==='AI apps'?()=>openYourAI({refresh:true}):null;
+  for(const open of document.querySelectorAll('dialog[open]'))open.close();
+},true);
+window.addEventListener('aura-terminal-ended',event=>{
+  const purpose=String(event.detail?.purpose||'');if(!purpose.startsWith('sign-in:'))return;
+  const kind=purpose.slice(8),back=state.terminalReturn;state.terminalReturn=null;
+  attempt(async()=>{
+    // The app's model list is read again, so a new sign-in's models show straight away.
+    await api('/api/model-catalog?kind='+encodeURIComponent(kind)+'&refresh=1').catch(()=>{});
+    readResponses.clear();state.catalog=null;if(back)await back();
+  });
+});
 /* Phone messages: Hermes's own gateway brings your Telegram, Discord or WhatsApp chats in, and AURA sends short
    notices back out through Hermes while you're away. Hermes keeps the bot and its sign-in; its buttons run Hermes's
    own commands in the built-in terminal. */
@@ -2831,7 +2877,11 @@ const exampleWorkspace=w=>/[\\/]Demos[\\/]/i.test(w.path)||/\(example\)\s*$/i.te
 function workspaceMenu(){
   const here=state.data?.businesses||[],others=(state.otherWorkspaces||[]).filter(w=>w.path!==state.data?.workspace);
   const example=exampleWorkspace;
-  const option=w=>`<option value="path:${esc(w.path)}">${esc(w.name)}</option>`,examples=others.filter(example);
+  // The same name twice (a copy in another folder) says which folder each one is in.
+  const counts=new Map();for(const n of [...here.map(b=>b.name),...others.map(w=>w.name)].map(n=>String(n).trim().toLowerCase()))counts.set(n,(counts.get(n)||0)+1);
+  const plain=t=>String(t).toLowerCase().replace(/[^a-z0-9]+/g,''),folder=w=>{const parts=String(w.path).split(/[\\/]/).filter(Boolean),last=parts.at(-1)||'';return plain(last)!==plain(w.name)?last:parts.at(-2)||last;};
+  const label=w=>counts.get(String(w.name).trim().toLowerCase())>1?`${w.name} · in ${folder(w)}`:w.name;
+  const option=w=>`<option value="path:${esc(w.path)}" title="${esc(w.path)}">${esc(label(w))}</option>`,examples=others.filter(example);
   return '<option value="" disabled>Choose a workspace</option>'+here.map(b=>`<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')
     +others.filter(w=>!example(w)).map(option).join('')+(examples.length?`<optgroup label="Examples">${examples.map(option).join('')}</optgroup>`:'')
     +'<optgroup label="──────"><option value="__new__">New workspace…</option><option value="__add__">Manage workspaces…</option></optgroup>';
@@ -4081,10 +4131,6 @@ function renderComposerConnection(){
   const conn=state.data.connection,chip=$('.ai-chip');if(chip)chip.hidden=!conn.connected&&conn.mode!=='copy';
   const using=$('#composer-using');if(using){const name=state.business?rows('Business')[0]?.title||'':'';using.textContent=name?'Using '+name:'';using.hidden=!name;}
   $('#model-settings').title=state.chatMeta?'Model for this chat · '+appName(c.kind):'AI app and model for the new chat';
-  $('#chat-refresh').hidden=!state.chatMeta||state.view!=='home';$('#chat-refresh').disabled=state.busy||state.navigating||state.refreshingChat;
-  const refreshLabel=state.refreshingChat?'Refreshing '+appName(c.kind)+'…':'Refresh from '+appName(c.kind);
-  $('#chat-refresh').setAttribute('aria-label',refreshLabel);$('#chat-refresh').title=refreshLabel;
-  $('#chat-refresh').setAttribute('aria-busy',String(!!state.refreshingChat));
 }
 function workspaceLocation(){
   const source=state.view==='sharing'&&sharing?.tab==='share';
@@ -4149,7 +4195,7 @@ async function loadChatModelOptions(refresh=false){
     await pickerSave.catch(()=>{});
     const catalogUrl='/api/model-catalog?'+new URLSearchParams({kind,...(kind==='hermes'&&draft.native_profile?{profile:draft.native_profile}:{})});
     const catalog=await (refresh?api(catalogUrl+'&refresh=1'):cachedApi(catalogUrl));
-    const models=catalog.models.flatMap(m=>m.routes.filter(r=>r.agent===kind).map(r=>({id:r.model,name:m.name,provider:m.provider,favorite_id:m.id,efforts:r.efforts,default_effort:r.default_effort,discover_efforts:r.discover_efforts,current:r.current})));
+    const models=catalog.models.flatMap(m=>m.routes.filter(r=>r.agent===kind).map(r=>({id:r.model,name:m.name,provider:m.provider,access:m.access,favorite_id:m.id,efforts:r.efforts,default_effort:r.default_effort,discover_efforts:r.discover_efforts,current:r.current})));
     const options={models,model:models.find(m=>m.current)?.id||''};
     if(request!==state.chatModelRequest||kind!==draft.kind||ticket!==chatModelTicket||draft!==state.chatModelDraft||!$('#chat-model-dialog').open||draft.scope!==chatScope()||(draft.target?.current&&!draft.target.current()))return;
     if(!models.length)throw new Error(catalog.unavailable[0]?.reason||'No models are available. Open '+appName(kind)+' to check its connection, then try again.');
@@ -4158,16 +4204,34 @@ async function loadChatModelOptions(refresh=false){
     const nativeRows=!draft.target&&state.chatMeta?(state.chatMeta.native_config||[]).filter(r=>r.type==='select'&&!['model','mode','thought_level'].includes(r.category)):[];
     const nativeOptions=rows=>rows.flatMap(r=>r.options?nativeOptions(r.options):[r]);
     const moreSettings=nativeRows.length?`<details class="native-settings"><summary>More settings</summary>${nativeRows.map(r=>`<label>${esc(r.name||r.id)}<select aria-label="${esc(r.name||r.id)}" data-native-setting="${esc(r.id)}">${nativeOptions(r.options||[]).map(o=>`<option value="${esc(o.value)}" ${o.value===(state.chatMeta.native_settings?.[r.id]??r.currentValue)?'selected':''}>${esc(o.name||o.value)}</option>`).join('')}</select></label>`).join('')}</details>`:'';
-    $('#chat-model-options').innerHTML=`<label class="sr-only" for="chat-model-search">Find a model</label><input id="chat-model-search" type="search" placeholder="Search all models…">${providerSignIn(kind)}<p id="chat-model-list-label" class="small-note" role="status"></p><div id="chat-model-list" role="list" aria-label="Available models"></div><button class="text-button" id="chat-model-more" hidden>Show more models</button><p id="chat-model-selection" class="chat-model-selection"></p>${moreSettings}<div class="chat-model-bottom"><div id="chat-model-effort"></div><div class="inline-actions"><button class="text-button" data-close="chat-model-dialog">Cancel</button><button class="primary" id="save-chat-model">${draft.target?'Use model':'Use for this chat'}</button></div></div>`;
+    $('#chat-model-options').innerHTML=`<label class="sr-only" for="chat-model-search">Find a model</label><input id="chat-model-search" type="search" placeholder="Search all models…">${providerSignIn(kind,models)}<p id="chat-model-list-label" class="small-note" role="status"></p><div id="chat-model-list" role="list" aria-label="Available models"></div><button class="text-button" id="chat-model-more" hidden>Show more models</button><p id="chat-model-selection" class="chat-model-selection"></p>${moreSettings}<div class="chat-model-bottom"><div id="chat-model-effort"></div><div class="inline-actions"><button class="text-button" data-close="chat-model-dialog">Cancel</button><button class="primary" id="save-chat-model">${draft.target?'Use model':'Use for this chat'}</button></div></div>`;
     paintChatModels();if(options.models.some(m=>m.id===draft.model))await loadChatModelEfforts();else{$('#chat-model-effort').innerHTML='<p class="small-note">'+(draft.target?'Choose an available model here, or keep the native model or role entered in the form.':'The current model is not available in this app’s list. Choose a model for your next message.')+'</p>';$('#save-chat-model').disabled=true;}
   }catch(e){if(request!==state.chatModelRequest||kind!==draft.kind||ticket!==chatModelTicket||draft!==state.chatModelDraft||!$('#chat-model-dialog').open||draft.scope!==chatScope()||(draft.target?.current&&!draft.target.current()))return;if($('#chat-model-options'))$('#chat-model-options').innerHTML=`<p class="error">${esc(humanError(e))}</p><button class="secondary" id="chat-model-retry">Try again</button>`;}
 }
-/* Apps that sign in to model providers themselves (OMP, Pi) get more models after their own sign-in, so the picker says how. */
-function providerSignIn(kind){
-  const run={omp:'omp-login',pi:'pi-login'}[kind];if(!run)return '';
-  return `<p class="small-note provider-sign-in">Want Claude, ChatGPT or other models here? Sign in to them in ${esc(appName(kind))}. <button type="button" class="text-button" data-terminal-run="${run}">Sign in…</button> <button type="button" class="text-button" id="chat-model-refresh">Refresh list</button></p>`;
+/* Apps that sign in to model providers themselves (OMP, Pi, Hermes) offer Claude and ChatGPT models once signed in to
+   that plan there. Each app's own sign-in runs in a terminal; AURA re-reads the models when it closes. */
+const providerSignIns={
+  omp:{claude:'omp-login-anthropic',chatgpt:'omp-login-openai',other:'omp-login'},
+  hermes:{claude:'hermes-login-anthropic',chatgpt:'hermes-login-openai',other:'hermes-model'},
+  pi:{other:'pi-login',hint:'(in Pi, type /login)'}};
+// Which plans an app already has models from. Models reached through OpenRouter or on this computer don't count.
+const signedInPlans=models=>{const has=family=>models.some(m=>m.provider===family&&!['openrouter','local'].includes(m.access));return {claude:has('anthropic'),chatgpt:has('openai')};};
+function providerSignInButtons(kind,models){
+  const s=providerSignIns[kind];if(!s)return '';
+  const plans=signedInPlans(models||[]),missing=['claude','chatgpt'].filter(p=>!plans[p]);
+  if(!s.claude)return `<button type="button" class="text-button" data-terminal-run="${s.other}">${missing.length?'Sign in…':'Sign in to more providers…'}</button> ${esc(s.hint)}`;
+  return missing.map(p=>`<button type="button" class="text-button" data-terminal-run="${s[p]}">Sign in to ${p==='claude'?'Claude':'ChatGPT'}</button>`).join(' · ')
+    +`${missing.length?' · ':''}<button type="button" class="text-button" data-terminal-run="${s.other}">${missing.length?'Other providers…':'Sign in to more providers…'}</button>`;
 }
-document.addEventListener('click',event=>{if(event.target.closest('#chat-model-refresh'))attempt(()=>loadChatModelOptions(true));});
+function providerSignInText(kind,models){
+  const s=providerSignIns[kind];if(!s)return '';
+  const plans=signedInPlans(models||[]),both=plans.claude&&plans.chatgpt;
+  return `${both?'':`Have a Claude or ChatGPT plan? Sign in to it in ${esc(appName(kind))} to use its models here. `}${providerSignInButtons(kind,models)}`;
+}
+function providerSignIn(kind,models){
+  return providerSignIns[kind]?`<p class="small-note provider-sign-in">${providerSignInText(kind,models)} <button type="button" class="text-button" id="chat-model-refresh">Refresh list</button></p>`:'';
+}
+document.addEventListener('click',event=>{if(event.target.closest('#chat-model-refresh')?.id==='chat-model-refresh'&&state.chatModelDraft)attempt(()=>loadChatModelOptions(true));});
 function paintChatModels(){
   const draft=state.chatModelDraft,q=($('#chat-model-search')?.value||'').trim().toLowerCase(),terms=q.split(/\s+/).filter(Boolean),favorites=new Set(modelPicker().favorites);
   // With no favorites yet, show what the app offers rather than an empty list.
@@ -4204,7 +4268,6 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(b.id==='model-manage-connections'){$('#chat-model-dialog').close();$('#detail').close();openConnection(true,'connect');}
   if(b.dataset.chatModel){state.chatModelDraft.model=b.dataset.chatModel;paintChatModels();await loadChatModelEfforts();}
   if(b.id==='chat-model-more'){state.chatModelLimit+=60;paintChatModels();}if(b.id==='chat-model-retry'){$('#chat-model-options').innerHTML='<p role="status">Loading this app’s models…</p>';await loadChatModelOptions(true);}
-  if(b.id==='chat-refresh')await refreshChat();
   if(b.id==='page-refresh'){b.disabled=true;b.textContent='Refreshing…';try{if(state.view==='work')await refreshLibrary();else if(state.view==='tools')await syncSchedules(true);else await refresh();}finally{b.disabled=false;b.textContent='Refresh';}}
   if(b.dataset.copyWorkspace){await navigator.clipboard.writeText(b.dataset.copyWorkspace);$('#workspace-copy-status').textContent='Copied';}
   if(b.id==='remove-profile-picture'){const p=await api('/api/profile',{avatar:''});state.data.profile=p;applyProfile(p);$('.profile-picture').innerHTML=avatarMarkup(p);b.hidden=true;}

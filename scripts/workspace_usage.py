@@ -529,6 +529,8 @@ def merge_accounts(rows):
         # Keep the provider's latest entire quota snapshot; don't union slightly different reset times.
         if not newer.get('windows'):merged['windows']=older.get('windows',[])
         if not newer.get('windows') and older.get('windows'):merged['limits_at']=older.get('limits_at') or older.get('checked_at')
+        # One app not reporting limits says nothing once another app reported them for the same account.
+        if merged.get('windows') and merged.get('note')=='Limits not reported':merged.pop('note')
         result[key]=merged
     return sorted(result.values(),key=lambda a:(a['name'],a.get('mode',''),a.get('label',''),a['id']))
 

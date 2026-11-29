@@ -405,7 +405,7 @@ def handler_for(app):
                     bid = selected(query.get('business'))
                     watched=app.chat_job(bid,query.get('chat_id')) if query.get('chat_id') else None
                     events={k:watched.get(k) for k in ('id','chat_id','workspace','business_id','created','status','updated','requests','native_notices','native_editor','native_controls')} if watched else None
-                    self.send(200, {'workspace':str(workspace_root()),'items': sorted(({k:v for k,v in c.items() if k not in {'brief_token','subagents'}} for c in app.preferences['chats'] if c['business_id'] == bid),key=workspace_chat_organization.sort_key,reverse=True),
+                    self.send(200, {'workspace':str(workspace_root()),'items': sorted(({**{k:v for k,v in c.items() if k not in {'brief_token','subagents'}},**({} if c.get('title_edited') else {'title':workspace_chats.chat_name(c.get('title'))})} for c in app.preferences['chats'] if c['business_id'] == bid),key=workspace_chat_organization.sort_key,reverse=True),
                                     'projects':workspace_chat_organization.projects(app,bid),'active': app.preferences['active_chats'].get(bid), 'native_events':events, 'running': [{k:j.get(k) for k in ('id','chat_id','workspace','business_id','status','agent','model','progress')} for j in app.running_jobs()]})
                 elif route == '/api/projects':
                     self.send(200,{'projects':workspace_chat_organization.projects(app,selected(query.get('business')))})
@@ -608,7 +608,7 @@ def handler_for(app):
                             argv,env=app.terminal_command(data.get('command') or 'shell')
                             name=data.get('command') or 'shell'
                             terminal=terminals.start(argv,str(folder if folder.is_dir() else root),env,int(data.get('cols') or 100),int(data.get('rows') or 30),
-                                                     title=app.terminal_title(name),purpose='app-update:'+name[:-7] if name.endswith('-update') else '')
+                                                     title=app.terminal_title(name),purpose=app.terminal_purpose(name))
                         result=terminal.summary()
                     elif action=='input':terminals.get(data.get('id')).write(data.get('data'));result={'ok':True}
                     elif action=='resize':terminals.get(data.get('id')).resize(int(data.get('cols') or 100),int(data.get('rows') or 30));result={'ok':True}
@@ -1332,6 +1332,9 @@ def handler_for(app):
                         if choice:app.select_agent(choice, app.preferences.get('connection', {}).get('workspace_write') is True)
                         app.preferences['connection'].update(chat.get('connection',{}))
                         app.preferences['connection'].update(kind=chat['agent'], model=chat['model'], effort=chat['effort'])
+                        # The name travels with the model, so the message box never names a different model than it uses.
+                        if chat.get('model_name'):app.preferences['connection']['model_name']=chat['model_name']
+                        else:app.preferences['connection'].pop('model_name',None)
                         if chat['agent'] != 'codex':
                             app.preferences['connection']['attachment'] = None
                         app.preferences['active_chats'][bid] = chat['id']
