@@ -692,8 +692,23 @@ class Workspace:
         except (OSError, ValueError, TypeError):
             return []
 
+    def hidden_workspaces(self):
+        """Folders the person took off AURA's workspace list. The folders themselves stay as they are."""
+        try:return [p for p in json.loads((self.settings_file.parent/'hidden-workspaces.json').read_text(encoding='utf-8')) if isinstance(p,str)]
+        except (OSError,ValueError,TypeError):return []
+
+    def forget_workspace(self,path):
+        """Take a workspace off the list, not off the computer; opening it again brings it back."""
+        target=str(Path(path).resolve())
+        if target==str(workspace_root().resolve()):raise ValueError('This is the workspace open now. Switch to another one first.')
+        workspace_catalog.write_json(self.settings_file.parent/'recent-workspaces.json',[r for r in self.recent_workspaces() if str(Path(r['path']).resolve())!=target])
+        workspace_catalog.write_json(self.settings_file.parent/'hidden-workspaces.json',[target,*(p for p in self.hidden_workspaces() if p!=target)][:200])
+        return {'ok':True}
+
     def remember_workspace(self):
         root = str(workspace_root().resolve())
+        if root in self.hidden_workspaces():
+            workspace_catalog.write_json(self.settings_file.parent/'hidden-workspaces.json',[p for p in self.hidden_workspaces() if p!=root])
         name = ', '.join(b['name'] for b in business_directory())[:160]
         rows = [{'path':root, 'name':name}] + [r for r in self.recent_workspaces() if r['path'] != root]
         path = self.settings_file.parent / 'recent-workspaces.json'
@@ -2389,6 +2404,51 @@ class Workspace:
     SIGN_IN_PRESETS=frozenset({'claude-login','codex-login','omp-login','pi-login','hermes-setup','omp-login-anthropic','omp-login-openai',
                                'hermes-login-anthropic','hermes-login-openai','hermes-model'})
 
+    # Plans people bring to apps that sign in to model providers themselves, by the provider ids those apps use.
+    PLAN_PROVIDERS={'claude':'anthropic','chatgpt':'openai-codex'}
+
+    def _omp(self,*args):
+        choice=self.native_choice('omp')
+        if not choice or not choice.get('argv'):raise ValueError('Install and connect OMP first.')
+        flags={'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}
+        done=subprocess.run([*workspace_agents.base_command(choice['argv']),*args],cwd=str(workspace_root()),env=self.agent_environment(choice),
+                            stdin=subprocess.DEVNULL,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=25,**flags)
+        if done.returncode:raise ValueError('OMP did not answer: '+(done.stderr or done.stdout).strip()[:200])
+        return json.loads(done.stdout)
+
+    def provider_signins(self,kind):
+        """What an app reports about its own sign-ins beyond its model list: plans signed in, sign-ins that stopped
+        working, and whether the app's model filter hides some models. OMP reports these; other apps' model lists
+        already reflect their sign-ins."""
+        if self.native_kind(kind)!='omp':return {'plans':{}}
+        usage=self._omp('usage','--json','--no-extensions')
+        try:enabled=self._omp('config','get','enabledModels','--json').get('value') or []
+        except (ValueError,OSError,subprocess.SubprocessError):enabled=[]
+        active={r.get('provider') for r in usage.get('reports') or [] if isinstance(r,dict)}
+        broken={r.get('provider') for r in usage.get('disabledCredentials') or [] if isinstance(r,dict)}
+        plans={}
+        for plan,provider in self.PLAN_PROVIDERS.items():
+            state='signed_in' if provider in active else 'stopped' if provider in broken else 'none'
+            shown=not enabled or any(p in {'*','**','*/*','**/*'} or str(p).startswith(provider+'/') for p in enabled)
+            plans[plan]={'state':state,'filtered':state=='signed_in' and not shown}
+        return {'plans':plans}
+
+    def show_plan_models(self,kind,plan):
+        """Add a signed-in plan's models to OMP's own model filter, with OMP's own config command."""
+        if self.native_kind(kind)!='omp' or plan not in self.PLAN_PROVIDERS:raise ValueError('Choose OMP and Claude or ChatGPT.')
+        enabled=self._omp('config','get','enabledModels','--json').get('value') or []
+        if not enabled:return {'ok':True}  # no filter: OMP already lists every signed-in model
+        pattern=self.PLAN_PROVIDERS[plan]+'/*'
+        if pattern not in enabled:self._omp_set('enabledModels',[*enabled,pattern])
+        self.option_cache.pop('omp',None)
+        return {'ok':True}
+
+    def _omp_set(self,key,value):
+        choice=self.native_choice('omp');flags={'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}
+        done=subprocess.run([*workspace_agents.base_command(choice['argv']),'config','set',key,json.dumps(value)],cwd=str(workspace_root()),
+                            env=self.agent_environment(choice),stdin=subprocess.DEVNULL,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=25,**flags)
+        if done.returncode:raise ValueError('OMP did not save the change: '+(done.stderr or done.stdout).strip()[:200])
+
     def terminal_purpose(self,name):
         """What a named terminal is for, so the interface can re-read what it changed once it closes."""
         if name.endswith('-update'):return 'app-update:'+name[:-7]
@@ -3673,6 +3733,27 @@ class Workspace:
         if action=='request' and not payload.get('request','').strip():
             raise ValueError('Describe what you would like to change.')
         raw = payload.get('when','').strip()
+        import workspace_os_schedules as computer
+        try:when=computer.parse_when(raw) if action=='create' else None
+        except ValueError:when=None
+        if when and kind in computer.APPS:
+            # A timing chosen in the form needs no AI to understand it: AURA puts the task on the computer's scheduler
+            # itself, the same way its helper does when an AI sets one up.
+            made=computer.create(bid,kind,payload['name'],raw,payload['description'],payload.get('model',''),payload.get('effort',''),workspace=root)
+            items=workspace_schedules.inventory(workspaces=folders)['items']
+            self.sync_task_links(bid,items)
+            listed=next((t for t in items if t.get('native_id')==made['id']),None)
+            if listed and payload.get('collection_id'):
+                workspace_projects.bind(bid,'task',listed['id'],workspace_collections.read(bid,payload['collection_id']).get('project_refs',[]),payload['collection_id'])
+            self.schedule_job=dict(id=new_id(12),business_id=bid,action='create',status='complete',task_id=(listed or {}).get('id',''),
+                                   created=time.time(),updated=time.time(),payload=payload,message='Task created.')
+            return self.schedule_state(bid)
+        if when and kind=='hermes':
+            # Hermes keeps its own scheduler; the same timing in the form it reads.
+            hour,minute=(int(v) for v in when['time'].split(':')) if when.get('time') else (0,0)
+            raw={'hourly':'every 1h','daily':f'{minute} {hour} * * *','weekly':f'{minute} {hour} * * {(computer.DAYS.index(when.get("day","mon"))+1)%7}',
+                 'monthly':f'{minute} {hour} {when.get("day")} * *'}[when['every']]
+        elif when:payload['when']=computer.describe_when(when)  # an app that sets it up in a chat reads plain words
         native_time = bool(re.fullmatch(r'[\d*/?,\-]+(?:\s+[\d*/?,\-]+){4,5}|every \d+[mhd]',raw,re.I))
         direct = kind=='hermes' and ((action in {'edit','pause','resume','remove'} and task and task['owner']=='hermes') or (action=='create' and native_time))
         if not direct:

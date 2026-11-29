@@ -474,7 +474,7 @@ async function loadAgentOptions(refresh=false) {
     // Claude Code, Codex and Antigravity use your plan's sign-in; API keys matter for apps that use them (OMP, Pi, Hermes).
     $('#model-api-connections').hidden=['claude','codex','antigravity'].includes(kind);
     $('#model-api-connections').textContent='API keys'+(added?' · '+added+' added':'');
-    $('#model-sign-in').innerHTML=providerSignInText(kind,catalog.models.filter(m=>m.routes.some(r=>r.agent===kind)));$('#model-sign-in').hidden=!providerSignIns[kind];
+    $('#model-sign-in').hidden=!providerSignIns[kind];attempt(()=>paintPlanSignins($('#model-sign-in'),kind,catalog.models.filter(m=>m.routes.some(r=>r.agent===kind))));
     const preferred=$('#agent-choice').value,saved=state.data.connection;
     const active=catalog.models.find(m=>m.routes.some(r=>r.agent===saved.selected&&r.model===saved.model));
     const defaultModel=catalog.models.find(m=>m.routes.some(r=>r.agent===preferred&&r.current));
@@ -1569,7 +1569,7 @@ async function startScheduleChat(chat){
   if(state.chatMeta?.id&&chat.title)await api('/api/chats/rename',{business:state.business,id:state.chatMeta.id,title:chat.title}).then(()=>refresh(true)).catch(()=>{});
 }
 async function createSchedule(chosen) {
-  const draft=state.scheduleDraft;
+  const draft=state.scheduleDraft;chosen.when=scheduleWhen(chosen);delete chosen.every;delete chosen.day;delete chosen.time;
   await scheduleOperation({...chosen,action:'create'});
   if(draft?.collection_id&&state.scheduleDraft===draft&&state.scheduleJob?.action==='create')draft.operationId=state.scheduleJob.id;
 }
@@ -1606,17 +1606,29 @@ async function syncScheduleOperation() {
   } finally {state.scheduleOperationLoading=false;}
 }
 // The server says which apps' saved schedules it can read back; others keep theirs to themselves.
-const scheduleListNote=app=>(state.data.connection.schedules_on_computer||[]).includes(app)?"This runs on this computer's own scheduler, while the computer is on. You can pause, change or delete it here.":(state.data.connection.schedules_listed||[]).includes(app)?'':`${state.data.connection.choices.find(c=>c.id===app)?.name||human(app)} keeps its own schedules, so this task won't appear in this list. Open that app to see or change it.`;
+const scheduleListNote=app=>(state.data.connection.schedules_on_computer||[]).includes(app)?"This runs on this computer's own scheduler while you're signed in, without stopping to ask for approval. You can pause, change or delete it here.":(state.data.connection.schedules_listed||[]).includes(app)?'':`${state.data.connection.choices.find(c=>c.id===app)?.name||human(app)} keeps its own schedules, so this task won't appear in this list. Open that app to see or change it.`;
+/* When a task repeats, chosen rather than typed, so AURA can set it up itself instead of asking an AI to read it. */
+const scheduleDays=[['mon','Monday'],['tue','Tuesday'],['wed','Wednesday'],['thu','Thursday'],['fri','Friday'],['sat','Saturday'],['sun','Sunday']];
+function scheduleWhenFields(draft){
+  const every=draft.every||'weekly',day=draft.day||(every==='monthly'?'1':'mon'),option=(v,n,on)=>`<option value="${v}" ${String(v)===String(on)?'selected':''}>${n}</option>`;
+  return `<div class="schedule-when"><label>Repeats<select name="every" id="schedule-every">${[['daily','Every day'],['weekly','Every week'],['monthly','Every month'],['hourly','Every hour']].map(([v,n])=>option(v,n,every)).join('')}</select></label>`
+    +(every==='weekly'?`<label>On<select name="day">${scheduleDays.map(([v,n])=>option(v,n,day)).join('')}</select></label>`:every==='monthly'?`<label>On day<select name="day">${Array.from({length:28},(_,i)=>option(i+1,i+1,day)).join('')}</select></label>`:'')
+    +(every==='hourly'?'':`<label>At<input type="time" name="time" required value="${esc(draft.time||'09:00')}"></label>`)+'</div>';
+}
+const scheduleWhen=({every,day,time})=>every==='hourly'?'hourly':every==='daily'?`daily ${time}`:every==='weekly'?`weekly ${day} ${time}`:`monthly ${day} ${time}`;
+// Apps AURA schedules itself (the computer's scheduler, or Hermes's own) need no chat to set a task up.
+const scheduleDirect=app=>app==='hermes'||(state.data.connection.schedules_on_computer||[]).includes(app);
+const scheduleCreateLabel=app=>scheduleDirect(app)?'Create task':'Create with '+(state.data.connection.choices.find(c=>c.id===app)?.name||human(app))+' →';
 function scheduleForm() {
   const current=state.data.connection,apps=current.choices.filter(c=>c.available&&nativeConnection(c.id));
   const draft=state.scheduleDraft??={name:'',description:'',when:'',app:'',model:current.model||'',effort:current.effort||''};
   if(!apps.some(c=>c.id===draft.app))draft.app=apps.find(c=>c.id===current.selected)?.id||apps[0]?.id||'';
-  return `<details id="schedule-add" class="schedule-add" ${state.scheduleAdding?'open':''}><summary class="secondary compact add-button">Add scheduled task</summary><form class="form-grid" id="schedule-form">${draft.collection_id?`<input type="hidden" name="collection_id" value="${esc(draft.collection_id)}"><p class="small-note">Save results to ${esc(draft.collection_name)}</p>`:''}<div class="schedule-basics"><label>Task name<input name="name" required maxlength="200" value="${esc(draft.name)}" placeholder="Weekly competitor check"></label><label>When?<input name="when" required maxlength="300" value="${esc(draft.when)}" placeholder="Every Monday at 9am"></label></div><label>What should it do?<textarea name="description" required rows="2" maxlength="20000" placeholder="Check competitor pricing and summarize meaningful changes.">${esc(draft.description)}</textarea></label><label>Business goal<select name="goal_id"><option value="">No business goal</option>${workspaceGoalRecords().map(g=>`<option value="${esc(g.ref)}" ${g.ref===draft.goal_id?'selected':''}>${esc(g.title)}</option>`).join('')}</select></label><label>Assistant<select name="assistant_id" id="schedule-assistant"><option value="">Unassigned</option>${(state.assistantProfiles||[]).map(p=>`<option value="${esc(p.id)}" ${p.id===draft.assistant_id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>${!apps.length?'<p>Connect an AI app to run this task. <button type="button" class="text-button" data-action="connect">Connect AI</button></p>':''}<div class="schedule-run-with" ${apps.length?'':'hidden'}><label>AI app<select name="app" id="schedule-app" required>${apps.map(c=>`<option value="${esc(c.id)}" ${c.id===draft.app?'selected':''}>${esc(c.name)}</option>`).join('')||'<option value="">Connect an AI app first</option>'}</select></label><label>Model<select name="model" id="schedule-model" required disabled><option>Finding models…</option></select></label><label id="schedule-effort-label" hidden>Effort<select name="effort" id="schedule-effort"></select></label></div><p id="schedule-create-status" class="small-note" role="status"></p><div class="inline-actions"><button class="primary" id="create-schedule" data-busy="Setting up the task…" disabled ${apps.length?'':'hidden'}>Create task →</button><button type="button" class="text-button" id="schedule-retry-models" hidden>Try again</button></div></form></details>`;
+  return `<details id="schedule-add" class="schedule-add" ${state.scheduleAdding?'open':''}><summary class="secondary compact add-button">Add scheduled task</summary><form class="form-grid" id="schedule-form">${draft.collection_id?`<input type="hidden" name="collection_id" value="${esc(draft.collection_id)}"><p class="small-note">Save results to ${esc(draft.collection_name)}</p>`:''}<div class="schedule-basics"><label>Task name<input name="name" required maxlength="200" value="${esc(draft.name)}" placeholder="Weekly competitor check"></label></div>${scheduleWhenFields(draft)}<label>What should it do?<textarea name="description" required rows="2" maxlength="20000" placeholder="Check competitor pricing and summarize meaningful changes.">${esc(draft.description)}</textarea></label><label>Business goal<select name="goal_id"><option value="">No business goal</option>${workspaceGoalRecords().map(g=>`<option value="${esc(g.ref)}" ${g.ref===draft.goal_id?'selected':''}>${esc(g.title)}</option>`).join('')}</select></label><label>Assistant<select name="assistant_id" id="schedule-assistant"><option value="">Unassigned</option>${(state.assistantProfiles||[]).map(p=>`<option value="${esc(p.id)}" ${p.id===draft.assistant_id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>${!apps.length?'<p>Connect an AI app to run this task. <button type="button" class="text-button" data-action="connect">Connect AI</button></p>':''}<div class="schedule-run-with" ${apps.length?'':'hidden'}><label>AI app<select name="app" id="schedule-app" required>${apps.map(c=>`<option value="${esc(c.id)}" ${c.id===draft.app?'selected':''}>${esc(c.name)}</option>`).join('')||'<option value="">Connect an AI app first</option>'}</select></label><label>Model<select name="model" id="schedule-model" required disabled><option>Finding models…</option></select></label><label id="schedule-effort-label" hidden>Effort<select name="effort" id="schedule-effort"></select></label></div><p id="schedule-create-status" class="small-note" role="status"></p><div class="inline-actions"><button class="primary" id="create-schedule" data-busy="Setting up the task…" disabled ${apps.length?'':'hidden'}>Create task →</button><button type="button" class="text-button" id="schedule-retry-models" hidden>Try again</button></div></form></details>`;
 }
 async function loadScheduleModels(refresh=false) {
   const app=$('#schedule-app')?.value;if(!app)return;
   const select=$('#schedule-model'),draft=state.scheduleDraft;if(select.dataset.loading===app)return;select.dataset.loading=app;const request=state.scheduleModelRequest=(state.scheduleModelRequest||0)+1;
-  $('#create-schedule').disabled=true;$('#create-schedule').textContent='Create with '+(state.data.connection.choices.find(c=>c.id===app)?.name||human(app))+' →';select.disabled=true;select.innerHTML='<option value="">Finding models…</option>';$('#schedule-effort-label').hidden=true;$('#schedule-retry-models').hidden=true;$('#schedule-create-status').textContent='';
+  $('#create-schedule').disabled=true;$('#create-schedule').textContent=scheduleCreateLabel(app);select.disabled=true;select.innerHTML='<option value="">Finding models…</option>';$('#schedule-effort-label').hidden=true;$('#schedule-retry-models').hidden=true;$('#schedule-create-status').textContent='';
   try {
     const options=await api('/api/agent-options?kind='+encodeURIComponent(app)+(refresh?'&refresh=1':''));
     if(request!==state.scheduleModelRequest||!select.isConnected)return;
@@ -1645,7 +1657,7 @@ async function loadScheduleEfforts() {
     const preferred=draft.effort||(app===state.data.connection.selected&&model===state.data.connection.model?state.data.connection.effort:model===preset.model?preset.effort||'':'');
     select.value=effortPick(efforts,chosen.default_effort,preferred);draft.effort=select.value;
     $('#schedule-effort-label').hidden=!efforts.length;select.disabled=false;
-    $('#schedule-create-status').textContent=scheduleListNote(app);$('#create-schedule').textContent='Create with '+(state.data.connection.choices.find(c=>c.id===app)?.name||human(app))+' →';renderScheduleOperation();
+    $('#schedule-create-status').textContent=scheduleListNote(app);$('#create-schedule').textContent=scheduleCreateLabel(app);renderScheduleOperation();
   } catch(error) {if(select.isConnected&&app===$('#schedule-app').value&&model===$('#schedule-model').value){$('#schedule-create-status').textContent=simpleSetupError(humanError(error));$('#schedule-retry-models').hidden=false;}}
 }
 function scheduleFilters(scope) {return `<div class="schedule-controls"><div class="filters compact-filters" aria-label="Scheduled task frequency">${scheduleKinds.map(([kind,name])=>`<button type="button" data-schedulefilter="${kind}" aria-pressed="${(state.scheduleFilter||'all')===kind}" class="${(state.scheduleFilter||'all')===kind?'active':''}">${name}</button>`).join('')}</div><label class="show-paused"><input type="checkbox" data-show-paused ${state.showPaused?'checked':''}>Show paused</label></div>`;}
@@ -2075,9 +2087,7 @@ async function openYourAI(options){
   for(const el of document.querySelectorAll('[data-ai-plans]')){
     const kind=el.dataset.aiPlans;
     cachedApi('/api/model-catalog?kind='+encodeURIComponent(kind)+(refresh?'&refresh=1':'')).then(catalog=>{
-      if(!here()||!el.isConnected)return;
-      const models=catalog.models.filter(m=>m.routes.some(r=>r.agent===kind)),plans=signedInPlans(models),names=[plans.claude&&'Claude',plans.chatgpt&&'ChatGPT'].filter(Boolean);
-      el.innerHTML=`${names.length?esc(names.join(', ')):'No Claude or ChatGPT models yet'} ${providerSignInButtons(kind,models)}`;
+      if(here()&&el.isConnected)return paintPlanSignins(el,kind,catalog.models.filter(m=>m.routes.some(r=>r.agent===kind)),true);
     }).catch(()=>{if(el.isConnected)el.textContent='Not checked';});
   }
   try{
@@ -2120,6 +2130,17 @@ document.addEventListener('click',event=>{
     :dialog.id==='detail'&&$('#detail-title').textContent==='AI apps'?()=>openYourAI({refresh:true}):null;
   for(const open of document.querySelectorAll('dialog[open]'))open.close();
 },true);
+document.addEventListener('click',event=>{
+  const b=event.target.closest('[data-show-plan]');if(!b)return;
+  attempt(async()=>{
+    b.disabled=true;b.textContent='Adding…';
+    await api('/api/provider-signins',{kind:b.dataset.planApp,plan:b.dataset.showPlan});
+    await api('/api/model-catalog?kind='+encodeURIComponent(b.dataset.planApp)+'&refresh=1').catch(()=>{});readResponses.clear();state.catalog=null;
+    if($('#chat-model-dialog').open&&state.chatModelDraft)await loadChatModelOptions(true);
+    else if($('#connect-dialog').open&&!$('#setup-models').hidden)await loadAgentOptions(true);
+    else if($('#detail').open&&$('#detail-title').textContent==='AI apps')await openYourAI({refresh:true});
+  });
+});
 window.addEventListener('aura-terminal-ended',event=>{
   const purpose=String(event.detail?.purpose||'');if(!purpose.startsWith('sign-in:'))return;
   const kind=purpose.slice(8),back=state.terminalReturn;state.terminalReturn=null;
@@ -2789,12 +2810,14 @@ async function addWorkspace(focusNew=false) {
   state.otherWorkspaces=r.items.filter(w=>w.kind==='workspace');
   const example=exampleWorkspace,mine=found.filter(w=>!example(w)),examples=found.filter(example);
   const row=w=>`<button class="row" data-open-workspace="${esc(w.path)}" data-busy="Opening ${esc(w.name)}…"><span class="row-text"><span class="row-title">${esc(w.name)}</span><span class="row-meta storage-path" title="${esc(w.path)}">${esc(shortPath(w.path))}</span></span><span aria-hidden="true">→</span></button>`;
+  const forget=w=>`<button type="button" class="text-button workspace-forget" data-forget-workspace="${esc(w.path)}" aria-label="Remove ${esc(w.name)} from this list" title="Takes it off this list. The folder stays where it is.">Remove</button>`;
+  const listed=w=>`<div class="workspace-row">${row(w)}${forget(w)}</div>`;
   const current=state.business?`<div class="row workspace-current" aria-current="true"><span class="row-text"><span class="row-title">${esc(state.data.businesses.find(b=>b.id===state.business)?.name||here?.name||'This workspace')}</span><span class="row-meta">Open now</span></span><span aria-hidden="true">✓</span></div>`:'';
   details('Your workspaces',`<form id="create-workspace-form" class="form-grid workspace-new"><label>New workspace<input name="name" required maxlength="160" autocomplete="organization" placeholder="Name it, for example Corner Cafe"></label>${newWorkspaceLocation(r.default_home)}<button class="primary">Create workspace →</button></form>
-    <section class="workspace-open"><h3>Switch to</h3><div class="card workspace-candidates">${current}${mine.map(row).join('')}</div>${mine.length?'':'<p class="small-note">Workspaces you make or open appear here.</p>'}
-    ${examples.length?`<details class="workspace-examples"><summary>Examples (${examples.length})</summary><div class="card workspace-candidates">${examples.map(row).join('')}</div></details>`:''}
+    <section class="workspace-open"><h3>Switch to</h3><div class="card workspace-candidates">${current}${mine.map(listed).join('')}</div>${mine.length?'':'<p class="small-note">Workspaces you make or open appear here.</p>'}
+    ${examples.length?`<details class="workspace-examples"><summary>Examples (${examples.length})</summary><div class="card workspace-candidates">${examples.map(listed).join('')}</div></details>`:''}
     ${r.items.filter(w=>w.kind==='attention').map(w=>`<div class="connection-guide"><strong>${esc(w.name)} · Needs attention</strong><p>${esc(w.note)}</p><button class="text-button" data-organization-help="${esc(w.path)}">Ask your AI to help →</button></div>`).join('')}
-    ${missing.length?`<details class="workspace-missing"><summary>Can’t find ${missing.length===1?'one workspace':missing.length+' workspaces'}</summary><p class="small-note">Their folders were moved, renamed or are on a drive that isn’t connected.</p>${missing.map(w=>`<p>${esc(w.name)} <button class="text-button" data-find-workspace="${esc(w.path)}">Find folder…</button></p>`).join('')}</details>`:''}</section>
+    ${missing.length?`<details class="workspace-missing"><summary>Can’t find ${missing.length===1?'one workspace':missing.length+' workspaces'}</summary><p class="small-note">Their folders were moved, renamed or are on a drive that isn’t connected.</p>${missing.map(w=>`<p>${esc(w.name)} <button class="text-button" data-find-workspace="${esc(w.path)}">Find folder…</button> · ${forget(w)}</p>`).join('')}</details>`:''}</section>
     <details class="workspace-more"><summary>More</summary>
       <form id="open-workspace-form" class="form-grid"><label>Open a workspace from a folder<input id="open-workspace-path" name="path" required placeholder="Paste its location"></label><div class="workspace-open-actions"><button type="button" class="secondary" data-storage-browse="open-workspace-path">Browse…</button><button class="secondary">Preview →</button></div></form>${r.notes.length?'<p class="small-note">Some folders could not be checked. Choose a folder to look further.</p>':''}
       ${state.business?`<details class="workspace-open"><summary>Move this workspace</summary><p>Copy and verify your saved work, then use the new folder. The original stays in place.</p><form id="relocate-workspace-form" class="form-grid"><label>New workspace folder<input id="relocate-workspace-path" name="path" required value="${esc(r.default_home+'/'+(state.data.businesses.find(b=>b.id===state.business)?.id||'my-workspace'))}"></label><button type="button" class="text-button" data-storage-browse="relocate-workspace-path">Choose folder…</button><button class="secondary">Copy & use this folder →</button></form><div id="relocate-progress" role="status"></div></details>`:''}
@@ -2803,6 +2826,15 @@ async function addWorkspace(focusNew=false) {
   if(focusNew)$('#create-workspace-form input[name=name]')?.focus();
 }
 
+document.addEventListener('click',event=>{
+  const b=event.target.closest('[data-forget-workspace]');if(!b)return;
+  attempt(async()=>{
+    const name=b.getAttribute('aria-label').replace(/^Remove | from this list$/g,'');
+    await api('/api/workspaces/forget',{path:b.dataset.forgetWorkspace});state.otherWorkspaces=null;
+    const scroll=$('#detail-content').scrollTop;await addWorkspace();$('#detail-content').scrollTop=scroll;loadOtherWorkspaces();
+    toast(`Removed ${name} from the list. Its folder is unchanged; open it from a folder to bring it back.`);
+  });
+});
 async function organizeWork() {
   const [found,saved]=await Promise.all([api('/api/workspaces'),api('/api/organization')]);
   if(saved.job?.status==='working'){organizationProgress();pollOrganization();return;}
@@ -2879,7 +2911,7 @@ function workspaceMenu(){
   const example=exampleWorkspace;
   // The same name twice (a copy in another folder) says which folder each one is in.
   const counts=new Map();for(const n of [...here.map(b=>b.name),...others.map(w=>w.name)].map(n=>String(n).trim().toLowerCase()))counts.set(n,(counts.get(n)||0)+1);
-  const plain=t=>String(t).toLowerCase().replace(/[^a-z0-9]+/g,''),folder=w=>{const parts=String(w.path).split(/[\\/]/).filter(Boolean),last=parts.at(-1)||'';return plain(last)!==plain(w.name)?last:parts.at(-2)||last;};
+  const plain=t=>String(t).toLowerCase().replace(/[^a-z0-9]+/g,''),folder=w=>{const parts=String(w.path).split(/[\\/]/).filter(Boolean),last=parts.at(-1)||'';const a=plain(last),b=plain(w.name);return a&&(b.startsWith(a)||a.startsWith(b))?parts.at(-2)||last:last;};
   const label=w=>counts.get(String(w.name).trim().toLowerCase())>1?`${w.name} · in ${folder(w)}`:w.name;
   const option=w=>`<option value="path:${esc(w.path)}" title="${esc(w.path)}">${esc(label(w))}</option>`,examples=others.filter(example);
   return '<option value="" disabled>Choose a workspace</option>'+here.map(b=>`<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')
@@ -3532,6 +3564,7 @@ document.addEventListener('change',event=>{
   if(field.hasAttribute('data-example-paused')){state.exampleShowPaused=field.checked;$('#schedule-example-list').innerHTML=scheduleMarkup(state.scheduleExamples,'',state.exampleFilter||'all',Infinity,true);}
   if(field.closest('#schedule-form'))attempt(async()=>{
     state.scheduleDraft[field.name]=field.value;
+    if(field.id==='schedule-every'){delete state.scheduleDraft.day;$('#schedule-form .schedule-when').outerHTML=scheduleWhenFields(state.scheduleDraft);}
     if(field.id==='schedule-app'){state.scheduleModels=null;state.scheduleDraft.model='';state.scheduleDraft.effort='';await loadScheduleModels();}
     if(field.id==='schedule-model')await loadScheduleEfforts();
   });
@@ -4205,6 +4238,7 @@ async function loadChatModelOptions(refresh=false){
     const nativeOptions=rows=>rows.flatMap(r=>r.options?nativeOptions(r.options):[r]);
     const moreSettings=nativeRows.length?`<details class="native-settings"><summary>More settings</summary>${nativeRows.map(r=>`<label>${esc(r.name||r.id)}<select aria-label="${esc(r.name||r.id)}" data-native-setting="${esc(r.id)}">${nativeOptions(r.options||[]).map(o=>`<option value="${esc(o.value)}" ${o.value===(state.chatMeta.native_settings?.[r.id]??r.currentValue)?'selected':''}>${esc(o.name||o.value)}</option>`).join('')}</select></label>`).join('')}</details>`:'';
     $('#chat-model-options').innerHTML=`<label class="sr-only" for="chat-model-search">Find a model</label><input id="chat-model-search" type="search" placeholder="Search all models…">${providerSignIn(kind,models)}<p id="chat-model-list-label" class="small-note" role="status"></p><div id="chat-model-list" role="list" aria-label="Available models"></div><button class="text-button" id="chat-model-more" hidden>Show more models</button><p id="chat-model-selection" class="chat-model-selection"></p>${moreSettings}<div class="chat-model-bottom"><div id="chat-model-effort"></div><div class="inline-actions"><button class="text-button" data-close="chat-model-dialog">Cancel</button><button class="primary" id="save-chat-model">${draft.target?'Use model':'Use for this chat'}</button></div></div>`;
+    attempt(()=>paintPlanSignins($('#chat-model-options [data-plan-signin]'),kind,models));
     paintChatModels();if(options.models.some(m=>m.id===draft.model))await loadChatModelEfforts();else{$('#chat-model-effort').innerHTML='<p class="small-note">'+(draft.target?'Choose an available model here, or keep the native model or role entered in the form.':'The current model is not available in this app’s list. Choose a model for your next message.')+'</p>';$('#save-chat-model').disabled=true;}
   }catch(e){if(request!==state.chatModelRequest||kind!==draft.kind||ticket!==chatModelTicket||draft!==state.chatModelDraft||!$('#chat-model-dialog').open||draft.scope!==chatScope()||(draft.target?.current&&!draft.target.current()))return;if($('#chat-model-options'))$('#chat-model-options').innerHTML=`<p class="error">${esc(humanError(e))}</p><button class="secondary" id="chat-model-retry">Try again</button>`;}
 }
@@ -4216,20 +4250,44 @@ const providerSignIns={
   pi:{other:'pi-login',hint:'(in Pi, type /login)'}};
 // Which plans an app already has models from. Models reached through OpenRouter or on this computer don't count.
 const signedInPlans=models=>{const has=family=>models.some(m=>m.provider===family&&!['openrouter','local'].includes(m.access));return {claude:has('anthropic'),chatgpt:has('openai')};};
-function providerSignInButtons(kind,models){
-  const s=providerSignIns[kind];if(!s)return '';
-  const plans=signedInPlans(models||[]),missing=['claude','chatgpt'].filter(p=>!plans[p]);
-  if(!s.claude)return `<button type="button" class="text-button" data-terminal-run="${s.other}">${missing.length?'Sign in…':'Sign in to more providers…'}</button> ${esc(s.hint)}`;
-  return missing.map(p=>`<button type="button" class="text-button" data-terminal-run="${s[p]}">Sign in to ${p==='claude'?'Claude':'ChatGPT'}</button>`).join(' · ')
-    +`${missing.length?' · ':''}<button type="button" class="text-button" data-terminal-run="${s.other}">${missing.length?'Other providers…':'Sign in to more providers…'}</button>`;
+const planName={claude:'Claude',chatgpt:'ChatGPT'};
+/* Where each plan stands in an app: models listed, a sign-in that stopped working, signed in but left out of the
+   app's own model filter, or not signed in. The model list says the first; apps that report more (OMP) say the rest. */
+function planStatus(kind,models,report){
+  const has=signedInPlans(models||[]),out={have:[],stopped:[],hidden:[],missing:[]};
+  for(const p of ['claude','chatgpt']){const r=report?.[p];out[has[p]?'have':r?.filtered?'hidden':r?.state==='stopped'?'stopped':'missing'].push(p);}
+  return out;
 }
-function providerSignInText(kind,models){
+function providerSignInButtons(kind,models,report){
   const s=providerSignIns[kind];if(!s)return '';
-  const plans=signedInPlans(models||[]),both=plans.claude&&plans.chatgpt;
-  return `${both?'':`Have a Claude or ChatGPT plan? Sign in to it in ${esc(appName(kind))} to use its models here. `}${providerSignInButtons(kind,models)}`;
+  const st=planStatus(kind,models,report),open=st.missing.length+st.stopped.length+st.hidden.length;
+  if(!s.claude)return `<button type="button" class="text-button" data-terminal-run="${s.other}">${open?'Sign in…':'Sign in to more providers…'}</button> ${esc(s.hint)}`;
+  return [...st.hidden.map(p=>`<button type="button" class="text-button" data-show-plan="${p}" data-plan-app="${esc(kind)}">Show ${planName[p]} models</button>`),
+    ...st.stopped.map(p=>`<button type="button" class="text-button" data-terminal-run="${s[p]}">Sign in to ${planName[p]} again</button>`),
+    ...st.missing.map(p=>`<button type="button" class="text-button" data-terminal-run="${s[p]}">Sign in to ${planName[p]}</button>`),
+    `<button type="button" class="text-button" data-terminal-run="${s.other}">${open?'Other providers…':'Sign in to more providers…'}</button>`].join(' · ');
+}
+// What needs saying about an app's plans, before its buttons.
+function planNotes(kind,models,report){
+  const st=planStatus(kind,models,report),app=esc(appName(kind)),list=ps=>ps.map(p=>planName[p]).join(' and ');
+  return [st.stopped.length&&`${app}'s ${list(st.stopped)} sign-in stopped working.`,
+    st.hidden.length&&`${app} is signed in to ${list(st.hidden)}, but its model list leaves those models out.`].filter(Boolean).join(' ');
+}
+function providerSignInText(kind,models,report){
+  const s=providerSignIns[kind];if(!s)return '';
+  const st=planStatus(kind,models,report),notes=planNotes(kind,models,report);
+  return `${notes?notes+' ':st.have.length===2?'':`Have a Claude or ChatGPT plan? Sign in to it in ${esc(appName(kind))} to use its models here. `}${providerSignInButtons(kind,models,report)}`;
+}
+// Paints the line from the model list straight away, then again with what the app reports about its sign-ins.
+async function paintPlanSignins(el,kind,models,card=false){
+  if(!el||!providerSignIns[kind])return;
+  const paint=report=>{const st=planStatus(kind,models,report),notes=planNotes(kind,models,report);
+    el.innerHTML=card?`${st.have.length?esc(st.have.map(p=>planName[p]).join(', ')):'No Claude or ChatGPT models yet'}${notes?'. '+notes:''} ${providerSignInButtons(kind,models,report)}`:providerSignInText(kind,models,report);};
+  paint(null);
+  try{const r=await cachedApi('/api/provider-signins?kind='+encodeURIComponent(kind));if(el.isConnected)paint(r.plans);}catch{/* the model list alone still says enough */}
 }
 function providerSignIn(kind,models){
-  return providerSignIns[kind]?`<p class="small-note provider-sign-in">${providerSignInText(kind,models)} <button type="button" class="text-button" id="chat-model-refresh">Refresh list</button></p>`:'';
+  return providerSignIns[kind]?`<p class="small-note provider-sign-in"><span data-plan-signin="${esc(kind)}"></span> <button type="button" class="text-button" id="chat-model-refresh">Refresh list</button></p>`:'';
 }
 document.addEventListener('click',event=>{if(event.target.closest('#chat-model-refresh')?.id==='chat-model-refresh'&&state.chatModelDraft)attempt(()=>loadChatModelOptions(true));});
 function paintChatModels(){
