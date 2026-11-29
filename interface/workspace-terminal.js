@@ -131,7 +131,7 @@ window.auraTerminal=(()=>{
   }
   async function close(id){
     const t=tabs.get(id);if(!t)return;
-    if(!t.ended&&!confirm(`Close “${t.info.title}”? Anything running in it stops.`))return;
+    if(!t.ended&&!(await askConfirm(`Close “${t.info.title}”? Anything running in it stops.`,{action:'Close terminal'})))return;
     if(!t.ended){
       try{await api('/api/terminal',{action:'remove',id});}
       catch(error){notice(humanError(error),true);return;}

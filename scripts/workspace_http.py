@@ -1145,7 +1145,7 @@ def handler_for(app):
                         claimed = []
                         if action == 'read':
                             for item in items:
-                                if data.get('all') is True or item['id'] == data.get('id') or data.get('collection_id') and item.get('collection_id') == data.get('collection_id'):
+                                if data.get('all') is True or item['id'] == data.get('id') or data.get('collection_id') and item.get('collection_id') == data.get('collection_id') or data.get('chat_id') and item.get('chat_id') == data.get('chat_id'):
                                     item['read'] = True
                         elif action == 'claim':
                             now = time.time()

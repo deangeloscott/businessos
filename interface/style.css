@@ -1633,3 +1633,8 @@ button[aria-busy=true]:not(#chat-refresh){cursor:progress}button[aria-busy=true]
 .table-scroll{overflow-x:auto;margin:0 0 16px}.table-scroll table{border-collapse:collapse;font-size:var(--text-sm);line-height:1.5;min-width:100%}.table-scroll th,.table-scroll td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}.table-scroll th{color:var(--muted);font-weight:550}
 .setup-workspace[hidden],.usage-gauge[hidden]{display:none}
 .sidebar-heading .workspace-control select:focus-visible{box-shadow:0 0 0 2px var(--accent);border-radius:var(--radius-sm)}  /* keyboard users see where they are */
+/* AI apps: one card per app */
+.ai-card{border:1px solid var(--line);border-radius:var(--radius-md);padding:14px 16px;margin:0 0 12px}.ai-card-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:8px}.ai-status{font-size:var(--text-xs);color:var(--muted);text-align:right}.ai-status[data-state=ready]{color:var(--success)}.ai-status[data-state=error]{color:var(--danger)}
+.ai-facts{display:grid;gap:4px;margin:0 0 8px;font-size:var(--text-sm)}.ai-facts div{display:flex;gap:12px}.ai-facts dt{min-width:92px;color:var(--muted)}.ai-facts dd{margin:0;color:var(--ink)}.ai-card .inline-actions{gap:14px}
+.ai-more{display:grid;justify-items:start;gap:6px;margin-top:16px}
+.confirm-dialog p{color:var(--ink);font-size:var(--text-base);line-height:1.6;margin:0 0 20px}.confirm-actions{display:flex;justify-content:flex-end;gap:10px}.confirm-danger{background:var(--danger);border-color:var(--danger)}

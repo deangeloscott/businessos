@@ -90,7 +90,7 @@ window.auraHQ=(()=>{
 
   function head(s){
     const b=s.business;
-    const example=b.example?`<p class="hq-example"><span class="source-chip review">Example business</span> Everything here is made up, so you can look around freely. ${window.auraExample.origin()?'<button type="button" class="text-button" data-example-return>Return to my workspace</button>':'Choose your own workspace from the list at the top left.'}</p>`:'';
+    const example=b.example?`<p class="hq-example"><span class="source-chip review">Example business</span> Everything here is made up, so you can look around freely. ${window.auraExample.origin()?'<button type="button" class="text-button" data-example-return>Return to my workspace</button>':'Switch to your own workspace from the workspace menu.'}</p>`:'';
     return `<div class="hq-head">${aura(s)}<div class="hq-identity"><h1>${esc(b.name)}</h1>${b.description?`<p class="hq-description">${esc(b.description)}</p>`:'<p class="hq-description"><button type="button" class="text-button" data-action="edit-business">Say what this workspace is for</button> to get suggestions that fit.</p>'}</div></div>${example}`;
   }
   /* A section is a heading and its rows: no box around it. Needs you is the one tinted section. */

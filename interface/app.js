@@ -124,6 +124,20 @@ function notice(text, error=false) {
       if(box.scrollHeight>box.clientHeight&&/auto|scroll/.test(getComputedStyle(box).overflowY)){box.scrollTop=box.scrollHeight;break;}
   }
 }
+/* AURA's own "are you sure?": the question, Cancel, and a button that names the action. Escape or Cancel says no. */
+function askConfirm(message,{action='Continue',danger=false}={}){
+  return new Promise(resolve=>{
+    let d=$('#confirm-dialog');
+    if(!d){d=document.createElement('dialog');d.id='confirm-dialog';d.className='small-dialog confirm-dialog';d.setAttribute('aria-labelledby','confirm-text');document.body.append(d);}
+    d.innerHTML=`<p id="confirm-text"></p><div class="confirm-actions"><button type="button" class="secondary" data-confirm="no">Cancel</button><button type="button" class="primary${danger?' confirm-danger':''}" data-confirm="yes"></button></div>`;
+    d.querySelector('#confirm-text').textContent=message;d.querySelector('[data-confirm="yes"]').textContent=action;
+    let settled=false;const done=value=>{if(settled)return;settled=true;resolve(value);if(d.open)d.close();};
+    d.onclick=event=>{const b=event.target.closest('[data-confirm]');if(b)done(b.dataset.confirm==='yes');};
+    new MutationObserver((_,watch)=>{if(!d.open){watch.disconnect();done(false);}}).observe(d,{attributes:true,attributeFilter:['open']});
+    d.showModal();d.querySelector('[data-confirm="no"]').focus();
+  });
+}
+window.askConfirm=askConfirm;
 // A brief confirmation with an optional Undo; it floats above pages, panels and dialogs.
 let toastTimer=0,toastRun=null;
 function toast(text,undo=null,label='Undo',stay=false){
@@ -337,12 +351,12 @@ async function showAccounts(){
   const host=$('#detail');
   host.querySelectorAll('[data-policy]').forEach(select=>select.addEventListener('change',()=>attempt(async()=>{await api('/api/accounts',{business:state.business,action:'policy',changes:{[select.dataset.policy]:select.value}});notice('Saved.');await loadLimitOptions();})));
   $('#claude-account-form')?.addEventListener('submit',event=>{event.preventDefault();attempt(async()=>{const f=new FormData(event.target);await api('/api/accounts',{business:state.business,action:'claude_add',token:f.get('token'),nickname:f.get('nickname')});notice('Claude account added.');await showAccounts();});});
-  host.querySelector('[data-pi-install]')?.addEventListener('click',()=>attempt(async()=>{if(!confirm('Install pi-multi-account, a third-party Pi extension, through Pi’s installer? Then sign in to each account with /login in Pi.'))return;notice('Installing in Pi…');await api('/api/accounts',{business:state.business,action:'pi_install'});notice('Installed. Sign in to each account with /login in Pi.');await showAccounts();}));
+  host.querySelector('[data-pi-install]')?.addEventListener('click',()=>attempt(async()=>{if(!(await askConfirm('Install pi-multi-account, a third-party Pi extension, through Pi’s installer? Then sign in to each account with /login in Pi.',{action:'Install'})))return;notice('Installing in Pi…');await api('/api/accounts',{business:state.business,action:'pi_install'});notice('Installed. Sign in to each account with /login in Pi.');await showAccounts();}));
   host.querySelector('[data-codex-capture]')?.addEventListener('click',()=>attempt(async()=>{await api('/api/accounts',{business:state.business,action:'codex_capture',nickname:''});await showAccounts();}));
   host.querySelector('[data-codex-login]')?.addEventListener('click',()=>attempt(async()=>{const r=await api('/api/accounts',{business:state.business,action:'codex_login'});notice(r.note||'Sign in with the other account in your browser.');}));
   host.querySelectorAll('[data-account-switch]').forEach(b=>b.addEventListener('click',()=>attempt(async()=>{await api('/api/accounts',{business:state.business,action:'codex_switch',id:b.dataset.accountSwitch});notice('Codex now uses this account.');await showAccounts();})));
   host.querySelectorAll('[data-account-rename]').forEach(b=>b.addEventListener('click',()=>attempt(async()=>{const name=prompt('Nickname');if(!name)return;await api('/api/accounts',{business:state.business,action:'rename',id:b.dataset.accountRename,nickname:name});await showAccounts();})));
-  host.querySelectorAll('[data-account-remove]').forEach(b=>b.addEventListener('click',()=>attempt(async()=>{if(!confirm('Remove this saved account from AURA?'))return;await api('/api/accounts',{business:state.business,action:'remove',id:b.dataset.accountRemove});await showAccounts();})));
+  host.querySelectorAll('[data-account-remove]').forEach(b=>b.addEventListener('click',()=>attempt(async()=>{if(!(await askConfirm('Remove this saved account from AURA?',{action:'Remove',danger:true})))return;await api('/api/accounts',{business:state.business,action:'remove',id:b.dataset.accountRemove});await showAccounts();})));
 }
 // One small gauge beside the model: this chat's app plan limit (tightest window), or its context when
 // the app reports no limits. Hover lists every window; click shows this chat's context, tokens and cost.
@@ -484,7 +498,9 @@ function modelPicker(){
 }
 function filteredModels(){
   const picker=modelPicker(),query=$('#favorite-search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return catalogModels().filter(m=>(picker.view!=='favorites'||picker.favorites.includes(m.id))&&picker.providers.includes(providerKey(m))&&query.every(term=>`${m.name} ${providerLabel(m.provider)} ${providerLabel(modelProvider(m))} ${modelSource(m)} ${m.routes.map(r=>r.model).join(' ')}`.toLowerCase().includes(term)));
+  // Like the chat box's picker: with no favorites among this app's models, Favorites shows them all rather than nothing.
+  const starred=catalogModels().some(m=>picker.favorites.includes(m.id));
+  return catalogModels().filter(m=>(picker.view!=='favorites'||!starred||picker.favorites.includes(m.id))&&picker.providers.includes(providerKey(m))&&query.every(term=>`${m.name} ${providerLabel(m.provider)} ${providerLabel(modelProvider(m))} ${modelSource(m)} ${m.routes.map(r=>r.model).join(' ')}`.toLowerCase().includes(term)));
 }
 function groupLabel(model){return providerLabel(modelProvider(model));}
 function renderModelChoices(current=$('#model-choice').value){
@@ -495,6 +511,8 @@ function renderModelChoices(current=$('#model-choice').value){
   if(!current||models.some(m=>m.id===current))$('#model-choice').value=current;
   document.querySelectorAll('[data-model-list-view]').forEach(b=>{const on=b.dataset.modelListView===picker.view;b.classList.toggle('active',on);b.setAttribute('aria-pressed',String(on));});
   $('#model-list-note').textContent=`${visible.length} ${picker.view==='favorites'?'favorite':'matching'} model${visible.length===1?'':'s'}`;
+  // A filter with one choice is noise: the providers row shows only when an app offers models from several.
+  $('#model-providers').hidden=new Set(models.map(providerKey)).size<2;
   $('#provider-checkboxes').innerHTML=[...new Set(models.map(providerKey))].sort().map(id=>`<label class="check-label"><input type="checkbox" data-model-provider="${esc(id)}" ${picker.providers.includes(id)?'checked':''}>${esc(providerLabel(id.slice('connection:'.length)))}</label>`).join('');
   favoriteButton();renderFavoriteList();
 }
@@ -561,7 +579,7 @@ function renderConnection() {
   $('#app-connection-message').textContent=state.connectionChecks?.message||'';
   $('#setup-places').hidden=!ready;$('#welcome-model').hidden=!ready||!state.data.connection.connected;
   $('#setup-progress').hidden=!$('#setup-progress').textContent;
-  $('#setup-workspace-location').textContent=state.data.workspace||'';
+  $('#setup-workspace-location').textContent=state.data.workspace?'Saved in '+state.data.workspace.split(/[\\/]/).filter(Boolean).slice(-2).join(' › '):'';$('#setup-workspace-location').title=state.data.workspace||'';
   const signin=failed&&checks.find(c=>c.id===state.data.connection.selected&&c.signin_required);
   const signInAction=$('#setup-signin');
   signInAction.hidden=!signin||!signInCommand[signin.id];
@@ -630,12 +648,14 @@ async function dismissSetup() {
 function taskStatus(text,elapsed='') {$('#chat-status').hidden=!text;if($('#task-status').textContent!==text)$('#task-status').textContent=text;$('#task-elapsed').textContent=elapsed?' · '+elapsed:'';}
 function usageLabel(usage) {
   if(!usage||!Number.isFinite(usage.input_tokens)||!Number.isFinite(usage.output_tokens))return '';
-  $('#task-status').title=`Reported token usage. Cost and cache details are in Usage & spend.`;
+  const reusedPct=Number.isFinite(usage.cached_input_tokens)&&usage.input_tokens?Math.round(100*usage.cached_input_tokens/usage.input_tokens):0;
+  $('#task-status').title=`${(usage.input_tokens+usage.output_tokens).toLocaleString()} tokens${reusedPct>=10?` (${reusedPct}% re-read)`:''}. Cost and cache details are in Usage & spend.`;
   // Most of a long request is the app re-reading its own context at a fraction of the price; say how much.
   const reused=Number.isFinite(usage.cached_input_tokens)&&usage.input_tokens?Math.round(100*usage.cached_input_tokens/usage.input_tokens):0;
   // This request's own cost, when the app reports one (a running session total is not this request's cost).
   const cost=Number.isFinite(usage.cost_usd)?' · '+(usage.cost_kind==='est'?'about ':'')+'$'+(usage.cost_usd<0.01?usage.cost_usd.toFixed(3):usage.cost_usd.toFixed(2)):'';
-  return ` · ${(usage.input_tokens+usage.output_tokens).toLocaleString()} tokens${reused>=10?` (${reused}% re-read)`:''}${cost}`;
+  // Token counts are on hover and in Usage & spend; the line itself keeps only what the person may want: a cost.
+  return cost;
 }
 /* Activity: work running now and notifications live together behind the bell. */
 function paintRunning(){
@@ -657,6 +677,11 @@ function paintAuraStatus(){
   bell.dataset.state=needs?'needs':running?'working':unread?'new':'calm';
   $('#sidebar-aura')?.classList.toggle('working',running>0);
 }
+/* A reply you were looking at when it arrived, or a chat you opened, isn't news: its notices count as read. */
+function readChatNotices(chatId){
+  const business=state.business;if(!chatId||!business||!(state.inbox?.items||[]).some(n=>n.chat_id===chatId&&!n.read))return;
+  api('/api/notifications',{business,action:'read',chat_id:chatId}).then(inbox=>{if(business===state.business){state.inbox=inbox;renderNotifications();}}).catch(()=>{});
+}
 function renderNotifications() {
   const inbox=state.inbox||{items:[],unread:0}, update=state.updates, count=inbox.unread+(update?.unread?1:0);
   const signature=JSON.stringify([inbox,update?.notice,update?.unread,update?.release?.version,state.busy,window.Notification?.permission]);
@@ -668,7 +693,8 @@ function renderNotifications() {
   $('#notification-bell').setAttribute('aria-label',count?`Activity, ${count} unread`:'Activity');
   document.title=count?`(${count}) AURA`:'AURA';
   $('#notification-read-all').disabled=!count;
-  $('#notification-list').innerHTML=inbox.items.length?[...inbox.items].reverse().map(n=>`<button class="notification-item ${n.read?'':'unread'}" data-notification="${esc(n.id)}" ${state.busy&&n.chat_id&&n.chat_id!==state.chatMeta?.id?'disabled':''}><span class="notification-dot" aria-hidden="true"></span><span><strong>${n.kind==='usage'?'Usage alert':n.kind==='limit'?'Plan limit':n.kind==='task_limit'?'Scheduled task':n.kind==='goal'?'Goal reached':n.kind==='deadline'?(n.due_at&&n.due_at*1000<Date.now()?'Deadline passed':'Deadline coming up'):n.kind==='changes'?'Watch update':n.status==='error'?'Needs your attention':n.kind==='organization'?'Workspace ready':'Reply ready'}</strong>${n.title?'<span class="notification-subject">'+esc(n.title)+'</span>':''}<small>${esc(n.agent)} · <time datetime="${new Date(n.at*1000).toISOString()}">${esc(new Date(n.at*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</time>${n.read?'':' · Unread'}</small></span><span aria-hidden="true">→</span></button>`).join(''):'<p class="notification-empty">You’re all caught up. New replies will appear here.</p>';
+  const seenChats=new Map(),shown=[...inbox.items].reverse().filter(n=>{if(n.kind||!n.chat_id)return true;if(seenChats.has(n.chat_id)){seenChats.get(n.chat_id).more++;return false;}n.more=0;seenChats.set(n.chat_id,n);return true;});
+  $('#notification-list').innerHTML=shown.length?shown.map(n=>`<button class="notification-item ${n.read?'':'unread'}" data-notification="${esc(n.id)}" ${state.busy&&n.chat_id&&n.chat_id!==state.chatMeta?.id?'disabled':''}><span class="notification-dot" aria-hidden="true"></span><span><strong>${n.kind==='usage'?'Usage alert':n.kind==='limit'?'Plan limit':n.kind==='task_limit'?'Scheduled task':n.kind==='goal'?'Goal reached':n.kind==='deadline'?(n.due_at&&n.due_at*1000<Date.now()?'Deadline passed':'Deadline coming up'):n.kind==='changes'?'Watch update':n.status==='error'?'Needs your attention':n.kind==='organization'?'Workspace ready':'Reply ready'}</strong>${n.title?'<span class="notification-subject">'+esc(n.title)+'</span>':''}${n.more?'<span class="notification-subject">'+(n.more+1)+' replies</span>':''}<small>${esc(n.agent)} · <time datetime="${new Date(n.at*1000).toISOString()}">${esc(new Date(n.at*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</time>${n.read?'':' · Unread'}</small></span><span aria-hidden="true">→</span></button>`).join(''):'<p class="notification-empty">You’re all caught up. New replies will appear here.</p>';
   if(update?.notice){
     if(!inbox.items.length)$('#notification-list').innerHTML='';
     $('#notification-list').insertAdjacentHTML('afterbegin',`<button class="notification-item ${update.unread?'unread':''}" data-update-open><span class="notification-dot" aria-hidden="true"></span><span><strong>AURA update available</strong><small>Version ${esc(update.release.version)}</small></span><span aria-hidden="true">→</span></button>`);
@@ -940,7 +966,7 @@ async function loadUsage(refresh=false) {
 }
 async function openUsage() {
   state.usagePanelTicket=(state.usagePanelTicket||0)+1;state.usageGeneratedAt=0;state.usageRefreshing=false;state.usageSettingsLoaded=false;
-  details('Usage & spend',`<div class="usage-toolbar"><span class="small-note">Your connected accounts</span><span id="usage-live-status" class="small-note" role="status"></span><button class="text-button" id="usage-refresh">Refresh</button></div><div id="usage-accounts" aria-live="polite">Reading usage…</div><section class="usage-category usage-collapsible"><details data-usage-disclosure="cache" open><summary>Cache &amp; context</summary><div id="usage-cache"></div></details><div class="usage-closed" id="usage-cache-compact"></div></section><section class="usage-category usage-collapsible"><details data-usage-disclosure="tokens"><summary>Tokens &amp; cost</summary><div id="usage-panel" aria-live="polite"></div></details><div class="usage-closed usage-token-compact" id="usage-token-compact"></div></section><details class="usage-section usage-budget-section" data-usage-disclosure="budget"><summary>Alerts &amp; budget <small id="usage-alert-summary"></small></summary><form id="usage-settings-form" class="usage-budget-form"><label class="startup-choice"><input type="checkbox" id="usage-alerts"> Quiet limit alerts</label><label class="usage-budget-field">Monthly API budget · USD<input id="usage-budget" type="number" min="0.01" step="0.01" placeholder="Optional"></label><button class="secondary">Save</button><span id="usage-settings-status" role="status"></span><p class="usage-scope-note">API costs recorded in AURA; estimates may apply.</p></form></details><section class="usage-category"><h3>What Usage reads</h3>${appRecordsToggle()}</section>`);
+  details('Usage & spend',`<div class="usage-toolbar"><span class="small-note">Your connected accounts</span><span id="usage-live-status" class="small-note" role="status"></span><button class="text-button" id="usage-refresh">Refresh</button></div><div id="usage-accounts" aria-live="polite">Reading usage…</div><section class="usage-category usage-collapsible"><details data-usage-disclosure="cache"><summary>Cache &amp; context</summary><div id="usage-cache"></div></details><div class="usage-closed" id="usage-cache-compact"></div></section><section class="usage-category usage-collapsible"><details data-usage-disclosure="tokens"><summary>Tokens &amp; cost</summary><div id="usage-panel" aria-live="polite"></div></details><div class="usage-closed usage-token-compact" id="usage-token-compact"></div></section><details class="usage-section usage-budget-section" data-usage-disclosure="budget"><summary>Alerts &amp; budget <small id="usage-alert-summary"></small></summary><form id="usage-settings-form" class="usage-budget-form"><label class="startup-choice"><input type="checkbox" id="usage-alerts"> Quiet limit alerts</label><label class="usage-budget-field">Monthly API budget · USD<input id="usage-budget" type="number" min="0.01" step="0.01" placeholder="Optional"></label><button class="secondary">Save</button><span id="usage-settings-status" role="status"></span><p class="usage-scope-note">API costs recorded in AURA; estimates may apply.</p></form></details><section class="usage-category"><h3>What Usage reads</h3>${appRecordsToggle()}</section>`);
   restoreUsageDisclosures($('#detail-content'));
   const cache=$('[data-usage-disclosure="cache"]');
   cache.querySelector('summary').insertAdjacentHTML('afterend','<details class="usage-section" id="usage-native-settings"><summary>Cache &amp; context settings</summary><div id="usage-native-content" aria-live="polite"></div></details>');
@@ -982,7 +1008,7 @@ async function pollJob(job) {
       // One message per problem: when the failed reply is already in the conversation, don't repeat it in a banner.
       if(result.status==='error'&&!job.welcome&&!(conversation.messages||[]).some(m=>m.role==='assistant'&&String(m.text||'').trim()===String(result.reply||'').trim()))notice(result.reply,true);
       if(result.preference_warning)notice(result.preference_warning,true);if(result.permission_warning)notice(result.permission_warning,true);if(result.stop_note)notice(result.stop_note);
-      replyAlert(result);showMessages();chatControls();invalidateReads();await refresh(true);renderConnection();loadGlance(true);return;
+      replyAlert(result);showMessages();chatControls();invalidateReads();await refresh(true);renderConnection();loadGlance(true);if(!document.hidden)readChatNotices(chatId);return;
     }
   } catch(error) {
     if(!current())return;
@@ -1275,7 +1301,7 @@ function renderMemory() {
   const worked=listed('Worth doing','Opportunities your AI found, with the goals they serve.',opportunities,r=>recordRow(r,[goalNames(r).length?'For '+goalNames(r).join(', '):'',opportunityStatus(r.data.status)].filter(Boolean).join(' · ')))
     +listed('Decisions','What was decided and why, so no AI app reopens it by accident.',decisions,r=>recordRow(r,[r.data.made_by,r.data.made_at?stamp(r.data.made_at):''].filter(Boolean).join(' · ')))
     +listed('Lessons learned','What has worked or not, so the next attempt starts ahead.',lessons,r=>recordRow(r,({hypothesis:'An idea to test',experimental:'Being tested',emerging:'Looks right so far',validated:'Proven',standard:'Standard practice'})[r.data.maturity]||''));
-  const full=$('#full-memory');if(full)full.innerHTML=`<div class="memory-column"><section class="memory-group"><div class="mini-heading memory-heading"><h3>Goals</h3>${goalAdd}</div>${filters}<div class="memory-results" aria-label="Goals">${goals.map(goalRow).join('')||(q||scope!=='all'||status!=='current'?empty('No '+status+' goals'+(q?' match your search.':'.')):empty('No goals yet','A goal is an outcome you want, like more new patients or a funded program. AURA tracks progress and keeps your AI pointed at it.','Suggest two or three measurable goals for this business. Use our saved context, explain why each matters, and ask before saving any.','Suggest goals'))}</div></section>${worked}</div><section class="memory-group"><div class="mini-heading memory-heading"><h3>Saved context</h3><button type="button" class="secondary compact add-button" data-add-context>Add context</button></div><p class="memory-description">Facts, preferences and reference material every AI you use can draw on.</p><div class="memory-results" aria-label="Saved context">${context.map(contextRow).join('')||(q?empty('No saved context matches your search.'):empty('Nothing saved yet','Facts, preferences and decisions saved here are shared with every AI you use.','Interview me briefly about this business, then save the key facts, preferences and decisions to AURA memory.','Build my business profile'))}</div></section>`;
+  const full=$('#full-memory');if(full)full.innerHTML=`<div class="memory-column"><section class="memory-group"><div class="mini-heading memory-heading"><h3>Goals</h3>${goalAdd}</div>${filters}<div class="memory-results" aria-label="Goals">${goals.map(goalRow).join('')||(q||scope!=='all'||status!=='current'?empty('No '+status+' goals'+(q?' match your search.':'.')):empty('No goals yet','A goal is an outcome you want, like more new patients or a funded program. AURA tracks progress and keeps your AI pointed at it.','Suggest two or three measurable goals for this business. Use our saved context, explain why each matters, and ask before saving any.','Suggest goals'))}</div></section>${worked}</div><section class="memory-group"><div class="mini-heading memory-heading"><h3>Saved context</h3><button type="button" class="secondary compact add-button" data-add-context>Add context</button></div><p class="memory-description">Facts, preferences and reference material every AI you use can draw on.</p><div class="memory-results" aria-label="Saved context">${(q||state.memoryContextAll?context:context.slice(0,8)).map(contextRow).join('')+(!q&&!state.memoryContextAll&&context.length>8?`<button type="button" class="text-button" data-memory-more>Show all ${context.length}</button>`:'')||(q?empty('No saved context matches your search.'):empty('Nothing saved yet','Facts, preferences and decisions saved here are shared with every AI you use.','Interview me briefly about this business, then save the key facts, preferences and decisions to AURA memory.','Build my business profile'))}</div></section>`;
   const quick=$('#quick-memory');if(quick)quick.innerHTML='<div class="mini-heading"><span>Goals</span>'+goalAdd+'</div>'+goals.slice(0,3).map(goalRow).join('');
 }
 
@@ -1922,6 +1948,8 @@ function setDetailBack(label,run){
   const button=$('#detail-search-back');state.detailBack={scope:JSON.stringify([state.data?.workspace,state.business]),run};
   button.hidden=false;button.textContent='← '+label;button.setAttribute('aria-label',label==='Results'?'Back to search results':'Back to '+label.toLowerCase());button.title='Back to '+label;
 }
+// Knowledge shows the latest saved context first; the rest is one click (or a search) away.
+document.addEventListener('click',event=>{if(event.target.closest('[data-memory-more]')){state.memoryContextAll=true;attempt(render);}});
 /* Side panel steps: opening something from inside the panel keeps the step you were on, exactly as it was (scroll,
    typing and all), so ← at the top left, Escape or the browser's Back returns to it. Closing the panel forgets them. */
 state.panelSteps=[];
@@ -1975,7 +2003,7 @@ $('#detail-expand').addEventListener('click',()=>{const d=$('#detail');if(d.data
 $('#detail').addEventListener('close',()=>{delete $('#detail').dataset.expanded;});
 /* Settings: one page, grouped by what people are trying to do, with search. Each row opens the existing panel. */
 const settingsGroups=[
-  ['Your AI',[['connection','AI apps & models','Which AI apps AURA uses, and their default models','claude codex chatgpt gemini omp pi hermes antigravity model app connect sign in'],['accounts-settings','Accounts & plan limits','Several accounts per app, and what happens when a plan runs out','limit usage reset backup account switch subscription'],['harness-permissions','Permissions','What your AI may do without asking','approve permissions safety'],['app-versions','App versions','Versions, updates, and anything that changed','update version upgrade new models commands'],['api-connections','API keys','Keys for model providers and other services','api key provider llm openai anthropic openrouter gemini']]],
+  ['Your AI',[['your-ai','AI apps','Sign-in, plan and limits, models, permissions and version for each app','claude codex chatgpt gemini omp pi hermes antigravity model app connect sign in permissions approve safety version update upgrade'],['accounts-settings','Accounts & plan limits','Several accounts per app, and what happens when a plan runs out','limit usage reset backup account switch subscription'],['api-connections','API keys','Keys for model providers and other services','api key provider llm openai anthropic openrouter gemini']]],
   ['Workspaces',[['workspace-manager','Your workspaces','Switch, start a new one, or open one from a folder','business folder new open switch create add'],['share-settings','Share or import','Copy information, files or projects between workspaces','export import package share copy'],['workspace-reading','Reading across workspaces','Let your other workspaces use what this one knows','share read other workspaces research knowledge findings']]],
   ['Backups & history',[['workspace-backups','Back up or restore','Keep a copy of your workspace somewhere safe','backup restore copy'],['workspace-history','Version history','Earlier versions of your files','undo restore previous version']]],
   ['You',[['account-settings','Profile','Your name, picture and how you like your AI to work','name avatar preferences'],['personalize-menu','Personalization','Style, appearance, accent colour, text size and density','theme dark light colour color font size compact retro style look']]],
@@ -1999,6 +2027,52 @@ document.addEventListener('change',event=>{
 });
 /* The AI apps AURA works with: each one's version and its own update (the app updates itself; AURA only opens its
    update in the built-in terminal), what the last check after an update found, and saved choices whose model is gone. */
+/* AI apps: one card per AI app on this computer, saying where it stands (signed in, plan and limits, permissions,
+   version) with that app's own actions beside it. Each piece comes from what AURA already reads; the sign-in check
+   fills in when it finishes. */
+async function openYourAI(){
+  $('#more-dialog').close();
+  const business=state.business,scope=JSON.stringify([state.data?.workspace,business]),here=()=>scope===JSON.stringify([state.data?.workspace,state.business])&&$('#detail').open&&$('#detail-title').textContent==='AI apps';
+  details('AI apps','<p class="shell-help" role="status">Reading your AI apps…</p>');
+  const [status,usage]=await Promise.all([api('/api/app-status').catch(()=>({apps:[]})),business?api('/api/usage?business='+encodeURIComponent(business)+'&'+usageQuery()).catch(()=>({accounts:[]})):Promise.resolve({accounts:[]})]);
+  if(!here())return;
+  // Every AI app found on this computer, connected or not; versions come from the apps AURA already runs.
+  const versions=new Map(status.apps.map(a=>[a.kind,a])),apps=(state.data.connection.choices||[]).filter(c=>c.available&&c.id!=='configured'&&c.id!=='copy').map(c=>({kind:c.id,name:c.name,...(versions.get(c.id)||{}),installed:true})),connected=new Set([...(state.data.connection.apps||[]).map(a=>a.id),state.data.connection.selected].filter(Boolean));
+  const plan=a=>{
+    const accounts=(usage.accounts||[]).filter(x=>x.mode==='subscription'&&(x.via||[]).includes(a.name));if(!accounts.length)return '';
+    const x=accounts[0],w=(x.windows||[]).filter(w=>Number.isFinite(w.used_percent)).sort((p,q)=>q.used_percent-p.used_percent)[0];
+    return [x.plan?human(x.plan)+' plan':'',w?`${usageWindowName(x,w)} ${Math.round(w.used_percent)}% used`:'',accounts.length>1?accounts.length+' accounts':''].filter(Boolean).join(' · ');
+  };
+  const permission=kind=>{const mode=state.data.harness_permissions?.[kind];return !mode||mode==='native'?'Uses the app’s own settings':human(mode);};
+  const card=a=>{
+    const on=connected.has(a.kind),signin=signInCommand[a.kind];
+    return `<section class="ai-card" data-ai-card="${esc(a.kind)}"><div class="ai-card-head"><strong>${esc(a.name)}</strong><span class="ai-status" data-ai-status="${esc(a.kind)}">${on?'Checking…':'Not connected yet'}</span></div>
+    ${on?`<dl class="ai-facts">${plan(a)?`<div><dt>Plan</dt><dd>${esc(plan(a))}</dd></div>`:''}<div><dt>Permissions</dt><dd>${esc(permission(a.kind))}</dd></div><div><dt>Version</dt><dd>${a.version?esc(a.version):'Not read yet'}${a.latest?` · <span class="app-new">${esc(a.latest)} available</span>`:''}</dd></div></dl>`:''}
+    <div class="inline-actions">${on?`<button type="button" class="text-button" data-ai-models="${esc(a.kind)}">Models</button><button type="button" class="text-button" data-ai-permissions="${esc(a.kind)}">Permissions</button>`:`<button type="button" class="secondary compact" data-ai-connect="${esc(a.kind)}">Connect</button>`}${signin?`<button type="button" class="text-button" data-terminal-run="${esc(signin)}" data-ai-signin="${esc(a.kind)}" hidden>Sign in</button>`:''}${a.latest?`<button type="button" class="text-button" data-terminal-run="${esc(a.update)}">Update</button>`:''}</div></section>`;
+  };
+  $('#detail-content').innerHTML=(apps.length?apps.map(card).join(''):'<p>No AI apps found on this computer yet.</p>')
+    +`<div class="ai-more"><button type="button" class="text-button" data-settings-open="accounts-settings">When a plan runs out, and more accounts →</button><button type="button" class="text-button" data-settings-open="api-connections">API keys →</button><button type="button" class="text-button" data-settings-open="app-versions">Check for app updates →</button><button type="button" class="text-button" data-ai-connect="">Connect another app →</button></div>`;
+  if(!connected.size)return;
+  try{
+    const checks=await api('/api/connection-check?business='+encodeURIComponent(business));
+    if(!here())return;
+    state.connectionChecks=checks;state.data.connection.apps=checks.items;
+    for(const row of checks.items){
+      const el=$(`[data-ai-status="${CSS.escape(row.id)}"]`);if(!el)continue;
+      el.textContent=row.status==='ready'?'Signed in and ready':row.signin_required?'Not signed in':row.status==='error'?(row.detail||'Needs attention'):'Installed';
+      el.dataset.state=row.status==='ready'?'ready':row.status==='error'?'error':'';el.title=row.detail||'';
+      const signin=$(`[data-ai-signin="${CSS.escape(row.id)}"]`);if(signin)signin.hidden=!row.signin_required;
+    }
+  }catch{/* the cards still show what was read */}
+  for(const el of document.querySelectorAll('[data-ai-status]'))if(el.textContent==='Checking…')el.textContent='Not checked';
+}
+document.addEventListener('click',event=>{
+  const b=event.target.closest('[data-ai-models],[data-ai-permissions],[data-ai-connect]');if(!b)return;
+  if(b.hasAttribute('data-ai-permissions')){attempt(()=>window.auraContinuity.permissions(false,b.dataset.aiPermissions));return;}
+  const kind=b.dataset.aiModels??b.dataset.aiConnect;
+  if(kind&&[...($('#agent-choice')?.options||[])].some(o=>o.value===kind))$('#agent-choice').value=kind;
+  openConnection(true,b.hasAttribute('data-ai-models')?'models':'connect');
+});
 async function openAppVersions(check=false){
   const data=await api('/api/app-status'+(check?'?check=1':'')),when=t=>t?chatDate(t):'';
   const rows=data.apps.filter(a=>a.installed).map(a=>`<div class="app-version"><div><b>${esc(a.name)}</b><small>${a.version?esc(a.version):'Version not read yet'}${a.latest?` · <span class="app-new">${esc(a.latest)} available</span>`:''}${a.problems?.length?` · <span class="app-problem">after its update, AURA can't ${esc(a.problems.join(' or '))}</span>`:''}</small></div><button type="button" class="secondary compact" data-terminal-run="${esc(a.update)}">Update</button></div>`).join('');
@@ -2050,7 +2124,7 @@ function openSettings(query=''){
 document.addEventListener('click',event=>{
   const b=event.target.closest('#open-settings,[data-settings-open]');if(!b)return;
   if(b.id==='open-settings'){openSettings();return;}
-  const own={'app-versions':openAppVersions,'hermes-messages':openPhoneMessages}[b.dataset.settingsOpen],target=own?null:$('#'+b.dataset.settingsOpen);if(!own&&!target)return;
+  const own={'app-versions':openAppVersions,'hermes-messages':openPhoneMessages,'your-ai':openYourAI}[b.dataset.settingsOpen],target=own?null:$('#'+b.dataset.settingsOpen);if(!own&&!target)return;
   closeAnchoredSurface(false);if($('#more-dialog').open)$('#more-dialog').close();
   if(own){attempt(()=>own());return;}
   target.click();
@@ -2668,7 +2742,7 @@ async function addWorkspace(focusNew=false) {
   const r=await api('/api/workspaces'),here=r.items.find(w=>w.path===r.current),found=r.items.filter(w=>w.kind==='workspace'&&w.path!==r.current),missing=r.items.filter(w=>w.kind==='missing');
   state.otherWorkspaces=r.items.filter(w=>w.kind==='workspace');
   const example=exampleWorkspace,mine=found.filter(w=>!example(w)),examples=found.filter(example);
-  const row=w=>`<button class="row" data-open-workspace="${esc(w.path)}" data-busy="Opening ${esc(w.name)}…"><span class="row-text"><span class="row-title">${esc(w.name)}</span><span class="row-meta storage-path">${esc(w.path)}</span></span><span aria-hidden="true">→</span></button>`;
+  const row=w=>`<button class="row" data-open-workspace="${esc(w.path)}" data-busy="Opening ${esc(w.name)}…"><span class="row-text"><span class="row-title">${esc(w.name)}</span><span class="row-meta storage-path" title="${esc(w.path)}">${esc(shortPath(w.path))}</span></span><span aria-hidden="true">→</span></button>`;
   const current=state.business?`<div class="row workspace-current" aria-current="true"><span class="row-text"><span class="row-title">${esc(state.data.businesses.find(b=>b.id===state.business)?.name||here?.name||'This workspace')}</span><span class="row-meta">Open now</span></span><span aria-hidden="true">✓</span></div>`:'';
   details('Your workspaces',`<form id="create-workspace-form" class="form-grid workspace-new"><label>New workspace<input name="name" required maxlength="160" autocomplete="organization" placeholder="Name it, for example Corner Cafe"></label>${newWorkspaceLocation(r.default_home)}<button class="primary">Create workspace →</button></form>
     <section class="workspace-open"><h3>Switch to</h3><div class="card workspace-candidates">${current}${mine.map(row).join('')}</div>${mine.length?'':'<p class="small-note">Workspaces you make or open appear here.</p>'}
@@ -2749,6 +2823,8 @@ async function auraRecovery() {
   details('AURA Recovery',`<p>Original folders you moved here after combining your work. You can restore them below. Your new workspace stays where it is.</p>${r.items.filter(e=>['available','changed'].includes(e.status)).map(e=>`<div class="connection-guide"><strong>${e.kind==='preparation'?'Unfinished workspace copy':esc(e.original.split(/[\\/]/).at(-1))}</strong><p class="storage-path">${esc(e.path)}</p><p class="small-note">${e.notice?esc(e.notice):e.status==='changed'?'This folder changed after it was moved here. It won’t be removed automatically.':e.expires?'Automatic removal after '+new Date(e.expires*1000).toLocaleDateString():'Kept until you remove it.'}</p><label>Keep this original<select data-recovery-retention="${esc(e.id)}"><option value="0" ${!e.expires?'selected':''}>Until I remove it</option>${[7,30,90].map(d=>`<option value="${d}" ${e.expires&&e.days===d?'selected':''}>${d} days, then remove automatically</option>`).join('')}</select></label><div class="organization-actions"><button class="secondary" data-recovery-action="restore" data-recovery-id="${esc(e.id)}">Restore original</button><button class="text-button" data-recovery-action="remove" data-recovery-id="${esc(e.id)}">Remove permanently</button></div><button class="text-button" data-organization-help="${esc(e.path)}">Help me review this copy →</button></div>`).join('')||'<p class="muted">No originals are waiting in recovery.</p>'}`);
 }
 
+/* A folder's last two names say where it is; the full location is on hover. */
+const shortPath=p=>{const parts=String(p||'').split(/[\\/]/).filter(Boolean);return parts.length>2?'… › '+parts.slice(-2).join(' › '):parts.join(' › ');};
 /* Made-up workspaces (AURA's example, and the sample ones kept in a Demos folder) are listed apart from real work. */
 const exampleWorkspace=w=>/[\\/]Demos[\\/]/i.test(w.path)||/\(example\)\s*$/i.test(w.name);
 /* The workspace menu lists every workspace on this computer, so switching is one choice. Examples sit apart. */
@@ -2904,7 +2980,7 @@ function continuationNote(c){
 }
 async function catchUp(id,into){
   const business=state.business;
-  if(!confirm('Send a catch-up into the original chat? It gets what happened here and continues there; this chat stays as it is.'))return;
+  if(!(await askConfirm('Send a catch-up into the original chat? It gets what happened here and continues there; this chat stays as it is.',{action:'Send catch-up'})))return;
   await api('/api/chats/continue',{business,id,chat_id:into,method:'catch_up'});
   if(business===state.business){notice('Catching up in the original chat.');await openShellChat(into);}
 }
@@ -3081,7 +3157,7 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(button.dataset.examplefilter){state.exampleFilter=button.dataset.examplefilter;button.parentElement.querySelectorAll('button').forEach(b=>{b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button));});$('#schedule-example-list').innerHTML=scheduleMarkup(state.scheduleExamples,'',button.dataset.examplefilter,Infinity,true);}
   if(button.dataset.taskStatus)await scheduleOperation({id:state.editingTask.id,app:state.editingTask.owner,action:button.dataset.taskStatus});
   if(button.hasAttribute('data-schedule-screen')&&state.scheduleJob?.screen){const chat=state.scheduleJob.screen;state.scheduleJob=null;$('#detail').close();await startScheduleChat(chat);}
-  if(button.hasAttribute('data-task-remove')&&confirm(`Delete “${state.editingTask.name}” from ${appName(state.editingTask.owner)}? This can't be undone.`))await scheduleOperation({id:state.editingTask.id,app:state.editingTask.owner,action:'remove'});
+  if(button.hasAttribute('data-task-remove')&&(await askConfirm(`Delete “${state.editingTask.name}” from ${appName(state.editingTask.owner)}? This can't be undone.`,{action:'Delete',danger:true})))await scheduleOperation({id:state.editingTask.id,app:state.editingTask.owner,action:'remove'});
   if(button.hasAttribute('data-stop-schedule')){await api('/api/schedules/stop',{business:state.business,operation_id:state.scheduleJob.id});await syncScheduleOperation();}
   if(button.hasAttribute('data-dismiss-schedule')){state.dismissedScheduleJob=state.scheduleJob.id;renderScheduleOperation();}
   if(button.dataset.openSchedule){const key=chatScope();await syncSchedules(true);if(key!==chatScope())return;if(state.schedules?.items.some(t=>t.id===button.dataset.openSchedule))await scheduleDetails(button.dataset.openSchedule);else notice('This task is no longer available in its app.',true);}
@@ -3158,7 +3234,7 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(button.id==='viraltrac-check'){const result=await api('/api/viraltrac?business='+encodeURIComponent(state.business)+'&live=1');await showApiConnections('');$('#viraltrac-status').textContent=result.message||(result.status==='verified'?'Connection verified. Data coverage is checked when you ask a question.':human(result.status));}
   if(button.id==='viraltrac-disconnect'||button.id==='viraltrac-unlink'){
     const unlink=button.id==='viraltrac-unlink';
-    if(unlink&&!confirm('Unlink this business for everyone sharing this workspace? Saved findings remain.'))return;
+    if(unlink&&!(await askConfirm('Unlink this business for everyone sharing this workspace? Saved findings remain.',{action:'Unlink',danger:true})))return;
     await api('/api/viraltrac/disconnect',{business:state.business,unlink});await showApiConnections('');
   }
   if(button.id==='accounts-settings')await showAccounts();
@@ -3274,7 +3350,7 @@ document.addEventListener('click',event=>attempt(async()=>{
   }
   if(button.dataset.retireSource){button.disabled=true;try{await api('/api/organization/retire',{id:state.organizationReview.id,path:button.dataset.retireSource,days:Number($('#'+button.dataset.retention).value)});await organizationCleanup();notice('Original moved to AURA Recovery. Your organized workspace stays available.');}finally{button.disabled=false;}}
   if(button.dataset.recoveryAction){
-    if(button.dataset.recoveryAction==='remove'&&!confirm('Permanently remove this unchanged recovery copy? Your consolidated workspace will remain in place.'))return;
+    if(button.dataset.recoveryAction==='remove'&&!(await askConfirm('Permanently remove this unchanged recovery copy? Your consolidated workspace will remain in place.',{action:'Remove',danger:true})))return;
     button.disabled=true;try{await api('/api/recovery/update',{id:button.dataset.recoveryId,action:button.dataset.recoveryAction});await auraRecovery();}finally{button.disabled=false;}
   }
   if(['workspace-manager','open-existing-start'].includes(button.id))await addWorkspace();
@@ -3495,7 +3571,7 @@ async function openShellChat(id){
   state.navigating=true;state.openingNewChat=false;chatControls();let result;try{result=await api('/api/chats/open',{business,id});}finally{if(ticket===state.navigationTicket){state.navigating=false;chatControls();}}if(ticket!==state.navigationTicket||root!==state.data.workspace||business!==state.business)return;
   state.view='home';state.home=false;$('#section-dialog').close();$('#detail').close();state.chat=result.messages;state.chatMeta=result.chat;state.liveJob=result.job;state.busy=result.job?.status==='working';state.activeJob=state.busy?result.job:null;
   state.needsCheck=result.chat?.status==='working'&&!state.busy;state.recovery=result.recovery||null;window.auraContinuity?.acceptRecovery(result);state.hydrated=true;restoreChatDraft();showMessages();await refresh();recordShellRoute();closeMobileSidebar();
-  notice(result.history_note||'');
+  notice(result.history_note||'');readChatNotices(id);
   if(!result.job||result.job.status!=='working')checkNativeChanges();
   if(result.job?.status==='working')attempt(()=>pollJob(result.job));
   else taskStatus(state.needsCheck?'Check this chat in '+appName(state.chatMeta?.agent)+' before continuing.':result.history_note?'':state.chat.length?'Conversation restored':'Ready when you are');
@@ -3663,6 +3739,8 @@ async function renderShell(force=true){
   try{
   applyProfile(state.data.profile||state.profile||{});renderComposerConnection();$('#active-workspace-label').textContent=rows('Business')[0]?.title||'Choose a workspace';
   $('#active-chat-label').textContent=state.view==='home'?(state.chatMeta?(state.chatMeta.title||'New chat'):''):({business:'Knowledge',files:'Files',work:'Library',assistants:'Library · Agents',tools:'Schedules',sharing:'Share or import'})[state.view]||'';
+  // Before a workspace exists these places have nothing to show, so they say so instead of doing nothing.
+  for(const b of document.querySelectorAll('.sidebar-sections [data-view]')){b.disabled=!state.business;b.dataset.title??=b.title||b.textContent.trim();b.title=state.business?b.dataset.title:b.dataset.title+' · Create a workspace first';}
   for(const b of document.querySelectorAll('.sidebar-sections [data-view]'))b.setAttribute('aria-current',b.dataset.view===state.view||b.dataset.view==='work'&&state.view==='assistants'?'page':'false');
   if($('#home-open')){$('#home-open').setAttribute('aria-current',state.view==='home'&&!!state.home&&!state.chatMeta&&!state.busy?'page':'false');$('#home-open').disabled=!state.business;}
   paintRunning();window.auraHQ?.paintMark();{const pick=$('#business');if(pick)pick.title=pick.selectedOptions?.[0]?.textContent||'';}
@@ -4096,7 +4174,7 @@ function paintChatModels(){
   const starred=state.chatModelOptions.models.some(m=>favorites.has(m.favorite_id));
   const models=state.chatModelOptions.models.filter(m=>q?terms.every(term=>(m.name+' '+m.id+' '+m.provider).toLowerCase().includes(term)):!starred||favorites.has(m.favorite_id));
   $('#chat-model-list-label').textContent=q?`${models.length} matching model${models.length===1?'':'s'} · All models`:starred?`Favorites · ${models.length} available in ${appName(draft.kind)}`:`${models.length} model${models.length===1?'':'s'} in ${appName(draft.kind)} · star the ones you use`;
-  $('#chat-model-list').innerHTML=models.slice(0,state.chatModelLimit||60).map(m=>{const favorite=favorites.has(m.favorite_id);return `<div class="chat-model-result"><button type="button" class="chat-model-row" data-chat-model="${esc(m.id)}" aria-pressed="${m.id===draft.model}"><span><strong>${esc(m.name||m.id)}</strong>${m.name!==m.id?`<small>${esc(m.id)}</small>`:''}</span><span aria-hidden="true">${m.id===draft.model?'✓':''}</span></button><button type="button" class="chat-model-star" data-favorite="${esc(m.favorite_id)}" aria-label="${favorite?'Unfavorite':'Favorite'} ${esc(m.name||m.id)}" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}).join('')||`<p class="small-note chat-model-empty">${q?'No matching models. Try another name.':'Search all models and star the ones you use. Favorites are shared with AI settings and your other chats.'}</p>`;
+  $('#chat-model-list').innerHTML=models.slice(0,state.chatModelLimit||60).map(m=>{const favorite=favorites.has(m.favorite_id);return `<div class="chat-model-result"><button type="button" class="chat-model-row" data-chat-model="${esc(m.id)}" aria-pressed="${m.id===draft.model}"><span title="${esc(m.id)}"><strong>${esc(m.name||m.id)}</strong>${m.name!==m.id&&m.provider?`<small>${esc(providerLabel(m.provider))}</small>`:''}</span><span aria-hidden="true">${m.id===draft.model?'✓':''}</span></button><button type="button" class="chat-model-star" data-favorite="${esc(m.favorite_id)}" aria-label="${favorite?'Unfavorite':'Favorite'} ${esc(m.name||m.id)}" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}).join('')||`<p class="small-note chat-model-empty">${q?'No matching models. Try another name.':'Search all models and star the ones you use. Favorites are shared with AI settings and your other chats.'}</p>`;
   $('#chat-model-more').hidden=models.length<=(state.chatModelLimit||60);
   const chosen=state.chatModelOptions.models.find(m=>m.id===draft.model);
   $('#chat-model-selection').textContent=draft.model?'Selected · '+(chosen?.name||draft.model):'';

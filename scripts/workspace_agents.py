@@ -253,6 +253,8 @@ def display_text(value):
     value=workspace_chats.request_parts(value)[0]
     if value.startswith('Welcome me to my AURA workspace'):
         value='Set up my AURA workspace and suggest a useful next step.'
+    if value.startswith('Help me get started with this workspace. Start a friendly conversation'):
+        value='Help me get started.'  # the button's words, not the instructions behind it
     return workspace_chats.clean(re.sub(r'(?m)^\s*AURA_SETUP[^\n]*','',value)).strip()
 
 

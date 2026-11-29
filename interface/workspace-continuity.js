@@ -228,5 +228,5 @@ window.auraContinuity=(()=>{
     if(id==='recovery-continue')attempt(continueRecovery);
   });
   if(state.hydrated)queueMicrotask(()=>{acceptRecovery({chat:state.chatMeta,recovery:state.recovery});renderRecovery();attempt(()=>checkRecovery());});
-  return {renderRequests,history,renderRecovery,acceptRecovery,checkRecovery};
+  return {renderRequests,history,renderRecovery,acceptRecovery,checkRecovery,permissions};
 })();
