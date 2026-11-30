@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Prove that AURA can resolve, retrieve, persist, read back, clean up, and validate."""
 from pathlib import Path
-import argparse,json,subprocess,sys
+import argparse,collections,json,subprocess,sys
 
-from _common import PRODUCT_ROOT,object_index,resolve_business,workspace_root,business_transaction
+from _common import PRODUCT_ROOT,instance_dir,object_index,resolve_business,workspace_root,business_transaction
 from enter import prepare_work
 from forget import forget
 from remember import remember
-from validate_business import validate_business
+from validate_business import existing_problems,validate_business
 
 
 def _workspace_validation():
@@ -34,18 +34,19 @@ def doctor(business_id=None):
         retrieval_ok=False;retrieval_detail=str(exc)
     checks.append({'name':'retrieval','ok':retrieval_ok,'detail':retrieval_detail})
 
-    # Refuse an invasive probe on already-invalid state. In particular, a missing
-    # Business cannot support forget() validation and must not leave a probe behind.
+    # An organization without its own Business record is not usable: refuse an invasive probe there.
     initial_errors,_,_=validate_business(bid,True)
-    if initial_errors:
-        checks.append({'name':'organization_validation','ok':False,'detail':'; '.join(initial_errors[:5])})
+    if not (instance_dir(bid)/'context/business.json').is_file():
+        checks.append({'name':'organization_validation','ok':False,'detail':'; '.join(initial_errors[:5]) or 'The Business record is missing.'})
         return {'format_version':'1.0','status':'not_ready','workspace_root':root,'business_id':bid,'checks':checks,
                 'receipt':'The organization needs attention. No diagnostic records were created.'}
+    # Problems already in saved records (often from an earlier AURA) don't stop saving, so they don't stop readiness
+    # either: like a save, readiness fails only on problems its own check introduces, and reports the older ones.
     with business_transaction(bid):
-        return _probe(bid,root,checks)
+        return _probe(bid,root,checks,initial_errors)
 
 
-def _probe(bid,root,checks):
+def _probe(bid,root,checks,older=()):
     probe_id=None;probe_ok=False;cleanup_ok=True
     try:
         persisted=remember(bid,{'objects':[{'object_type':'Asset','content':{'asset_type':'aura_doctor_probe','business_role':'temporary AURA readiness probe','version':'1','status':'active'}}]})
@@ -63,8 +64,15 @@ def _probe(bid,root,checks):
                 cleanup_ok=False;checks.append({'name':'probe_cleanup','ok':False,'detail':str(exc)})
             else:checks.append({'name':'probe_cleanup','ok':probe_id not in object_index(bid),'detail':'temporary probe removed'})
 
+    existing=[]
     try:
-        errors,warnings,_=validate_business(bid,True);business_ok=not errors;business_detail=f'errors={len(errors)} warnings={len(warnings)}'
+        errors,warnings,_=validate_business(bid,True)
+        remaining=collections.Counter(older);introduced=[]
+        for e in errors:
+            if remaining[e]:remaining[e]-=1;existing.append(e)
+            else:introduced.append(e)
+        business_ok=not introduced;business_detail=f'errors={len(introduced)} warnings={len(warnings)}'
+        if existing:business_detail+=f'; {len(existing)} older problems in saved records (shown on Home)'
     except Exception as exc:
         business_ok=False;business_detail=str(exc)
     checks.append({'name':'organization_validation','ok':business_ok,'detail':business_detail})
@@ -72,7 +80,9 @@ def _probe(bid,root,checks):
     except Exception as exc:workspace_check={'ok':False,'returncode':None,'summary':[str(exc)]}
     checks.append({'name':'workspace_validation','ok':workspace_check['ok'],'detail':'; '.join(workspace_check['summary']) or f"exit={workspace_check['returncode']}"})
     ready=all(row['ok'] for row in checks) and probe_ok and cleanup_ok
-    return {'format_version':'1.0','status':'ready' if ready else 'not_ready','workspace_root':root,'business_id':bid,'checks':checks,'receipt':'AURA local retrieval, persistence, and validation checks passed. Host attachment is not verified by this check.' if ready else 'AURA local readiness check found a problem.'}
+    result={'format_version':'1.0','status':'ready' if ready else 'not_ready','workspace_root':root,'business_id':bid,'checks':checks,'receipt':'AURA local retrieval, persistence, and validation checks passed. Host attachment is not verified by this check.' if ready else 'AURA local readiness check found a problem.'}
+    if existing:result['older_problems']=existing_problems(existing)
+    return result
 
 
 def main():

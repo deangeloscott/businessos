@@ -16,8 +16,8 @@ When the requested work needs a capability or account that is not available, con
 
 For an upgrade, reuse the existing organization workspace before considering initialization.
 
-1. **Locate existing state.** Use the old installation's `scripts/workspace_status.py --json` to resolve its actual workspace and organization IDs. Ask for the old installation or workspace location if it cannot be determined from available context. Missing organizations in a newly downloaded folder do not mean the old data is gone.
-2. **Preserve it.** Back up the existing workspace using the host's normal file tools before changing it. Check the new release's migration instructions and preserve any locally customized product files or saved artifacts outside the workspace. Keep the old installation until verification is complete.
+1. **Locate existing state.** From the new AURA folder, `python scripts/workspace_catalog.py --json` lists the AURA workspaces it finds on this computer and their organizations, without changing them; it works even when the old installation has been deleted. When the old installation is still there, its `scripts/workspace_status.py --json` shows which workspace it used. Ask for the location if neither settles it. Missing organizations in a newly downloaded folder do not mean the old data is gone.
+2. **Preserve it.** Back up the existing workspace using the host's normal file tools before changing it; setup also keeps a verified backup in AURA's settings folder before this version saves in records an earlier one kept. Preserve any locally customized product files, and saved artifacts kept outside the workspace (including inside the old AURA folder). Keep the old installation until verification is complete. To try the new version on a copy first, run `setup.py --workspace "<copy>" --no-link --json` (step 4's command, pointed at the copy): it checks the copy without changing which workspace AURA uses. Avoid exporting `BUSINESSOS_WORKSPACE` for this, since the setting outlives the check.
 3. **Reuse or move the workspace.** Reuse an external workspace in place. If organization data lives inside the old product folder, use the old installation's helper to copy and hash-verify it into a separate, non-nested workspace:
 
    ```bash
@@ -35,7 +35,7 @@ For an upgrade, reuse the existing organization workspace before considering ini
      --json
    ```
 
-   Omit `--organization` during this handoff so a missing organization is reported rather than initialized. Resolve an unexpected workspace or missing organization before continuing. Setup already runs doctor; repeat checks only when diagnosing a problem.
+   Omit `--organization` during this handoff so a missing organization is reported rather than initialized. Resolve an unexpected workspace or missing organization before continuing. Setup already runs doctor; repeat checks only when diagnosing a problem. Records an earlier version accepted but this one's checks reject are reported under `older_problems` and on Home; they don't block readiness or saving. Fixing them is separate work to do with the person, without labelling evidence whose origin is unknown as verified.
 5. **Finish the handoff.** Update the host's existing Skill or persistent instruction if it still references the old product, using the host's native mechanism. Confirm the expected organizations remain visible and familiar memory and important saved artifacts are accessible. Check attachment in a fresh session when needed. Report the new product path, retained workspace, and verification result before retiring the old installation.
 
 Local readiness proves AURA mechanics; it does not prove every external artifact is accessible or every future version is compatible with existing data.

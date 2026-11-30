@@ -207,7 +207,18 @@ def _results(objects, limit):
     rows = [o for o in objects if o.get('object_type') == 'Asset' and not (((o.get('extensions') or {}).get('businessos')) or {}).get('collection')]
     rows.sort(key=lambda o: str(o.get('updated_at') or o.get('created_at') or ''), reverse=True)
     name = lambda o: str(o.get('business_role') or Path(str(o.get('location_reference') or '')).name or o.get('asset_type') or 'Saved result')[:160]
-    return [{'id': o['id'], 'title': name(o), 'location': str(o.get('location_reference') or ''), 'type': o.get('asset_type', ''), 'updated_at': o.get('updated_at') or o.get('created_at')} for o in rows[:limit]], len(rows)
+    return [{'id': o['id'], 'title': name(o), 'location': str(o.get('location_reference') or ''), 'type': o.get('asset_type', ''),
+             'missing': _file_missing(o.get('location_reference')), 'updated_at': o.get('updated_at') or o.get('created_at')}
+            for o in rows[:limit]], len(rows)
+
+
+def _file_missing(location):
+    """A saved result whose file is no longer where it was saved, as Files reports it. Web addresses aren't checked."""
+    if not isinstance(location, str) or not location or re.match(r'^[a-zA-Z][\w+.-]*://', location):
+        return False
+    path = Path(location).expanduser()
+    try:return not (path if path.is_absolute() else workspace_root() / path).exists()
+    except (OSError, ValueError):return False
 
 
 OPEN_OPPORTUNITY = {'prioritized': 0, 'qualified': 1, 'reopened': 2, 'investigating': 3, 'candidate': 4}
@@ -322,7 +333,7 @@ def text(s):
         lines += [f"- {w['name']}: {w['current']} current, last checked {w['last_checked'][:10] if w['last_checked'] else 'never'}{', '+w['coverage'] if w.get('coverage') else ''}" for w in s['watches']]
     if s['results']:
         lines.append('Recent results:')
-        lines += [f"- {r['title']} — {r['location'] or r['id']}" for r in s['results']]
+        lines += [f"- {r['title']} — {r['location'] or r['id']}" + (' (file missing)' if r.get('missing') else '') for r in s['results']]
     if s['agents']:lines.append('Agents: ' + ', '.join(a['name'] for a in s['agents']))
     lines.append('Counts are of saved records only. Open a record or collection for its evidence.')
     return '\n'.join(lines)

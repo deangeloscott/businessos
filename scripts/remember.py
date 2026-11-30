@@ -170,6 +170,8 @@ def remember(business_id,payload):
         supplied_extensions=content.pop('extensions',{})
         if not isinstance(supplied_extensions,dict):raise ValueError(f'{row["key"]} content.extensions must be an object when supplied.')
         obj.update(content)
+        if typ=='Asset' and 'location_reference' in content:
+            obj['location_reference']=workspace_relative(obj['location_reference'])
         obj.update({
             'id':row['id'],'object_type':typ,'schema_version':existing.get('schema_version','1.0.0'),
             'business_id':bid,

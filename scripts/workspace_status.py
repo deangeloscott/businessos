@@ -7,7 +7,9 @@ def status():
     root=workspace_root(); profile=workspace_profile(); directory=business_directory(); businesses=[row['id'] for row in directory]
     source=workspace_selection_source()
     source_detail='BUSINESSOS_WORKSPACE' if source=='environment' else (str(workspace_config_path()) if source=='local_link' else 'product root default')
-    return {
+    problem=workspace_selection_problem()
+    return {**({'problem':problem} if problem else {}),
+        'workspace_exists':Path(root).is_dir(),
         'product_root':str(PRODUCT_ROOT),
         'workspace_root':str(root),
         'external_state':workspace_is_external(),
@@ -27,6 +29,7 @@ def status():
 def main():
     p=argparse.ArgumentParser();p.add_argument('--json',action='store_true');a=p.parse_args();r=status()
     if a.json: print(json.dumps(r,indent=2,ensure_ascii=False));return
+    if r.get('problem'):print('problem='+r['problem'])
     print(f"product_root={r['product_root']}")
     print(f"workspace_root={r['workspace_root']}")
     print(f"selection={r['workspace_config_source']} ({r['workspace_config_detail']})")

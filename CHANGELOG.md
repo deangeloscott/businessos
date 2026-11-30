@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+From the first upgrade of a long-used workspace on a Mac (0.1.6 to 0.7.8, done by an AI from `SETUP-WITH-AI.md`):
+- **Upgrades back up older workspaces.** Before this version first saves in records an earlier one kept, AURA keeps a verified backup in its settings folder. Workspaces from before AURA recorded their format (anything before 0.7.6 never opened in the app since) were skipped, and upgrades done by an AI through `setup.py` never made one; both now do. Setup also sets aside knowledge pages earlier versions left to go stale, as opening the app does.
+- **Readiness follows the same rule as saving.** Records an earlier AURA accepted but today's checks reject no longer make the readiness check say "not ready": they're reported (`older_problems`) and shown on Home as "N saved records need fixing", to fix with the person rather than in the middle of setup. The message for an Observation whose source can't be verified no longer suggests a status Observations don't have.
+- **A leftover workspace setting is named, not followed.** When `BUSINESSOS_WORKSPACE` points at a folder that no longer exists, listing organizations says so instead of returning an empty list, and setup stops rather than start an empty copy of a business this AURA's own workspace already holds. Pointing it at a new folder on purpose still starts a workspace there.
+- **Finding the workspace to upgrade.** The upgrade steps start from `workspace_catalog.py`, which works when the old AURA folder is gone, and show how to try a copy without changing which workspace AURA uses.
+- **Saved files follow a moved workspace.** A file an AI saves inside the workspace is kept relative to it, even when the AI gave its full path. The workspace also notes where it was last opened, so when it turns up somewhere new (moved in Finder or Explorer, synced, or opened on another computer, Mac paths on Windows included), full paths an earlier version saved are made relative and the files open again. Files kept outside the workspace keep their full paths.
+- **Home marks missing files.** "Pick up where you left off" shows a saved result whose file has moved as "File missing · Reconnect in Files", as Files does.
+- Downloads no longer include this repository's development preview settings (`.claude/`).
+
 ## 0.7.8 Alpha — 2026-11-29
 - **Every model your AI app can use.** OMP's model list in AURA now comes from OMP's own full list (`omp models`), not its quick-switch filter, so signing OMP in to Claude, ChatGPT or any provider brings its models straight in. Narrow the list with favorites and providers in AURA, as with every app. The "Show Claude models" button and AURA's edits to OMP's filter are gone.
 - **Scheduled tasks set up in a chat no longer stop for approval.** AURA's own schedule helper runs without an approval box, like its other helpers; removing every task still asks.

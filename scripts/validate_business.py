@@ -203,7 +203,8 @@ def _note_older_problems(business_id,existing):
                 from set_attention_status import set_status
                 set_status(business_id,item['id'],'resolved',note='A later save found no problems in the saved records.')
         return
-    files=sorted({e.split(' ',1)[0] for e in existing if e.startswith('instances')})
+    # Problems name the record first, by its file or its ID.
+    files=sorted({e.split(' ',1)[0] for e in existing if e.startswith('instances') or re.match(r'[a-z]+_\S+ ',e)})
     title=('1 saved record needs fixing' if len(files)==1 else f'{len(files)} saved records need fixing') if files else 'Some saved records need fixing'
     upsert(business_id,OLDER_PROBLEMS_KEY,'data_quality','low',title,
            "These records don't pass AURA's checks, probably because an earlier version saved them. They don't block "

@@ -56,6 +56,11 @@ def _subject_mismatch(left,left_label,right,right_label):
 EVIDENCE_FIX=(' To support a finding, a source needs how it was obtained and what was relied on: save it with '
               'scripts/persist_research_bundle.py (acquisition_method such as uploaded_document or direct_page_read, plus '
               'captured_text), or keep the finding as status candidate.')
+# Observations have no status: the alternative there is to not present unknown evidence as known.
+OBSERVATION_FIX=(' An Observation records what a source showed, so the source needs how it was obtained and what was relied '
+                 'on: save it with scripts/persist_research_bundle.py (acquisition_method such as uploaded_document or '
+                 'direct_page_read, plus captured_text). If that is unknown, do not label it as known; keep the point as a '
+                 'candidate Insight instead.')
 
 
 def _capture_quality(src):
@@ -156,7 +161,7 @@ def evidence_errors(business_id):
             if mismatch: errors.append(mismatch)
             ok,mode=_capture_quality(src)
             if not ok:
-                errors.append(f'{oid} relies on source {ref} without directly acquired/reproducible evidence (evidence={mode}); search/snippet discovery or model-written text is not sufficient support'+EVIDENCE_FIX)
+                errors.append(f'{oid} relies on source {ref} without directly acquired/reproducible evidence (evidence={mode}); search/snippet discovery or model-written text is not sufficient support'+OBSERVATION_FIX)
 
     for iid,ins in insights.items():
         if ins.get('status') not in {'supported','active'}: continue

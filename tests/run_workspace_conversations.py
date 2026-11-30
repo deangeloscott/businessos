@@ -69,7 +69,7 @@ def main():
         os.environ.update(BUSINESSOS_WORKSPACE_CONFIG=str(base/'pointer.json'),LOCALAPPDATA=str(base/'local'))
         for root in (a,b):
             os.environ['BUSINESSOS_WORKSPACE']=str(root)
-            setup(organization='Shared identifier')
+            setup(workspace=root,organization='Shared identifier')  # the same business in two workspaces, on purpose
         bid='shared-identifier';os.environ['BUSINESSOS_WORKSPACE']=str(a)
         agent=base/'agent.py'
         agent.write_text('''import os,re,sys,time

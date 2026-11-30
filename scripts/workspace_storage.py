@@ -502,11 +502,24 @@ def _format_records(root):
     return (saved if isinstance(saved, dict) else {}), current
 
 
+def _earlier_version(root, saved):
+    """The version that last used the workspace: from its format record, or, for one from before versions kept that
+    record, from the version its setup wrote."""
+    if saved.get('version'):return saved['version']
+    profile = workspace_catalog.read_json(Path(root) / '.businessos/workspace.json', {})
+    return str(profile.get('product_version') or '') if isinstance(profile, dict) else ''
+
+
 def format_backup_needed(root):
-    """Whether the workspace was last opened by a version that saved records in a different format. No earlier
-    record (a new workspace, or one not opened since versions began keeping it) has nothing to compare against."""
+    """Whether this version is about to save in records another version kept. A format record that differs says so;
+    a workspace with businesses but no format record (from before versions kept one) is treated the same unless its
+    setup was written by this very version, since nothing says its records match."""
+    instances = Path(root) / 'instances'
+    if not instances.is_dir() or not any(p.is_dir() and not p.name.startswith(('.', '_')) for p in instances.iterdir()):
+        return False
     saved, current = _format_records(root)
-    return bool(saved.get('schema') and saved['schema'] != current['schema'] and (Path(root) / 'instances').is_dir())
+    if saved.get('schema'):return saved['schema'] != current['schema']
+    return _earlier_version(root, saved) != current['version']
 
 
 def protect_format(root, report=_quiet):
@@ -526,7 +539,15 @@ def protect_format(root, report=_quiet):
         result = backup(root, folder, report=report)
         for old in sorted(folder.glob('AURA-backup-*.zip'))[:-2]:
             old.unlink(missing_ok=True)
-        current.update(backup=result['path'], from_version=saved.get('version', ''))
-    if saved.get('schema') != current['schema'] or saved.get('version') != current['version']:
+        current.update(backup=result['path'], from_version=_earlier_version(root, saved))
+    # Saved files inside the workspace are kept relative to it, so it can move. Records an AI saved with a full path
+    # are made relative the first time this runs, and again when the workspace turns up somewhere new (moved, synced or
+    # copied without AURA), using where it was last opened. Files kept outside the workspace keep their full paths.
+    current['root'] = str(root)
+    moved = bool(saved.get('root')) and os.path.normcase(str(saved['root'])) != os.path.normcase(str(root))
+    if moved or not saved.get('root'):
+        if moved:normalize_file_links(root, str(saved['root']))
+        normalize_file_links(root, str(root))
+    if saved.get('schema') != current['schema'] or saved.get('version') != current['version'] or moved or not saved.get('root'):
         workspace_catalog.write_json(stamp, {**{k:v for k,v in saved.items() if k in {'backup','from_version'}}, **current})
     return result

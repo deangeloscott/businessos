@@ -7,10 +7,13 @@ third-party software, configure credentials, or guess a host's Skill mechanism.
 from pathlib import Path
 import argparse,hashlib,json,os,subprocess,sys,unicodedata
 
-from _common import PRODUCT_ROOT,business_directory,business_ids,resolve_business,slug,workspace_profile,workspace_root
+from _common import (PRODUCT_ROOT,business_directory,business_ids,resolve_business,saved_workspace_organizations,
+                     slug,workspace_profile,workspace_root,workspace_selection_problem)
 from configure_workspace import configure
 from init_business import init_business,repair_initial_identity
 from doctor import doctor
+from generate_knowledge_layer import set_aside_stale
+import workspace_storage
 
 
 def _ensure_generated():
@@ -72,9 +75,24 @@ def _resolve_or_initialize(organization=None,business_id=None):
 
 def setup(workspace=None,profile=None,organization=None,business_id=None,knowledge_enabled=True,write_link=True,run_doctor=True,allow_state_switch=False):
     changes=[]
+    problem=workspace_selection_problem()
+    if workspace is None and problem and (organization or business_id):
+        # A host may point BUSINESSOS_WORKSPACE at a new folder on purpose. Starting a business there that this AURA's
+        # own workspace already holds is what a leftover setting does instead: an empty copy that hides the real one.
+        wanted={str(organization or '').strip().casefold(),str(business_id or '').casefold(),
+                _stable_business_id(organization) if organization else ''}-{''}
+        same=[o for o in saved_workspace_organizations() if {o['id'].casefold(),o['name'].strip().casefold()}&wanted]
+        if same:
+            raise ValueError(problem+f' {same[0]["name"] or same[0]["id"]} is already in that saved workspace, so setup '
+                             'stopped rather than start an empty copy of it. To start a separate one on purpose, pass --workspace.')
     if _ensure_generated():changes.append({'action':'generated_indexes_refreshed'})
     target=_target_path(workspace);current=workspace_root().resolve();target_profile=_profile_for(target,profile)
     profile_path=target/'.businessos/workspace.json'
+    # As the app does when it opens a workspace: before this version saves anything in records an earlier one kept,
+    # back them up (going back stays possible) and set aside knowledge pages that earlier versions left to go stale.
+    # This runs before configuring, which records this version as the workspace's own.
+    backed_up=workspace_storage.protect_format(target)
+    if backed_up:changes.append({'action':'workspace_backed_up','path':backed_up['path']})
     needs_config=(workspace is not None and target!=current) or not profile_path.exists()
     if target==current and profile_path.exists():
         try:needs_config=bool(profile and workspace_profile().get('profile')!=target_profile)
@@ -85,6 +103,10 @@ def setup(workspace=None,profile=None,organization=None,business_id=None,knowled
     if workspace is not None and target!=workspace_root().resolve():
         # Ensure this setup invocation uses the selected target even when --no-link was requested.
         os.environ['BUSINESSOS_WORKSPACE']=str(target)
+    for business in business_directory():
+        try:
+            if set_aside_stale(business['id']):changes.append({'action':'stale_knowledge_pages_set_aside','business_id':business['id']})
+        except (OSError,ValueError):pass  # old pages stay where they are; nothing else depends on them
     bid,created=_resolve_or_initialize(organization,business_id)
     if created:changes.append({'action':'organization_initialized','business_id':bid})
     elif bid and repair_initial_identity(bid):changes.append({'action':'organization_initialization_recovered','business_id':bid})

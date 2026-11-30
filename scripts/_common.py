@@ -158,6 +158,34 @@ def workspace_selection_source():
     return 'default_product_root'
 
 
+def workspace_selection_problem():
+    """When BUSINESSOS_WORKSPACE names a folder that doesn't exist (often a setting left over from another task),
+    helpers would otherwise list no organizations, or start an empty workspace there, as if that were the real state.
+    Returns what to say about it, naming this AURA's own saved workspace when there is one, or None."""
+    if workspace_selection_source()!='environment' or _WORKSPACE_SCOPE.get():return None
+    root=Path(_raw_workspace_root())
+    if root.is_dir():return None
+    try:saved=str(_read_workspace_link().get('workspace_root') or '')
+    except ValueError:saved=''
+    return (f'BUSINESSOS_WORKSPACE points at {root}, which does not exist. Unset it to use '
+            +(f"this AURA's saved workspace ({saved})" if saved else "this AURA's own workspace")+', or set it to the workspace you mean.')
+
+
+def saved_workspace_organizations():
+    """The organizations ({id, name}) in the workspace this AURA saved as its own, ignoring BUSINESSOS_WORKSPACE."""
+    try:saved=_read_workspace_link().get('workspace_root')
+    except ValueError:return []
+    if not saved:return []
+    p=Path(os.path.expanduser(os.path.expandvars(str(saved))))
+    instances=(p if p.is_absolute() else PRODUCT_ROOT/p)/'instances'
+    rows=[]
+    for meta in (instances.glob('*/instance.json') if instances.is_dir() else []):
+        try:data=json.loads(meta.read_text(encoding='utf-8'))
+        except (OSError,ValueError):continue
+        if isinstance(data,dict):rows.append({'id':str(data.get('business_id') or meta.parent.name),'name':str(data.get('name') or '')})
+    return rows
+
+
 _LINK_CACHE={}
 
 
@@ -239,6 +267,19 @@ ROOT=BusinessOSRoot(PRODUCT_ROOT)
 
 def workspace_root(): return WorkspacePath(_raw_workspace_root())
 def workspace_is_external(): return _real(str(_raw_workspace_root()))!=_real(str(PRODUCT_ROOT))
+
+
+def workspace_relative(value):
+    """A saved file's location as AURA keeps it: relative to the workspace when the file is inside it, so the workspace
+    can move to another folder or computer and still find its files. Anything else (a web address, a file elsewhere)
+    is kept as given."""
+    if not isinstance(value,str) or not value or re.match(r'^[a-zA-Z][\w+.-]*://',value):return value
+    path=Path(os.path.expanduser(value))
+    if not path.is_absolute():return value
+    try:
+        relative=_location(path).relative_to(_real(str(_raw_workspace_root())))
+    except (ValueError,OSError):return value
+    return relative.as_posix() if relative.parts and '..' not in relative.parts else value
 def instances_root(): return workspace_root()/'instances'
 def runtime_root(): return workspace_root()/'runtime'
 def knowledge_root(): return workspace_root()/'knowledge'

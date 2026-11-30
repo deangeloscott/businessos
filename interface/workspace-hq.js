@@ -128,7 +128,7 @@ window.auraHQ=(()=>{
     if(!chats.length&&!s.results.length)return '';
     const stampOf=c=>{const at=c.updated||c.created;return at?when(typeof at==='number'?new Date(at<1e12?at*1000:at).toISOString():at):'';};  // chat times are seconds
     const chatRows=chats.map(c=>row(`data-chat="${esc(c.id)}"`,c.title||'Recent chat','Chat'+(c.project?' · '+c.project:''),stampOf(c))).join('');
-    const results=s.results.slice(0,Math.max(1,4-chats.length)).map(r=>row(`data-record="${esc(r.id)}"`,r.title,'Saved result',r.updated_at?when(r.updated_at):'')).join('');
+    const results=s.results.slice(0,Math.max(1,4-chats.length)).map(r=>row(`data-record="${esc(r.id)}"`,r.title,r.missing?'File missing · Reconnect in Files':'Saved result',r.updated_at?when(r.updated_at):'')).join('');
     return section('Pick up where you left off',`<div class="hq-list">${chatRows}${results}</div>`,chats.length?'<button type="button" class="text-button" data-hq-chats>All chats</button>':'<button type="button" class="text-button" data-view="files">All files</button>');
   }
   function changed(s){
