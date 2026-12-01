@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.7.9 Alpha — 2026-11-30
+- **Scheduled changes are confirmed.** AURA checks with the computer’s scheduler before saving a new time, pause or resume. If a change fails, AURA tries to restore the previous schedule and says when it can’t confirm the result.
+- **New tasks use your app permissions.** AURA uses the app setting you chose, including full access. You can choose a different setting for a task. Existing tasks keep their saved permissions.
+- **Saved files are credited to the right chat.** Confirmed outputs show where they landed. Other files are still available in Files.
+- **Find saved work by its title or filename.** Search also shows which findings are challenged or need review and offers a file or folder picker when it finds no match. Opening an existing workspace puts the folder picker up front.
+- **World opens from saved work.** It can show your goals, findings and collections while task status loads separately.
+
 From the first upgrade of a long-used workspace on a Mac (0.1.6 to 0.7.8, done by an AI from `SETUP-WITH-AI.md`):
 - **Upgrades back up older workspaces.** Before this version first saves in records an earlier one kept, AURA keeps a verified backup in its settings folder. Workspaces from before AURA recorded their format (anything before 0.7.6 never opened in the app since) were skipped, and upgrades done by an AI through `setup.py` never made one; both now do. Setup also sets aside knowledge pages earlier versions left to go stale, as opening the app does.
 - **Readiness follows the same rule as saving.** Records an earlier AURA accepted but today's checks reject no longer make the readiness check say "not ready": they're reported (`older_problems`) and shown on Home as "N saved records need fixing", to fix with the person rather than in the middle of setup. The message for an Observation whose source can't be verified no longer suggests a status Observations don't have.
