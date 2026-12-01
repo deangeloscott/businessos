@@ -233,6 +233,8 @@ def moment(value):
 
 def _health(task):
     status = str(task.get('status') or '').lower();last = moment(task.get('last_run'))
+    if status == 'unavailable':return 'unavailable', 'The computer’s scheduler could not be checked.'
+    if status == 'missing':return 'missing', 'This task is missing from the computer’s scheduler.'
     if status in {'paused', 'disabled', 'stopped', 'cancelled', 'archived'}:return 'paused', 'Paused.'
     if str(task.get('last_status') or '').lower() in {'error', 'failed', 'failure'}:
         # An app's own error text can be machine output; show AURA's plain classification instead.

@@ -20,6 +20,8 @@ library.push({title:'<script>guide</script>',key:'unsafe',kind:'Skill'});
 context.api=async()=>chats;context.cachedApi=async path=>path.startsWith('/api/files')?files:library;
 (async()=>{
   records.push({title:'Hidden deleted goal',type:'Objective',ref:'obj_deleted',data:{extensions:{businessos:{goal:{deleted_at:500}}}}});
+  records.push({title:'Old pricing finding',type:'Insight',ref:'insight',data:{status:'contradicted'}});
+  files.items.push({name:'prep.md',saved_title:'Weekend prep checklist',path:'attachments/prep.md',modified:150});
   await context.openShellSearch();
   assert(!node('#shell-search-results').innerHTML.includes('Hidden'));
   assert(node('#shell-search-results').innerHTML.indexOf('data-search-file=')<node('#shell-search-results').innerHTML.indexOf('data-chat='),'Empty search uses dates across types');
@@ -33,6 +35,12 @@ context.api=async()=>chats;context.cachedApi=async path=>path.startsWith('/api/f
   vm.runInContext("shellSearchFilter='files'",context);context.paintShellSearch();
   assert.match(node('#shell-search-status').textContent,/^1 result$/);assert(!node('#shell-search-results').innerHTML.includes('data-chat='));
   assert.equal(node('#shell-search').value,'Customer guide','Filtering preserves the query');
+  node('#shell-search').value='weekend checklist';context.paintShellSearch();
+  assert.match(node('#shell-search-results').innerHTML,/Weekend prep checklist.*prep.md/,'Search finds a file by its saved title');
+  node('#shell-search').value='missing document';context.paintShellSearch();
+  assert.match(node('#shell-search-results').innerHTML,/Browse for a file or folder/);
+  vm.runInContext("shellSearchFilter='all'",context);node('#shell-search').value='old pricing finding';context.paintShellSearch();
+  assert.match(node('#shell-search-results').innerHTML,/Challenged/,'Search retains the finding’s status');
   vm.runInContext("shellSearchFilter='all';shellSearchLimit=100",context);node('#shell-search').value='guide';context.paintShellSearch();
   assert.match(node('#shell-search-results').innerHTML,/&lt;script&gt;guide&lt;\/script&gt;/);assert.equal(node('#shell-search-more').hidden,true);
   vm.runInContext("shellSearchFavorites=true",context);node('#shell-search').value='';context.paintShellSearch();

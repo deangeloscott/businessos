@@ -24,14 +24,15 @@ computer gains systemd, its tasks move with it the next time AURA starts.
 When: "hourly", "daily HH:MM", "weekly mon HH:MM" (mon..sun) or "monthly D HH:MM" (D 1-28), local time.
 """
 import argparse,json,os,plistlib,re,subprocess,sys,time
+from contextlib import contextmanager
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from _common import PRODUCT_ROOT,new_id,workspace_root
-from workspace_startup import state_dir,takes_over
+from workspace_startup import VisualInstance,state_dir,takes_over,workspace_settings_path
 
 import workspace_apps
-# Apps whose own scheduler AURA cannot reach from their command line, with each one's own word for running without
-# asking (Pi has no permission modes).
+
+# The named modes also support the existing explicit --permission full shorthand.
 FULL = workspace_apps.unattended()
 APPS = tuple(FULL)
 NAMES = {kind:workspace_apps.name(kind) for kind in APPS}
@@ -40,6 +41,18 @@ FLAGS = {'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}
 
 
 def store():return state_dir()/'os-tasks'
+
+
+@contextmanager
+def scheduler_change():
+    # The CLI and browser share one OS scheduler. Keep registration and the saved definition in step.
+    guard=VisualInstance(store())
+    guard.path=store().parent/'os-scheduler.json'
+    if not guard.acquire():raise ValueError('Another scheduled task change is in progress. Try again in a moment.')
+    try:yield
+    finally:guard.close()
+
+
 def definition_path(ident):
     if not re.fullmatch(r'[A-Za-z0-9_-]{6,40}',str(ident)):raise ValueError('Choose an AURA task on this computer.')
     return store()/f'{ident}.json'
@@ -91,8 +104,8 @@ def _runner(ident):
     # The scheduler starts without AURA's environment, so a separate settings folder (as previews use) is passed along.
     return [str(quiet if os.name=='nt' and quiet.is_file() else python),str(PRODUCT_ROOT/'scripts/workspace_os_schedules.py'),'run',ident,
             *(['--state',os.environ['AURA_STATE_DIR']] if os.environ.get('AURA_STATE_DIR') else [])]
-def _call(argv,data=None):
-    try:done=subprocess.run(argv,input=data,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=60,**FLAGS)
+def _call(argv,data=None,*,timeout=60):
+    try:done=subprocess.run(argv,input=data,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=timeout,**FLAGS)
     except FileNotFoundError:raise ValueError(f"This computer has no {Path(argv[0]).name} to schedule tasks with.") from None
     if done.returncode:raise ValueError((done.stderr or done.stdout).strip()[-400:] or 'The computer\'s scheduler did not accept this change.')
     return done.stdout
@@ -115,7 +128,7 @@ def _win_create(task):
     _call(['powershell','-NoProfile','-NonInteractive','-Command',
            f"$a=New-ScheduledTaskAction -Execute {quote(program)} -Argument {quote(arguments)} -WorkingDirectory {quote(task['workspace'])}; "
            "$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable; "
-           "Set-ScheduledTask -TaskPath '\\AURA\\' -TaskName "+quote(task['id'])+" -Action $a -Settings $s | Out-Null"])
+           "Set-ScheduledTask -ErrorAction Stop -TaskPath '\\AURA\\' -TaskName "+quote(task['id'])+" -Action $a -Settings $s | Out-Null"])
     if task.get('paused'):_call(['schtasks','/Change','/TN',name,'/DISABLE'])
 
 
@@ -128,9 +141,10 @@ def _win_status_now():
     script=("$t=try{Get-ScheduledTask -TaskPath '\\AURA\\' -ErrorAction Stop}catch{if($_.CategoryInfo.Category -eq 'ObjectNotFound'){@()}else{throw}}; "
             "$t | ForEach-Object { $i=$_|Get-ScheduledTaskInfo; "
             "[pscustomobject]@{id=$_.TaskName;state=[string]$_.State;next=if($i.NextRunTime){$i.NextRunTime.ToString('s')}else{''}} } | ConvertTo-Json -Compress")
-    try:out=_call(['powershell','-NoProfile','-NonInteractive','-Command',script]).strip()
+    try:
+        out=_call(['powershell','-NoProfile','-NonInteractive','-Command',script],timeout=8).strip()
+        rows=json.loads(out) if out else []
     except (ValueError,OSError,subprocess.SubprocessError):return None
-    rows=json.loads(out) if out else []
     return {r['id']:r for r in ([rows] if isinstance(rows,dict) else rows)}
 
 
@@ -271,21 +285,30 @@ def follow():
 
 
 def create(bid,app,name,when,prompt,model='',effort='',permission='',workspace=None,model_name=''):
-    """Add a task to the computer's scheduler. Permission is chosen once here, so unattended runs don't stop to ask."""
+    """Add a task to the computer's scheduler using the chosen app or task permission setting."""
     import workspace_permissions
     if app not in APPS:raise ValueError('This app keeps its own scheduler; set the task up there.')
     name=str(name or '').strip()[:120];prompt=str(prompt or '').strip()
     if not name or not prompt or len(prompt)>20000:raise ValueError('Give the task a name and instructions of up to 20,000 characters.')
-    permission=FULL[app] if permission in {'','full'} else permission  # runs on its own, so by default it doesn't stop to ask
-    if app!='pi':workspace_permissions.validate(app,permission)
     root=Path(workspace or workspace_root()).resolve()
+    if not permission:
+        try:settings=json.loads(workspace_settings_path(root).read_text(encoding='utf-8'))
+        except FileNotFoundError:settings={}
+        permission=workspace_permissions.app_default(settings,app)
+    permission=workspace_permissions.validate(app,FULL[app] if permission=='full' else permission)
     if not (root/'instances'/bid).is_dir():raise ValueError('Choose a business in this workspace.')
     task={'id':new_id(9).replace('-','x'),'business_id':bid,'app':app,'name':name,'prompt':prompt,'when':parse_when(when),'model':model,'model_name':str(model_name or '')[:120],'effort':effort,
           'permission':permission,'workspace':str(root),'created':time.time(),'paused':False,'path':os.environ.get('PATH','')}
-    save(task)
-    try:_place(task)
-    except Exception:definition_path(task['id']).unlink(missing_ok=True);raise
-    _STATUS['at']=0  # the next list reads the scheduler again, so the new task shows as it is
+    with scheduler_change():
+        try:
+            _place(task)
+            save(task)
+        except (OSError,ValueError,subprocess.SubprocessError):
+            try:_remove_native(task['id'],task.get('via'))
+            except (OSError,ValueError,subprocess.SubprocessError) as rollback:
+                raise ValueError('Task creation could not be confirmed. Check the computer’s scheduler before trying again.') from rollback
+            raise
+        _STATUS['at']=0  # the next list reads the scheduler again, so the new task shows as it is
     return task
 
 
@@ -293,7 +316,8 @@ def _remove_native(ident,via=None):
     _STATUS['at']=0
     if os.name=='nt':
         try:_call(['schtasks','/Delete','/F','/TN',f'\\AURA\\{ident}'])
-        except ValueError:pass  # already gone from Task Scheduler
+        except ValueError:
+            if ident in _native_ids():raise
     elif sys.platform=='darwin':_mac_unload(ident);_mac_plist(ident).unlink(missing_ok=True)
     elif via=='cron':_cron_remove(ident)
     elif via=='systemd':_systemd_remove(ident)
@@ -303,31 +327,60 @@ def _remove_native(ident,via=None):
 
 
 def change(ident,action,values=None):
-    task=load(ident)
+    with scheduler_change():
+        return _change(ident,action,values)
+
+
+def _change(ident,action,values=None):
+    previous=load(ident)
+    task=dict(previous)
     if action in {'pause','resume'}:task['paused']=action=='pause'
     elif action=='edit':
         values=dict(values or {})
         if 'when' in values:task['when']=parse_when(values['when'])
         for key in ('name','prompt','model','effort'):
             if key in values and str(values[key]).strip():task[key]=str(values[key]).strip()
+        if values.get('permission'):
+            from workspace_permissions import validate
+            mode=values['permission']
+            task['permission']=validate(task['app'],FULL[task['app']] if mode=='full' else mode)
     elif action=='remove':
         _remove_native(ident)
         definition_path(ident).unlink(missing_ok=True);definition_path(ident).with_suffix('.runs.json').unlink(missing_ok=True)
         definition_path(ident).with_suffix('.lock').unlink(missing_ok=True)
         return {**task,'status':'removed'}
     else:raise ValueError('Choose pause, resume, edit or remove.')
-    save(task);_STATUS['at']=0
-    if os.name=='nt' and action in {'pause','resume'}:_call(['schtasks','/Change','/TN',f'\\AURA\\{ident}','/DISABLE' if task['paused'] else '/ENABLE'])
-    else:_place(task)
+    def apply_schedule(value):
+        if os.name=='nt' and action in {'pause','resume'}:
+            _call(['schtasks','/Change','/TN',f'\\AURA\\{ident}','/DISABLE' if value['paused'] else '/ENABLE'])
+        else:
+            _place(value)
+
+    # The OS only owns timing and pause state. Editing the prompt, model, or permissions needs no re-registration.
+    if action=='edit' and task['when']==previous['when']:
+        save(task)
+        return task
+    try:
+        apply_schedule(task)
+        save(task)
+    except (OSError,ValueError,subprocess.SubprocessError) as error:
+        try:apply_schedule(dict(previous))
+        except (OSError,ValueError,subprocess.SubprocessError) as rollback:
+            raise ValueError('The change could not be confirmed. Check this task in the computer’s scheduler before trying again.') from rollback
+        detail=f' {error}' if isinstance(error,ValueError) else ''
+        raise ValueError('Couldn’t save the change. The previous schedule was restored.'+detail) from error
+    finally:
+        _STATUS['at']=0
     return task
 
 
 def remove_all():
     """Every AURA task on this computer's scheduler, gone: before deleting AURA. Names what was removed."""
-    removed=[change(t['id'],'remove')['name'] for t in definitions()]
-    for ident in _native_ids():  # entries this settings folder has no definition for (another one, or deleted)
-        _remove_native(ident);removed.append(f'{ident} (no saved details)')
-    return removed
+    with scheduler_change():
+        removed=[_change(t['id'],'remove')['name'] for t in definitions()]
+        for ident in _native_ids():  # entries this settings folder has no definition for (another one, or deleted)
+            _remove_native(ident);removed.append(f'{ident} (no saved details)')
+        return removed
 
 
 def runs(ident):
@@ -337,14 +390,18 @@ def runs(ident):
 
 def listed():
     """Each AURA task with what the scheduler reports (Windows) or knows (macOS, Linux)."""
+    tasks=definitions()
+    if not tasks:return []
     status=_win_status() if os.name=='nt' else None
     try:present=None if os.name=='nt' else _native_ids()
     except (ValueError,OSError,subprocess.SubprocessError):present=None
     rows=[]
-    for task in definitions():
+    for task in tasks:
         seen=(status or {}).get(task['id']);last=(runs(task['id']) or [{}])[-1]
         gone=(status is not None and not seen) or (present is not None and task['id'] not in present)
-        rows.append({**task,'schedule':describe_when(task['when']),'status':'missing' if gone else 'paused' if task.get('paused') or (seen or {}).get('state')=='Disabled' else 'active',
+        available=status is not None if os.name=='nt' else present is not None
+        state='unavailable' if not available else 'missing' if gone else 'paused' if task.get('paused') or (seen or {}).get('state')=='Disabled' else 'active'
+        rows.append({**task,'schedule':describe_when(task['when']),'status':state,
                      'next_run':(seen or {}).get('next',''),'last_run':last.get('at',''),'last_status':last.get('status',''),'last_error':last.get('error','')})
     return rows
 
@@ -375,7 +432,8 @@ def run(ident):
         prompt=(f"{task['name']} (scheduled run)\n\nThis is an unattended scheduled run of “{task['name']}” for AURA business {task['business_id']}, with no one watching. "
                 "Check what is already done before acting, and don't repeat anything that already happened.\n\n"+task['prompt'])
         if task['app']=='codex':
-            command[-1:-1]=['--sandbox',{'full':'danger-full-access','read-only':'read-only'}.get(execution.permission,'workspace-write')]
+            sandbox={'full':'danger-full-access','read-only':'read-only','workspace-write':'workspace-write'}.get(execution.permission)
+            if sandbox:command[-1:-1]=['--sandbox',sandbox]
             result=workspace_codex.run(command,Path(task['workspace']),prompt,None,task.get('model',''),task.get('effort',''),lambda **v:None,env,execution)
         else:
             result=workspace_agents.run(command,task['app'],Path(task['workspace']),env,prompt,None,task.get('model',''),task.get('effort',''),lambda **v:None,execution)
@@ -414,7 +472,7 @@ def main():
     if a.action=='list':result=listed()
     elif a.action=='remove-all':result=remove_all()
     elif a.action=='create':result=create(a.business_id,a.app,a.name,a.when,prompt,a.model,a.effort,a.permission)
-    elif a.action=='edit':result=change(a.id,'edit',{k:v for k,v in {'when':a.when,'prompt':prompt,'name':a.name,'model':a.model,'effort':a.effort}.items() if v})
+    elif a.action=='edit':result=change(a.id,'edit',{k:v for k,v in {'when':a.when,'prompt':prompt,'name':a.name,'model':a.model,'effort':a.effort,'permission':a.permission}.items() if v})
     else:result=change(a.id,a.action)
     # The saved search path and command are bookkeeping; leave them out of what the AI reads.
     tidy=lambda row:{k:v for k,v in row.items() if k not in {'path','runner'}} if isinstance(row,dict) else row

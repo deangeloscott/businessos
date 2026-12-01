@@ -18,6 +18,11 @@ def state_dir():
                 Path.home() / '.local/state') / 'ViralTrac/Aura'
 
 
+def workspace_settings_path(workspace, store=None):
+    identity = hashlib.sha256(str(workspace).encode()).hexdigest()[:20]
+    return Path(store or state_dir()) / (identity + '.json')
+
+
 def launch_background(argv, product):
     """Explicit app launch, independent of an agent/terminal's process cleanup."""
     argv = list(map(str, argv))

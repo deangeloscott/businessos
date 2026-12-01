@@ -40,6 +40,10 @@ DESCRIPTIONS = {
 }
 
 
+def app_default(preferences, kind):
+    return preferences.get('harness_permissions', {}).get(kind, 'native')
+
+
 def choices(kind,reported=None):
     rows=[dict(id=ident,name=name,native=native,description=DESCRIPTIONS[ident],unrestricted=ident in FULL_ACCESS_MODES)
             for ident,name,native in [('native','Use AI app settings','No permission override'),*MODES.get(kind,[])]]

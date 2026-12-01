@@ -93,7 +93,7 @@ print(json.dumps({'full':full,'tight':tight}))
             if name=='none':assert w['empty'] and not w['lands'] and w['uncharted'] and not w['tasks'],'a new organization is an uncharted world'
             else:
                 assert len(collections)=={'low':1,'medium':5}[name] and w['goals'] and w['tasks'],name
-                task=w['tasks'][0];assert task['land'] in places and task['health']=='missing' and not task['available'],'a task whose app no longer has it says so'
+                task=w['tasks'][0];assert task['land'] in places and task['health']=='checking' and not task['available'],'World renders task links before consulting the scheduler'
                 assert any(f['items'] for f in w['findings']) and all(set(f['items'])<={i['id'] for l in collections if l['id']==f['land'] for i in l['items']} for f in w['findings']),'a finding is tied only to results in its own collection that share its source'
                 assert any(g['lands'] for g in w['goals']) and any(l['uses'] for l in collections) and all('trend' in i for l in collections for i in l['items']),name
             if name=='medium':
@@ -110,7 +110,15 @@ print(json.dumps({'full':full,'tight':tight}))
                      {'id':'t-bad','name':'Grant watch','app':'Hermes','schedule':'0 7 * * *','status':'active','last_run':'2026-11-15T07:00:00Z','last_status':'failed','last_error':''}]}
     bound=[{'kind':'task','id':'t-ok','business_id':'b','collection_id':'col_1','goal_ref':'g1'},{'kind':'task','id':'t-bad','business_id':'b','collection_id':'col_2'},{'kind':'task','id':'t-gone','business_id':'b','collection_id':'col_1'},
            {'kind':'task','id':'t-loose','business_id':'b'},{'kind':'chat','id':'c1','business_id':'b','collection_id':'col_1'},{'kind':'chat','id':'c2','business_id':'b','project_refs':['prj_1']}]
-    with patch.object(workspace_schedules,'inventory',return_value=native):tasks={k['id']:k for k in ww._tasks('b',bound,{'col_1','col_2'})}
+    with patch.object(workspace_schedules,'inventory',side_effect=AssertionError('World must not wait for native status')):
+        pending=ww._tasks(bound,{'col_1','col_2'})
+        assert len(pending)==3 and all(t['health']=='checking' for t in pending)
+        assert not ww._tasks([],set(),live=True),'no relevant binding means no native lookup'
+    binding_rows={row['id']:row for row in bound}
+    binding_rows['other']={**bound[0],'id':'other','business_id':'other-business'}
+    with patch.object(ww.collections.projects,'load',return_value={'bindings':binding_rows}), \
+         patch.object(workspace_schedules,'inventory',return_value=native):
+        tasks={k['id']:k for k in ww.task_status('b',{'t-ok','t-bad','t-gone','t-loose','other'})}
     assert set(tasks)=={'t-ok','t-bad','t-gone'},'a task tied to nothing here is not drawn'
     assert tasks['t-ok']['health']=='ok' and tasks['t-ok']['name']=='Weekly competitor check' and tasks['t-ok']['app']=='Codex' and tasks['t-ok']['next_run'] and tasks['t-ok']['goal']=='g1' and tasks['t-ok']['schedule']
     assert tasks['t-bad']['health']=='failed' and 'failed' in tasks['t-bad']['status'] and tasks['t-gone']['health']=='missing' and not tasks['t-gone']['available']

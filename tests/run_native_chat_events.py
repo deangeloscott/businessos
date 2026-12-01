@@ -55,6 +55,10 @@ def main():
         pwsh=['C:/tools/pwsh.exe','-Command',f'& "{py}" {helpers/"workspace_context.py"} handoff {bid}']
         assert aura_helper(pwsh,str(base)),"Codex's PowerShell call, with a Windows path left as it is"
         assert aura_helper(f'"{py}" "{helpers/"workspace_context.py"}" recall --business-id {bid} --workspace "{base/"workspace"}" --search "issue #4"',str(base)),'this workspace, named'
+        scheduler=f'"{py}" "{helpers/"workspace_os_schedules.py"}"'
+        assert aura_helper(scheduler+' edit task123 --when "daily 08:00"',str(base))
+        for option in ('--permission full','--permission=full','--per=full'):
+            assert not aura_helper(scheduler+' edit task123 '+option,str(base))
         for unsafe in (f'"{py}" "{helpers/"enter.py"}" q && del notes.txt',f'"{py}" "{helpers/"enter.py"}" q > out.txt',f'"{py}" "{helpers/"enter.py"}" "$(whoami)"',
                        f'"{py}" "{helpers/"forget.py"}" {bid} record',f'"{py}" "{helpers/"workspace_ui.py"}"',f'BUSINESSOS_WORKSPACE="{base}" "{py}" "{helpers/"remember.py"}" {bid}',
                        ['C:/tools/pwsh.exe','-Command',f'"{py}" {helpers/"setup.py"}'],['C:/tools/node.exe','-e','x'],

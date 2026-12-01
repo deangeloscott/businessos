@@ -586,8 +586,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         self.notification_focus_until = 0
         # UI preferences are local to this computer and workspace, never
         # canonical business memory or a portable store of credentials/commands.
-        identity = hashlib.sha256(str(workspace_root()).encode()).hexdigest()[:20]
-        self.settings_file = Path(settings_file) if settings_file else workspace_startup.state_dir() / (identity + '.json')
+        self.settings_file = Path(settings_file) if settings_file else workspace_startup.workspace_settings_path(workspace_root())
         self.updates = workspace_updates.Updater(PRODUCT_ROOT, self.settings_file.parent / 'updates')
         self.connections = Connections(self.settings_file.parent)
         try:
@@ -747,12 +746,12 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         profile = json.loads(profile_file.read_text(encoding='utf-8')) if profile_file.exists() else {}
         configure(target, profile.get('profile','power_user'), profile.get('knowledge_enabled',True), write_link=False, allow_state_switch=True)
         os.environ['BUSINESSOS_WORKSPACE'] = str(target)
-        identity = hashlib.sha256(str(workspace_root()).encode()).hexdigest()[:20]
+        settings_path = workspace_startup.workspace_settings_path(workspace_root(), self.settings_file.parent)
         cached = self.workspace_views.get(str(target.resolve())) if not preserve_local else None
         if cached:
             fresh = object.__new__(Workspace);fresh.__dict__.update(cached)
         else:
-            fresh = Workspace(getattr(self, 'launch_agent', None), self.static, self.settings_file.parent / (identity + '.json'))
+            fresh = Workspace(getattr(self, 'launch_agent', None), self.static, settings_path)
         fresh.jobs, fresh.executions, fresh.workspace_views = self.jobs, self.executions, self.workspace_views
         fresh.native_sessions=self.native_sessions
         fresh.performance=self.performance
@@ -1932,8 +1931,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if cached:
                 owner=object.__new__(Workspace);owner.__dict__.update(cached)
             else:
-                identity=hashlib.sha256(root.encode()).hexdigest()[:20]
-                owner=Workspace(getattr(self,'launch_agent',None),self.static,self.settings_file.parent/(identity+'.json'))
+                settings_path=workspace_startup.workspace_settings_path(root,self.settings_file.parent)
+                owner=Workspace(getattr(self,'launch_agent',None),self.static,settings_path)
             for key in ('lock','jobs','executions','workspace_views','native_sessions','connections','performance','errors'):
                 setattr(owner,key,getattr(self,key))
             owner.workspace_path=root
@@ -2213,7 +2212,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 cached=self.workspace_views.get(root)
                 local=self.preferences if Path(root)==Path(self.workspace_path).resolve() else (cached or {}).get('preferences')
                 if local is None:
-                    try:local=json.loads((self.settings_file.parent/(hashlib.sha256(root.encode()).hexdigest()[:20]+'.json')).read_text(encoding='utf-8'))
+                    try:local=json.loads(workspace_startup.workspace_settings_path(root,self.settings_file.parent).read_text(encoding='utf-8'))
                     except (OSError,ValueError):local={}
                 for business in business_directory():
                     bid=business['id'];binding=workspace_projects.binding(bid,'task',task['id'])
@@ -2789,7 +2788,9 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         choices += [{'id': a['id'], 'name': a['name'], 'available': bool(a['argv']),
                      'guide':workspace_guidance.GUIDES.get(a['id'], ('',''))} for a in installed_agents()]
         return {'connected': bool(self.agent), 'name': (self.agent or {}).get('name', 'Your existing chat'),
-                'choices': choices, 'selected': self.connection_kind, 'schedules_listed': list(workspace_schedules.LISTED_APPS), 'schedules_on_computer': list(__import__('workspace_os_schedules').APPS),
+                'choices': choices, 'selected': self.connection_kind, 'schedules_listed': list(workspace_schedules.LISTED_APPS),
+                'schedules_on_computer': list(__import__('workspace_os_schedules').APPS),
+                'schedule_permissions': {app: workspace_permissions.choices(app) for app in __import__('workspace_os_schedules').APPS},
                 'presets':{kind:{k:value.get(k,'') for k in ('model','effort')} for kind,value in self.preferences['connected_apps'].items()},
                 'apps': [dict(self.preferences['connected_apps'][kind].get('check') or {}, id=kind,
                               name=next((c['name'] for c in choices if c['id']==kind),kind))
@@ -2879,7 +2880,9 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             for f in value['items']:
                 info=known.get(f['path'].split('/')[1],{}) if f['path'].startswith('asset/') else {}
                 f['project_refs']=list(info.get('projects',[]))
-                if f['path'].startswith('asset/'):f['asset_id']=f['path'].split('/')[1]
+                if f['path'].startswith('asset/'):
+                    f['asset_id']=f['path'].split('/')[1]
+                    f['saved_title']=info.get('label','')
                 native=info.get('path') or Path(f.get('local_path') or (str(workspace_root()/f['path']) if not f['path'].startswith(('asset/','linked/')) else ''))
                 for project in project_rows:
                     if f['path'] in members[project['id']] or f.get('asset_id') in members[project['id']] or (info.get('collection') or {}).get('id') in members[project['id']] or project.get('folder') and native.is_absolute() and native.is_relative_to(Path(project['folder'])):
@@ -2901,7 +2904,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if query.get('project'):value['items']=[f for f in value['items'] if query['project'] in f.get('project_refs',[])]
             if 'limit' in query:
                 limit=max(1,min(500,int(query['limit'])));offset=max(0,int(query.get('offset',0)));text=query.get('q','').casefold()
-                items=[r for r in value['items'] if text in (r['name']+' '+r['path']+' '+r.get('location_name','')).casefold()]
+                items=[r for r in value['items'] if text in (r['name']+' '+r.get('saved_title','')+' '+r['path']+' '+r.get('location_name','')).casefold()]
                 value.update(items=items[offset:offset+limit],total=len(items),offset=offset,next_offset=offset+limit if offset+limit<len(items) else None)
             return value
 
@@ -2985,36 +2988,20 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         self.read_cache.clear()
         return result
 
-    def saved_outputs(self,bid,chat_id,started_at,folder=None,project=None):
-        """What this request saved: files the AI recorded for this chat, and new or changed files in the request's
-        output folder whether or not it recorded them, newest first, so the person can open what was made."""
+    def saved_outputs(self,bid,chat_id,started_at):
+        """Return files deliberately saved as Assets by this chat in this request's lifetime."""
         found=[]
         for ref,asset in asset_records(bid).items():
             work=asset.get('extensions',{}).get('businessos',{}).get('work',{})
-            if work.get('last_saved_chat')!=chat_id or (workspace_usage.timestamp(asset.get('updated_at')) or 0)<started_at:continue
+            saved_at=work.get('last_saved_chat_at')
+            if work.get('last_saved_chat')!=chat_id or not saved_at or saved_at!=asset.get('updated_at'):continue
+            saved=workspace_usage.timestamp(saved_at) or 0
+            if saved<started_at:continue
             path=asset_path(bid,asset.get('location_reference'))
             if path and path.is_file():
-                found.append({'ref':'asset/'+ref+'/'+path.name,'name':path.name,'path':str(path),'at':path.stat().st_mtime})
-        known={Path(item['path']).resolve() for item in found}
-        root=workspace_root().resolve();base=Path(folder) if folder else None;seen=0
-        for current,dirs,files in (os.walk(base) if base and base.is_dir() else ()):
-            depth=len(Path(current).relative_to(base).parts)
-            dirs[:]=[] if depth>=3 else [d for d in dirs if not d.startswith('.') and d not in workspace_storage.PRIVATE]
-            for name in files:
-                seen+=1
-                if seen>5000:dirs[:]=[];break
-                if name.startswith(('.','~$')) or name.endswith(('.tmp','.aura~','.aura-tmp','.partial')) or name in {'Thumbs.db','desktop.ini'}:continue
-                path=Path(current)/name
-                try:changed=path.stat().st_mtime
-                except OSError:continue
-                if changed<started_at-1 or path.resolve() in known:continue
-                if path.resolve().is_relative_to(root):ref=path.resolve().relative_to(root).as_posix()
-                elif project and project.get('folder') and path.resolve().is_relative_to(Path(project['folder']).resolve()):
-                    ref='project/'+project['id']+'/'+path.resolve().relative_to(Path(project['folder']).resolve()).as_posix()
-                else:continue
-                found.append({'ref':ref,'name':name,'path':str(path),'at':changed});known.add(path.resolve())
-        found.sort(key=lambda item:-item['at'])
-        return [{k:v for k,v in item.items() if k!='at'} for item in found]
+                found.append((saved,{'ref':'asset/'+ref+'/'+path.name,'name':path.name,'location':str(path.parent)}))
+        found.sort(key=lambda row:-row[0])
+        return [file for _,file in found]
 
     def record_snapshot(self,bid):
         base=str(workspace_root()/'instances'/bid)
@@ -3341,7 +3328,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             import workspace_os_schedules as computer
             if action not in {'edit','pause','resume','remove','request'}:raise ValueError('Change this task here, or remove it and set up a new one.')
             values={'when':payload.get('when') or payload.get('schedule'),'name':payload.get('name'),'prompt':payload.get('description'),
-                    'model':payload.get('model'),'effort':payload.get('effort')}
+                    'model':payload.get('model'),'effort':payload.get('effort'),'permission':payload.get('permission')}
             # Its goal and where its results go are blocks in its own instructions, which AURA keeps: change them here.
             links='goal_id' in payload or 'collection_id' in payload
             if links:
@@ -3420,7 +3407,9 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         if when and kind in computer.APPS:
             # A timing chosen in the form needs no AI to understand it: AURA puts the task on the computer's scheduler
             # itself, the same way its helper does when an AI sets one up.
-            made=computer.create(bid,kind,payload['name'],raw,payload['description'],payload.get('model',''),payload.get('effort',''),workspace=root,model_name=payload.get('model_name',''))
+            permission=payload.get('permission') or workspace_permissions.app_default(self.preferences,kind)
+            made=computer.create(bid,kind,payload['name'],raw,payload['description'],payload.get('model',''),payload.get('effort',''),
+                                 permission=permission,workspace=root,model_name=payload.get('model_name',''))
             items=workspace_schedules.inventory(workspaces=folders)['items']
             self.sync_task_links(bid,items)
             listed=next((t for t in items if t.get('native_id')==made['id']),None)
@@ -3646,7 +3635,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if goal_id:workspace_goals.check_chat(bid,goal_id,chat['id'] if chat else '')
             native_request=getattr(self,'_request_native_goal',None)
             native_spec=None
-            permission=workspace_permissions.validate(self.connection_kind,(chat or {}).get('permission_mode') or getattr(self,'_request_permission_mode',None) or self.preferences.get('harness_permissions',{}).get(self.connection_kind,'native'),self.permission_modes(self.connection_kind,chat))
+            permission=workspace_permissions.validate(self.connection_kind,(chat or {}).get('permission_mode') or getattr(self,'_request_permission_mode',None) or workspace_permissions.app_default(self.preferences,self.connection_kind),self.permission_modes(self.connection_kind,chat))
             native_options=dict(self.agent.get('native_options') or {})
             if protocol_kind in {'hermes','antigravity','acp'}:
                 import workspace_viraltrac
@@ -3730,7 +3719,6 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             job = {'id': new_id(12), 'business_id': bid, 'status': 'working', 'reply': '', 'activity': [],
                    'created': time.time(), 'updated': time.time(), 'progress': 'Starting your AI'}
             job['output_destination']=output_project['name'] if output_project else 'Workspace files'
-            job['output_root']=str(self._output_root)
             if getattr(self,'_catch_up_from',None):job['catch_up_from']=self._catch_up_from
             job.update(references=selected_context['references'],inherited_references=inherited_context['references'],files=files or [],goal_id=goal_id or '')
             if context_notes:job['context_note']=' '.join(dict.fromkeys(context_notes))

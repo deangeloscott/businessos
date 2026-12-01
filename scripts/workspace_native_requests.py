@@ -282,7 +282,10 @@ def aura_helper(command,cwd,shell='posix'):
         script=place(rest[0]);name=script.stem
         if script.parent!=scripts or script.suffix!='.py' or not script.is_file() or name in ASK_FIRST:return False
         if name.startswith('_') or name.startswith('workspace_') and name not in AI_HELPERS:return False
-        if name=='workspace_os_schedules' and 'remove-all' in rest[1:]:return False  # taking every task off the computer asks first
+        if name=='workspace_os_schedules':
+            # Scheduling with the configured default is routine. An explicit override uses the host's approval rules.
+            flags=[value.split('=',1)[0] for value in rest[1:] if value.startswith('--') and value!='--']
+            if 'remove-all' in rest[1:] or any('--permission'.startswith(flag) for flag in flags):return False
         if not within(rest[1:],place):return False
         ran=True
     return ran

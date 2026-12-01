@@ -700,9 +700,10 @@ window.auraView=(()=>{
     // the corner that lights what the view points at. The side panel holds the context and the details.
     if(tab==='effort'||(tab==='map'&&(ctx.flow||'saved')!=='saved'))loadUsage(f);
     const lens=$('#world-lens'),main=lens?.parentElement,staged=tab!=='world';
+    let diagramChanged=false;
     if(lens){const html=tab==='map'?`<h2 class="sr-only">Connections</h2>${mapView(f)}`:tab==='timeline'?timelineView(scoped):tab==='effort'?effortView(f,ctx.sel):'';
       lens.hidden=!staged;main.classList.toggle('lens-on',staged);$('#world-mini-back').hidden=!staged;world()?.mini?.(staged);
-      if(ctx.lensHTML!==html||lens.dataset.tab!==tab){const keep=tab===lens.dataset.tab?{left:$('#tl-scroll')?.scrollLeft,top:lens.scrollTop}:null;lens.innerHTML=html;lens.dataset.tab=tab;ctx.lensHTML=html;
+      if(ctx.lensHTML!==html||lens.dataset.tab!==tab){const keep=tab===lens.dataset.tab?{left:$('#tl-scroll')?.scrollLeft,top:lens.scrollTop}:null;lens.innerHTML=html;lens.dataset.tab=tab;ctx.lensHTML=html;diagramChanged=tab==='map';
         const tl=$('#tl-scroll');if(tl)tl.scrollLeft=keep?.left??tl.scrollWidth;if(keep)lens.scrollTop=keep.top;}}
     let body;
     // As in the prototype, the panel works the same in every view: anything you click shows its own card, with this
@@ -723,8 +724,12 @@ window.auraView=(()=>{
     else world()?.compare?.(null);
     ctx.mapObserver?.disconnect();
     const map=$('#world-map');
-    if(map&&tab==='map'){ctx.mapObserver=new ResizeObserver(()=>requestAnimationFrame(()=>{fitMap();drawLinks();}));ctx.mapObserver.observe($('#world-lens'));requestAnimationFrame(()=>{fitMap();drawLinks();});}
     savePlace();paintChrome();
+    if(map&&tab==='map'){
+      if(diagramChanged){fitMap();drawLinks();}
+      ctx.mapObserver=new ResizeObserver(()=>requestAnimationFrame(()=>{fitMap();drawLinks();}));
+      ctx.mapObserver.observe($('#world-lens'));
+    }
   }
   /* What a piece of work saved since the last read, from the links AURA noted while it ran. */
   function receipts(previous,feed){
@@ -739,6 +744,40 @@ window.auraView=(()=>{
       const who=app||(node?.kind==='session'?node.sub:node?.kind==='chat'?'Your AI':node?.name)||'Your AI';
       return {source,items:[...r.items],text:`${who} ${[saved.length?'saved '+saved.join(', '):'',changed.length?'changed '+changed.join(', '):''].filter(Boolean).join(' and ')}${title}.`};});
   }
+  function withTaskStatus(feed,statuses){
+    const byId=new Map(statuses.map(task=>[task.id,task]));
+    const tasks=feed.tasks.map(task=>{
+      const status=byId.get(task.id);
+      return status?{...status,land:task.land,goal:task.goal}:task;
+    });
+    const names=new Map(tasks.map(task=>['task:'+task.id,task.name]));
+    const nodes=feed.relationships.nodes.map(node=>names.has(node.key)?{...node,name:names.get(node.key)}:node);
+    return {...feed,tasks,relationships:{...feed.relationships,nodes}};
+  }
+
+  function refreshTaskStatus(owner){
+    if(!owner.feed.tasks?.length||owner.checkingTasks)return;
+    const ids=owner.feed.tasks.map(task=>task.id).join(',');
+    const current=()=>ctx===owner&&state.view==='aura'&&owner.workspace===state.data.workspace&&owner.business===state.business
+      &&owner.feed.tasks.map(task=>task.id).join(',')===ids&&!world()?.replaying?.();
+    owner.checkingTasks=true;
+    api('/api/world?business='+encodeURIComponent(owner.business)+'&tasks='+encodeURIComponent(ids))
+      .then(result=>{if(current())apply(result.tasks);})
+      .catch(()=>{if(current())apply(owner.feed.tasks.map(task=>({...task,health:'unavailable',
+        status:'Task status is unavailable. Open Schedules to check it.',available:false})));})
+      .finally(()=>{owner.checkingTasks=false;});
+    function apply(tasks){
+      const previous=owner.feed;
+      const feed=withTaskStatus(previous,tasks);
+      if(JSON.stringify(feed.tasks)===JSON.stringify(previous.tasks))return;
+      // A health-only change does not change the Connections diagram. Keep its focus and pointer trace in place.
+      if(owner.tab==='map'&&owner.sel?.kind!=='task'&&feed.tasks.every((task,i)=>task.name===previous.tasks[i].name)){
+        owner.feed=feed;
+        world()?.update?.(feed);
+      }else updateWorld(feed,true);
+    }
+  }
+
   function updateWorld(feed,quiet=false){
     const previous=ctx.feed,selection=ctx.sel,outcomes=[];
     for(const goal of feed.goals){const old=previous.goals.find(g=>g.id===goal.id);if(old&&!old.reached&&goal.reached)outcomes.push('Target reached · '+goal.name);}
@@ -760,7 +799,7 @@ window.auraView=(()=>{
     if(ctx?.business===business&&ctx.workspace===state.data.workspace&&view.querySelector('#world-stage')){
       const owner=ctx,feed=await fetchWorld(business,ctx.feed.revision);
       if(ctx!==owner||!current()||state.view!=='aura'||world()?.replaying?.())return;
-      ctx.checked=Date.now();if(!feed.unchanged)updateWorld(feed);return;
+      ctx.checked=Date.now();if(!feed.unchanged)updateWorld(withTaskStatus(feed,owner.feed.tasks));refreshTaskStatus(owner);return;
     }
     ctx?.mapObserver?.disconnect();
     view.innerHTML='<div class="aura-view world-view"><p class="world-fallback">Drawing your world…</p></div>';
@@ -778,6 +817,7 @@ window.auraView=(()=>{
     applySideWidth();
     paintSide();
     const owner=ctx;
+    refreshTaskStatus(owner);
     try{if(!world())await import('/workspace-world.js');}catch{/* The readable view works without the renderer. */}
     if(ctx===owner&&current()&&state.view==='aura'){
       const selection=ctx.sel;mountWorld();world()?.setEffortMetric?.(ctx.metric||'requests');
@@ -824,7 +864,8 @@ window.auraView=(()=>{
     try{
       const began=Date.now(),feed=await fetchWorld(current.business,current.feed.revision);current.slow=Date.now()-began>800;
       if(ctx!==current||current.business!==state.business||current.workspace!==state.data.workspace||state.view!=='aura'||!$('#world-stage')||world()?.replaying?.())return;
-      if(!feed.unchanged)updateWorld(feed);
+      if(!feed.unchanged)updateWorld(withTaskStatus(feed,current.feed.tasks));
+      refreshTaskStatus(current);
     }catch{/* Retry on the next refresh. */}
     finally{current.refreshing=false;}
   },1500);
@@ -869,7 +910,7 @@ window.auraView=(()=>{
     const where=on('[data-world-origin]');
     if(where){const key=where.dataset.worldOrigin,record=where.dataset.originRecord,owner=ctx;ctx.origins={...(ctx.origins||{}),[key]:'looking'};paintSide();
       api('/api/origin?business='+encodeURIComponent(ctx.business)+(record?'&record='+encodeURIComponent(record):'&file='+encodeURIComponent(where.dataset.originFile)))
-        .then(async r=>{if(ctx!==owner)return;ctx.origins[key]=r.origin||false;if(r.origin&&record){const feed=await fetchWorld(ctx.business);if(ctx===owner&&!feed.unchanged){updateWorld(feed,true);return;}}paintSide();})
+        .then(async r=>{if(ctx!==owner)return;ctx.origins[key]=r.origin||false;if(r.origin&&record){const feed=await fetchWorld(ctx.business);if(ctx===owner&&!feed.unchanged){updateWorld(withTaskStatus(feed,owner.feed.tasks),true);return;}}paintSide();})
         .catch(()=>{if(ctx===owner){ctx.origins[key]=false;paintSide();}});}
     if(on('[data-world-dismiss]')){ctx.outcome=null;ctx.receipts=[];ctx.receiptOpen=null;paintSide();}
     const receipt=on('[data-world-receipt]');if(receipt){const i=Number(receipt.dataset.worldReceipt);ctx.receiptOpen=ctx.receiptOpen===i?null:i;paintSide();}

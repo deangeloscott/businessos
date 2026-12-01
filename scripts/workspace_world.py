@@ -208,7 +208,7 @@ def _world(bid, at=None, app=None):
     uncharted = [{'id': a['id'], 'name': a['name'], 'slot': AREA_ORDER[a['id']]} for a in base['knowledge']['by_area'] if a['relevant'] and a['id'] != 'core' and a['id'] not in used][:8]
     feed = {'business': {**base['business'], 'since': business.get('created_at')}, 'as_of': base['as_of'], 'focus': base['focus'],
             'lands': lands, 'findings': findings[:MAX_FINDINGS], 'changes': changes[:MAX_CHANGES], 'goals': goals, 'decisions': decisions[:MAX_DECISIONS],
-            'uncharted': uncharted if len(lands) < 8 else [], 'lands_more': len(grouped), 'findings_hidden': hidden + max(0, len(findings) - MAX_FINDINGS), 'tasks': _tasks(bid, bound, known), 'chat_lands': {b['id']: b['collection_id'] for b in bound if b.get('kind') == 'chat' and b.get('collection_id') in known},
+            'uncharted': uncharted if len(lands) < 8 else [], 'lands_more': len(grouped), 'findings_hidden': hidden + max(0, len(findings) - MAX_FINDINGS), 'tasks': _tasks(bound, known), 'chat_lands': {b['id']: b['collection_id'] for b in bound if b.get('kind') == 'chat' and b.get('collection_id') in known},
             'effort': _effort(bid, app, bound, known, at), 'effort_last': _effort(bid, app, bound, known, at, previous=True), 'methods': given_counts['library'], 'work': _work(bid, app, at), 'work_by': _work_by(bid, app, bound, known, at), 'apps': _apps(bid, app, bound, known), 'attention': base['attention'], 'deadlines': base['deadlines'], 'suggestions': base['suggestions'],
             'totals': {'lands': watches_total + len(areas), 'items': sum(len(l['items']) + l['more'] for l in lands), 'findings': len(findings) + hidden, 'changes': len(changes),
                        'goals': base['totals']['goals'], 'attention': base['totals']['attention'], 'decisions': len(decisions)},
@@ -229,24 +229,39 @@ def _world(bid, at=None, app=None):
     return feed
 
 
-def _tasks(bid, bound, known):
-    """Scheduled tasks tied to this organization's collections or goals, with each app's own report of how they are doing."""
-    try:
+def task_status(bid, ids):
+    """Read native status only for tasks requested from this business's World."""
+    bound = [b for b in collections.projects.load().get('bindings', {}).values()
+             if isinstance(b, dict) and b.get('business_id') == bid and b.get('id') in ids]
+    known = {b['collection_id'] for b in bound if b.get('collection_id')}
+    return _tasks(bound, known, live=True)
+
+
+def _tasks(bound, known, *, live=False):
+    links = [b for b in bound if b.get('kind') == 'task'
+             and (b.get('collection_id') in known or b.get('goal_ref'))][:60]
+    if not links:
+        return []
+    native = {}
+    if live:
         import workspace_schedules
-        native = {t['id']: t for t in workspace_schedules.inventory()['items']}
-    except Exception:native = {}
+        from _common import workspace_root
+        native = {t['id']: t for t in workspace_schedules.inventory(workspaces=[workspace_root()])['items']}
     from workspace_views import _health, cadence
     out = []
-    for b in bound:
-        if b.get('kind') != 'task' or not (b.get('collection_id') in known or b.get('goal_ref')):continue
+    for b in links:
         row = {'id': b['id'], 'land': b.get('collection_id') if b.get('collection_id') in known else None, 'goal': b.get('goal_ref')}
         task = native.get(b['id'])
         if task:
             health, text = _health(task)
-            row.update(name=str(task.get('name') or 'Scheduled task')[:120], app=task.get('app'), schedule=cadence(task.get('schedule')), health=health, status=text, next_run=task.get('next_run'), last_run=task.get('last_run'), available=True)
-        else:row.update(name='Scheduled task', app=None, schedule='', health='missing', status='Task status is unavailable from the connected apps. Open Schedules to check it.', next_run=None, last_run=None, available=False)
+            row.update(name=str(task.get('name') or 'Scheduled task')[:120], app=task.get('app'), schedule=cadence(task.get('schedule')),
+                       health=health, status=text, next_run=task.get('next_run'), last_run=task.get('last_run'), available=True)
+        else:
+            row.update(name='Scheduled task', app=None, schedule='', health='missing' if live else 'checking',
+                       status='Task status is unavailable. Open Schedules to check it.' if live else 'Checking task status…',
+                       next_run=None, last_run=None, available=False)
         out.append(row)
-    return out[:60]
+    return out
 
 
 _REFERENCES = {}  # chat file -> ((mtime, size), references per message); a chat is reread only when it changes

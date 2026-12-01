@@ -1342,7 +1342,7 @@ function fileKind(file) {
 function fileTypeFilters(scope) {return `<div class="filters compact-filters" aria-label="File types">${fileKinds.map(([kind,name])=>`<button type="button" data-filetype="${kind}" aria-pressed="${fileFilter===kind}" class="${fileFilter===kind?'active':''}">${name}</button>`).join('')}<button type="button" data-file-favorites aria-pressed="${!!state.fileFavoritesOnly}" class="${state.fileFavoritesOnly?'active':''}">★ Favorites</button></div>`;}
 function matchingFiles() {
   const q=(state.fileQuery||'').trim().toLowerCase();
-  return state.files.filter(f=>usefulFile(f)&&(!state.fileFavoritesOnly||fileMarked(f.path))&&(fileFilter==='all'||fileKind(f)===fileFilter)&&(!state.fileProject||f.project_refs?.includes(state.fileProject))&&(f.path+' '+f.name+' '+(f.location_name||'')).toLowerCase().includes(q)).sort((a,b)=>b.modified-a.modified);
+  return state.files.filter(f=>usefulFile(f)&&(!state.fileFavoritesOnly||fileMarked(f.path))&&(fileFilter==='all'||fileKind(f)===fileFilter)&&(!state.fileProject||f.project_refs?.includes(state.fileProject))&&fileSearchText(f).toLowerCase().includes(q)).sort((a,b)=>b.modified-a.modified);
 }
 function fileBytes(file){
   if(file.size>32*1024*1024)throw new Error('Choose a file up to 32 MB, or link the original.');
@@ -1360,7 +1360,7 @@ async function saveWorkspaceFile(file,scope){
 window.auraSaveFile=(file,{project=state.fileProject||''}={})=>saveWorkspaceFile(file,{business:state.business,workspace:state.data.workspace,project});
 function savedFileActions(files,destination){
   if(!files?.length)return '';
-  return files.map(file=>`<div class="inline-actions"><span>Saved to ${esc(destination)} · ${esc(file.name)}</span><button type="button" class="text-button" data-file="${esc(file.ref)}">Open file</button><button type="button" class="text-button" data-reveal-file="${esc(file.ref)}">Show folder</button></div>`).join('');
+  return files.map(file=>`<div class="inline-actions"><span>Saved to ${esc(destination)} · ${esc(file.name)}</span>${file.location?`<span class="small-note storage-path" title="${esc(file.location)}">${esc(file.location)}</span>`:''}<button type="button" class="text-button" data-file="${esc(file.ref)}">Open file</button><button type="button" class="text-button" data-reveal-file="${esc(file.ref)}">Show folder</button></div>`).join('');
 }
 function wireFileSave(view){
   const list=view.querySelector('#file-list'),input=view.querySelector('#workspace-file-picker');
@@ -1419,7 +1419,7 @@ function renderFiles() {
     button.classList.toggle('active',selected);button.setAttribute('aria-pressed',String(selected));
   });
   const matches=matchingFiles().filter(f=>!fileLocation||f.location===fileLocation);
-  const fileCard=f=>`<div class="file-card-wrap"><button class="file-card" data-file="${esc(f.path)}"><span class="file-thumb ${f.collection_id?'collection':''}" ${f.collection_id?`data-collection-preview="${esc(f.collection_id)}"`:''}>${fileThumb(f)}</span><div class="file-info"><strong>${collectionUpdated(f.collection_id)?'<span class="chat-indicator ready" aria-label="New changes"></span>':''}${esc(f.name)}</strong><small>${esc(fileNote(f))}</small></div></button>${fileFavoriteButton(f.path,f.name,true)}</div>`;
+  const fileCard=f=>`<div class="file-card-wrap"><button class="file-card" data-file="${esc(f.path)}"><span class="file-thumb ${f.collection_id?'collection':''}" ${f.collection_id?`data-collection-preview="${esc(f.collection_id)}"`:''}>${fileThumb(f)}</span><div class="file-info"><strong>${collectionUpdated(f.collection_id)?'<span class="chat-indicator ready" aria-label="New changes"></span>':''}${esc(fileTitle(f))}</strong><small>${esc(f.saved_title&&f.saved_title!==f.name?f.name+' · '+fileNote(f):fileNote(f))}</small></div></button>${fileFavoriteButton(f.path,fileTitle(f),true)}</div>`;
   /* With every project showing, group files under their project so related work sits together. */
   const shown=matches.slice(0,state.fileLimit||100),projects=(state.fileProjects||[]).filter(p=>shown.some(f=>f.project_refs?.includes(p.id)));
   const grouped=!state.fileProject&&projects.length?projects.map(p=>{const files=shown.filter(f=>f.project_refs?.[0]===p.id||(f.project_refs?.includes(p.id)&&!projects.some(q=>q.id!==p.id&&f.project_refs[0]===q.id)));return files.length?`<h3 class="file-group">${esc(p.name)}</h3>`+files.map(fileCard).join(''):'';}).join('')+(shown.some(f=>!f.project_refs?.some(id=>projects.some(p=>p.id===id)))?'<h3 class="file-group">Not in a project</h3>'+shown.filter(f=>!f.project_refs?.some(id=>projects.some(p=>p.id===id))).map(fileCard).join(''):''):shown.map(fileCard).join('');
@@ -1627,7 +1627,7 @@ async function syncScheduleOperation() {
   } finally {state.scheduleOperationLoading=false;}
 }
 // The server says which apps' saved schedules it can read back; others keep theirs to themselves.
-const scheduleListNote=app=>(state.data.connection.schedules_on_computer||[]).includes(app)?"This runs on this computer's own scheduler while you're signed in, without stopping to ask for approval. You can pause, change or delete it here.":(state.data.connection.schedules_listed||[]).includes(app)?'':`${state.data.connection.choices.find(c=>c.id===app)?.name||human(app)} keeps its own schedules, so this task won't appear in this list. Open that app to see or change it.`;
+const scheduleListNote=app=>(state.data.connection.schedules_on_computer||[]).includes(app)?"This runs on this computer's own scheduler while you're signed in and uses the permissions shown here.":(state.data.connection.schedules_listed||[]).includes(app)?'':`${state.data.connection.choices.find(c=>c.id===app)?.name||human(app)} keeps its own schedules, so this task won't appear in this list. Open that app to see or change it.`;
 /* When a task repeats, chosen rather than typed, so AURA can set it up itself instead of asking an AI to read it. */
 const scheduleDays=[['mon','Monday'],['tue','Tuesday'],['wed','Wednesday'],['thu','Thursday'],['fri','Friday'],['sat','Saturday'],['sun','Sunday']];
 function scheduleWhenFields(draft){
@@ -1640,11 +1640,19 @@ const scheduleWhen=({every,day,time})=>every==='hourly'?'hourly':every==='daily'
 // Apps AURA schedules itself (the computer's scheduler, or Hermes's own) need no chat to set a task up.
 const scheduleDirect=app=>app==='hermes'||(state.data.connection.schedules_on_computer||[]).includes(app);
 const scheduleCreateLabel=app=>scheduleDirect(app)?'Create task':'Create with '+(state.data.connection.choices.find(c=>c.id===app)?.name||human(app))+' →';
+function schedulePermissionField(app,mode='',current='') {
+  const choices=state.data.connection.schedule_permissions?.[app]||[];
+  if(choices.length<2)return '';
+  const inherited=current||state.data.harness_permissions?.[app]||'native';
+  const label=choices.find(choice=>choice.id===inherited)?.name||human(inherited);
+  const selected=id=>id===mode?' selected':'';
+  return `<label>Permissions<select name="permission"><option value=""${selected('')}>${esc((current?'Current · ':'App default · ')+label)}</option>${choices.map(c=>`<option value="${esc(c.id)}"${selected(c.id)}>${esc(c.name)}</option>`).join('')}</select></label>`;
+}
 function scheduleForm() {
   const current=state.data.connection,apps=current.choices.filter(c=>c.available&&nativeConnection(c.id));
   const draft=state.scheduleDraft??={name:'',description:'',when:'',app:'',model:current.model||'',effort:current.effort||''};
   if(!apps.some(c=>c.id===draft.app))draft.app=apps.find(c=>c.id===current.selected)?.id||apps[0]?.id||'';
-  return `<details id="schedule-add" class="schedule-add" ${state.scheduleAdding?'open':''}><summary class="secondary compact add-button">Add scheduled task</summary><form class="form-grid" id="schedule-form">${draft.collection_id?`<input type="hidden" name="collection_id" value="${esc(draft.collection_id)}"><p class="small-note">Save results to ${esc(draft.collection_name)}</p>`:''}<div class="schedule-basics"><label>Task name<input name="name" required maxlength="200" value="${esc(draft.name)}" placeholder="Weekly competitor check"></label></div>${scheduleWhenFields(draft)}<label>What should it do?<textarea name="description" required rows="2" maxlength="20000" placeholder="Check competitor pricing and summarize meaningful changes.">${esc(draft.description)}</textarea></label><label>Business goal<select name="goal_id"><option value="">No business goal</option>${workspaceGoalRecords().map(g=>`<option value="${esc(g.ref)}" ${g.ref===draft.goal_id?'selected':''}>${esc(g.title)}</option>`).join('')}</select></label><label>Assistant<select name="assistant_id" id="schedule-assistant"><option value="">Unassigned</option>${(state.assistantProfiles||[]).map(p=>`<option value="${esc(p.id)}" ${p.id===draft.assistant_id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>${!apps.length?'<p>Connect an AI app to run this task. <button type="button" class="text-button" data-action="connect">Connect AI</button></p>':''}<div class="schedule-run-with" ${apps.length?'':'hidden'}><label>AI app<select name="app" id="schedule-app" required>${apps.map(c=>`<option value="${esc(c.id)}" ${c.id===draft.app?'selected':''}>${esc(c.name)}</option>`).join('')||'<option value="">Connect an AI app first</option>'}</select></label><label>Model<select name="model" id="schedule-model" required disabled><option>Finding models…</option></select></label><label id="schedule-effort-label" hidden>Effort<select name="effort" id="schedule-effort"></select></label></div><p id="schedule-create-status" class="small-note" role="status"></p><div class="inline-actions"><button class="primary" id="create-schedule" data-busy="Setting up the task…" disabled ${apps.length?'':'hidden'}>Create task →</button><button type="button" class="text-button" id="schedule-retry-models" hidden>Try again</button></div></form></details>`;
+  return `<details id="schedule-add" class="schedule-add" ${state.scheduleAdding?'open':''}><summary class="secondary compact add-button">Add scheduled task</summary><form class="form-grid" id="schedule-form">${draft.collection_id?`<input type="hidden" name="collection_id" value="${esc(draft.collection_id)}"><p class="small-note">Save results to ${esc(draft.collection_name)}</p>`:''}<div class="schedule-basics"><label>Task name<input name="name" required maxlength="200" value="${esc(draft.name)}" placeholder="Weekly competitor check"></label></div>${scheduleWhenFields(draft)}<label>What should it do?<textarea name="description" required rows="2" maxlength="20000" placeholder="Check competitor pricing and summarize meaningful changes.">${esc(draft.description)}</textarea></label><label>Business goal<select name="goal_id"><option value="">No business goal</option>${workspaceGoalRecords().map(g=>`<option value="${esc(g.ref)}" ${g.ref===draft.goal_id?'selected':''}>${esc(g.title)}</option>`).join('')}</select></label><label>Assistant<select name="assistant_id" id="schedule-assistant"><option value="">Unassigned</option>${(state.assistantProfiles||[]).map(p=>`<option value="${esc(p.id)}" ${p.id===draft.assistant_id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>${!apps.length?'<p>Connect an AI app to run this task. <button type="button" class="text-button" data-action="connect">Connect AI</button></p>':''}<div class="schedule-run-with" ${apps.length?'':'hidden'}><label>AI app<select name="app" id="schedule-app" required>${apps.map(c=>`<option value="${esc(c.id)}" ${c.id===draft.app?'selected':''}>${esc(c.name)}</option>`).join('')||'<option value="">Connect an AI app first</option>'}</select></label><label>Model<select name="model" id="schedule-model" required disabled><option>Finding models…</option></select></label><label id="schedule-effort-label" hidden>Effort<select name="effort" id="schedule-effort"></select></label></div><div id="schedule-permissions">${schedulePermissionField(draft.app,draft.permission)}</div><p id="schedule-create-status" class="small-note" role="status"></p><div class="inline-actions"><button class="primary" id="create-schedule" data-busy="Setting up the task…" disabled ${apps.length?'':'hidden'}>Create task →</button><button type="button" class="text-button" id="schedule-retry-models" hidden>Try again</button></div></form></details>`;
 }
 async function loadScheduleModels(refresh=false) {
   const app=$('#schedule-app')?.value;if(!app)return;
@@ -1748,6 +1756,8 @@ function taskSummary(task) {
 /* How a scheduled task is doing, in plain words: the first thing to know about repeating work. */
 function scheduleHealth(task,info){
   const last=String(task.last_status||'').toLowerCase();
+  if(task.status==='unavailable')return ['waiting','Scheduler status unavailable'];
+  if(task.status==='missing')return ['attention','Missing from scheduler'];
   if(info.paused)return ['paused','Paused'];
   if(['error','failed','failure','delivery_failed','interrupted','blocked_config'].includes(last))return ['attention',last==='blocked_config'?'Needs setup':'Needs attention'];
   if(last==='ok'||Number.isFinite(scheduleTimestamp(task.last_run)))return ['ok','Running fine'];
@@ -1918,7 +1928,7 @@ function updateTaskTiming() {
 async function scheduleDetails(id) {
   const task=state.schedules.items.find(t=>t.id===id);if(!task)return;
   state.editingTask=task;
-  details(task.name,`${taskSummary(task)}${scheduleOperationMarkup()}${task.runtime?`<p class="small-note">${esc(task.runtime)}</p>`:''}<details class="task-options"><summary>Task settings</summary><form id="task-edit-form" class="form-grid"><label>AI app<select name="app">${state.data.connection.choices.filter(c=>c.available||c.id===task.owner).map(c=>`<option value="${esc(c.id)}" ${c.id===task.owner?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label><label>Task name<input name="name" value="${esc(task.name)}" maxlength="200" required></label><label>Instructions<textarea name="description" rows="3" maxlength="20000" ${task.description?'':'placeholder="Describe what this task should do"'}>${esc(task.description||'')}</textarea></label>${taskTiming(task)}<label>Model<select name="model" id="task-model"><option value="">App default</option>${task.model?`<option value="${esc(task.provider?task.provider+':'+task.model:task.model)}" selected>${esc(task.model)}</option>`:''}</select><small class="muted" id="task-model-note"></small></label><div class="inline-actions"><button class="primary">${task.editable?'Save changes':'Ask AI to adjust'}</button>${task.editable?`<button type="button" class="secondary" data-task-status="${task.status==='paused'?'resume':'pause'}">${task.status==='paused'?'Resume':'Pause'}</button><button type="button" class="text-button" data-task-remove>Delete task</button>`:''}</div><p class="small-note" id="task-edit-note">${task.editable?'Changes are saved in your AI app.':'Your AI confirms schedule changes in the app.'}</p></form></details>`,'context',null,'task:'+task.id);
+  details(task.name,`${taskSummary(task)}${scheduleOperationMarkup()}${task.runtime?`<p class="small-note">${esc(task.runtime)}</p>`:''}<details class="task-options"><summary>Task settings</summary><form id="task-edit-form" class="form-grid"><label>AI app<select name="app">${state.data.connection.choices.filter(c=>c.available||c.id===task.owner).map(c=>`<option value="${esc(c.id)}" ${c.id===task.owner?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label><label>Task name<input name="name" value="${esc(task.name)}" maxlength="200" required></label><label>Instructions<textarea name="description" rows="3" maxlength="20000" ${task.description?'':'placeholder="Describe what this task should do"'}>${esc(task.description||'')}</textarea></label>${taskTiming(task)}<label>Model<select name="model" id="task-model"><option value="">App default</option>${task.model?`<option value="${esc(task.provider?task.provider+':'+task.model:task.model)}" selected>${esc(task.model)}</option>`:''}</select><small class="muted" id="task-model-note"></small></label>${task.scheduler==='computer'?schedulePermissionField(task.owner,'',task.permission||'native'):''}<div class="inline-actions"><button class="primary">${task.editable?'Save changes':'Ask AI to adjust'}</button>${task.editable?`<button type="button" class="secondary" data-task-status="${task.status==='paused'?'resume':'pause'}">${task.status==='paused'?'Resume':'Pause'}</button><button type="button" class="text-button" data-task-remove>Delete task</button>`:''}</div><p class="small-note" id="task-edit-note">${task.editable?'Changes are saved in your AI app.':'Your AI confirms schedule changes in the app.'}</p></form></details>`,'context',null,'task:'+task.id);
   $('#detail-content .task-options').insertAdjacentHTML('beforebegin',`<form id="task-request-form" class="form-grid"><label>What would you like to change?<input name="request" required maxlength="2000" placeholder="Move this to Monday mornings"></label><button class="primary">Ask AI →</button></form>`);
   renderScheduleOperation();
   window.auraWork?.history(task,$('#detail-content [data-task-history]'));
@@ -2823,7 +2833,7 @@ async function previewWorkspace(path) {
 function newWorkspaceLocation(home) {
   return `<input id="new-workspace-parent" name="parent" type="hidden" value="${esc(home)}"><p class="small-note storage-path">Save in <span id="new-workspace-location">${esc(home)}</span></p><button type="button" class="text-button" data-storage-browse="new-workspace-parent">Choose another location…</button>`;
 }
-async function addWorkspace(focusNew=false) {
+async function addWorkspace(focusNew=false,opening=false) {
   $('#more-dialog').close();
   const r=await api('/api/workspaces'),here=r.items.find(w=>w.path===r.current),found=r.items.filter(w=>w.kind==='workspace'&&w.path!==r.current),missing=r.items.filter(w=>w.kind==='missing');
   state.otherWorkspaces=r.items.filter(w=>w.kind==='workspace');
@@ -2832,13 +2842,14 @@ async function addWorkspace(focusNew=false) {
   const forget=w=>`<button type="button" class="text-button workspace-forget" data-forget-workspace="${esc(w.path)}" aria-label="Remove ${esc(w.name)} from this list" title="Takes it off this list. The folder stays where it is.">Remove</button>`;
   const listed=w=>`<div class="workspace-row">${row(w)}${forget(w)}</div>`;
   const current=state.business?`<div class="row workspace-current" aria-current="true"><span class="row-text"><span class="row-title">${esc(state.data.businesses.find(b=>b.id===state.business)?.name||here?.name||'This workspace')}</span><span class="row-meta">Open now</span></span><span aria-hidden="true">✓</span></div>`:'';
-  details('Your workspaces',`<form id="create-workspace-form" class="form-grid workspace-new"><label>New workspace<input name="name" required maxlength="160" autocomplete="organization" placeholder="Name it, for example Corner Cafe"></label>${newWorkspaceLocation(r.default_home)}<button class="primary">Create workspace →</button></form>
+  const openForm=`<form id="open-workspace-form" class="form-grid"><label>Open a workspace from a folder<input id="open-workspace-path" name="path" required placeholder="Paste its location"></label><div class="workspace-open-actions"><button type="button" class="secondary" data-storage-browse="open-workspace-path">Browse for a folder…</button><button class="secondary">Preview →</button></div></form>`;
+  details(opening?'Open a workspace':'Your workspaces',`${opening?openForm:`<form id="create-workspace-form" class="form-grid workspace-new"><label>New workspace<input name="name" required maxlength="160" autocomplete="organization" placeholder="Name it, for example Corner Cafe"></label>${newWorkspaceLocation(r.default_home)}<button class="primary">Create workspace →</button></form>`}
     <section class="workspace-open"><h3>Switch to</h3><div class="card workspace-candidates">${current}${mine.map(listed).join('')}</div>${mine.length?'':'<p class="small-note">Workspaces you make or open appear here.</p>'}
     ${examples.length?`<details class="workspace-examples"><summary>Examples (${examples.length})</summary><div class="card workspace-candidates">${examples.map(listed).join('')}</div></details>`:''}
     ${r.items.filter(w=>w.kind==='attention').map(w=>`<div class="connection-guide"><strong>${esc(w.name)} · Needs attention</strong><p>${esc(w.note)}</p><button class="text-button" data-organization-help="${esc(w.path)}">Ask your AI to help →</button></div>`).join('')}
     ${missing.length?`<details class="workspace-missing"><summary>Can’t find ${missing.length===1?'one workspace':missing.length+' workspaces'}</summary><p class="small-note">Their folders were moved, renamed or are on a drive that isn’t connected.</p>${missing.map(w=>`<p>${esc(w.name)} <button class="text-button" data-find-workspace="${esc(w.path)}">Find folder…</button> · ${forget(w)}</p>`).join('')}</details>`:''}</section>
     <details class="workspace-more"><summary>More</summary>
-      <form id="open-workspace-form" class="form-grid"><label>Open a workspace from a folder<input id="open-workspace-path" name="path" required placeholder="Paste its location"></label><div class="workspace-open-actions"><button type="button" class="secondary" data-storage-browse="open-workspace-path">Browse…</button><button class="secondary">Preview →</button></div></form>${r.notes.length?'<p class="small-note">Some folders could not be checked. Choose a folder to look further.</p>':''}
+      ${opening?'':openForm}${r.notes.length?'<p class="small-note">Some folders could not be checked. Choose a folder to look further.</p>':''}
       ${state.business?`<details class="workspace-open"><summary>Move this workspace</summary><p>Copy and verify your saved work, then use the new folder. The original stays in place.</p><form id="relocate-workspace-form" class="form-grid"><label>New workspace folder<input id="relocate-workspace-path" name="path" required value="${esc(r.default_home+'/'+(state.data.businesses.find(b=>b.id===state.business)?.id||'my-workspace'))}"></label><button type="button" class="text-button" data-storage-browse="relocate-workspace-path">Choose folder…</button><button class="secondary">Copy & use this folder →</button></form><div id="relocate-progress" role="status"></div></details>`:''}
       <div class="organization-actions"><button class="text-button" id="organize-work">Bring existing work together</button><button class="text-button" id="aura-recovery">AURA Recovery</button></div>
     </details>`);
@@ -3454,7 +3465,8 @@ document.addEventListener('click',event=>attempt(async()=>{
     if(button.dataset.recoveryAction==='remove'&&!(await askConfirm('Permanently remove this unchanged recovery copy? Your consolidated workspace will remain in place.',{action:'Remove',danger:true})))return;
     button.disabled=true;try{await api('/api/recovery/update',{id:button.dataset.recoveryId,action:button.dataset.recoveryAction});await auraRecovery();}finally{button.disabled=false;}
   }
-  if(['workspace-manager','open-existing-start'].includes(button.id))await addWorkspace();
+  if(button.id==='workspace-manager')await addWorkspace();
+  if(button.id==='open-existing-start')await addWorkspace(false,true);
   if(button.id==='workspace-backups')await workspaceStorage();
   if(button.id==='workspace-reading')await workspaceReading();
   if(button.id==='usage-open'||button.id==='usage-sidebar')await openUsage();
@@ -3478,7 +3490,7 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(button.dataset.usageLinksRetry){await loadUsageLinks();}
   if(button.dataset.usageUnlink){await api('/api/usage/link',{business:state.business,source:button.dataset.usageUnlink,target:''});await loadUsageLinks();}
   if(button.dataset.openWorkspace)await openStoredWorkspace(button.dataset.openWorkspace);
-  if(button.dataset.storageBrowse){const r=await api('/api/locations/browse',{kind:button.dataset.kind||'folder'});if(r.path){$('#'+button.dataset.storageBrowse).value=r.path;if(button.dataset.storageBrowse==='new-workspace-parent')$('#new-workspace-location').textContent=r.path;}}
+  if(button.dataset.storageBrowse){const r=await api('/api/locations/browse',{kind:button.dataset.kind||'folder'});if(r.path){const input=$('#'+button.dataset.storageBrowse);if(!input||!button.isConnected)return;input.value=r.path;if(input.id==='open-workspace-path')await previewWorkspace(r.path);if(button.dataset.storageBrowse==='new-workspace-parent')$('#new-workspace-location').textContent=r.path;}}
   if(button.dataset.copyPath){await navigator.clipboard.writeText(button.dataset.copyPath);button.textContent='Copied';}
   if(button.id==='retry-request'){if(window.auraCompose){if(state.chatMeta?.goal_id)window.auraCompose.prepareContinuation();else{const index=state.chat.findLastIndex(m=>m.role==='user');if(index>=0)await window.auraCompose.reuse(index);}}else{const last=[...state.chat].reverse().find(m=>m.role==='user');if(last){$('#request').value=last.text;$('#request').focus();}}}
   if(button.id==='fix-request-connection'){openConnection(true);state.setupStep='connect';renderConnection();await checkConnections(false);}
@@ -3545,6 +3557,7 @@ document.addEventListener('submit',event=>{
       if(form.getAttribute('id')==='task-edit-form'){
         const task=state.editingTask,app=data.get('app'),moving=app!==task.owner;
         const changes={id:task.id,app,action:moving?'move':'edit'};
+        if(data.get('permission'))changes.permission=data.get('permission');
         for(const key of ['name','description','schedule','model']){
           const original=key==='schedule'?(task.schedule_raw||task.schedule):key==='model'?(task.provider&&task.model?task.provider+':'+task.model:task.model):task[key];
           if(data.has(key)&&(moving||data.get(key)!==(original||'')))changes[key]=data.get(key);
@@ -3593,7 +3606,7 @@ document.addEventListener('change',event=>{
   if(field.closest('#schedule-form'))attempt(async()=>{
     state.scheduleDraft[field.name]=field.value;
     if(field.id==='schedule-every'){delete state.scheduleDraft.day;$('#schedule-form .schedule-when').outerHTML=scheduleWhenFields(state.scheduleDraft);}
-    if(field.id==='schedule-app'){state.scheduleModels=null;state.scheduleDraft.model='';state.scheduleDraft.effort='';await loadScheduleModels();}
+    if(field.id==='schedule-app'){state.scheduleModels=null;state.scheduleDraft.model='';state.scheduleDraft.effort='';state.scheduleDraft.permission='';$('#schedule-permissions').innerHTML=schedulePermissionField(field.value);await loadScheduleModels();}
     if(field.id==='schedule-model')await loadScheduleEfforts();
   });
 });
@@ -4067,12 +4080,14 @@ async function showArchivedItems(filter='all',query=''){
     }
   });paint();
 }
+const fileTitle=file=>file.saved_title||file.name;
+const fileSearchText=file=>[fileTitle(file),file.name,file.path,file.location_name||''].join(' ');
 function indexShellSearch(source){
   const fileRefs=new Set(source.files.flatMap(f=>[f.asset_id,...(/^(asset|asset-dir)\//.test(f.path)?[f.path.split('/')[1]]:[])].filter(Boolean)));
   const items=[
     ...source.chats.filter(c=>!c.archived&&!c.deleted_at&&!['deleted','trashed'].includes(c.status)).map(c=>({at:c.updated||c.created,type:'chats',label:'Chat',title:c.title,description:(c.summary||c.latest_request||c.description)?chatDescription(c):'',match:c.title+' '+((c.summary||c.latest_request||c.description)?chatDescription(c):''),attr:'data-chat',id:c.id})),
-    ...source.files.filter(usefulFile).map(f=>({favoriteKeys:fileFavoriteKeys(f.path),at:f.modified,type:'files',label:'File',title:f.name,description:f.location_name||(!f.path.startsWith('asset/')?f.path:''),match:f.name+' '+f.path,attr:'data-search-file',id:f.path})),
-    ...source.records.filter(r=>!searchHidden(r.data)&&(r.type!=='Asset'||!fileRefs.has(r.ref))).map(r=>({at:r.data.updated_at||r.data.created_at,type:'records',label:'Knowledge',title:r.title,description:shareType(r.type||r.ref.split('/')[0]),match:r.title+' '+JSON.stringify(r.data),attr:'data-search-record',id:r.ref})),
+    ...source.files.filter(usefulFile).map(f=>({favoriteKeys:fileFavoriteKeys(f.path),at:f.modified,type:'files',label:'File',title:fileTitle(f),description:f.saved_title&&f.saved_title!==f.name?f.name:f.location_name||(!f.path.startsWith('asset/')?f.path:''),match:fileSearchText(f),attr:'data-search-file',id:f.path})),
+    ...source.records.filter(r=>!searchHidden(r.data)&&(r.type!=='Asset'||!fileRefs.has(r.ref))).map(r=>({at:r.data.updated_at||r.data.created_at,type:'records',label:'Knowledge',title:r.title,description:[shareType(r.type||r.ref.split('/')[0]),r.type==='Insight'?({candidate:'Unverified',supported:'Supported',contradicted:'Challenged',stale:'Needs review',superseded:'Superseded'})[r.data.status]:null].filter(Boolean).join(' · '),match:r.title+' '+JSON.stringify(r.data),attr:'data-search-record',id:r.ref})),
     ...source.library.filter(libraryGuidance).map(i=>({favoriteKeys:[i.key,...(i.aliases||[])],at:i.updated_at,type:'library',label:'Library',title:i.title||i.name||i.id,description:[i.subtype||i.kind,(i.apps||[]).map(appName).join(', ')].filter(Boolean).join(' · '),attr:'data-search-library',id:i.key||i.id}))
   ];
   return items.map(i=>({...i,at:searchTimestamp(i.at),match:String(i.match||'').toLowerCase(),titleLower:String(i.title).toLowerCase()})).sort((a,b)=>b.at-a.at||a.titleLower.localeCompare(b.titleLower));
@@ -4090,7 +4105,7 @@ function paintShellSearch(){
   if(q)matches.sort((a,b)=>rank(a)-rank(b)||b.at-a.at||a.type.localeCompare(b.type)||(a.type==='library'?libraryHits.get(a.id)-libraryHits.get(b.id):0)||a.titleLower.localeCompare(b.titleLower));
   const filtered=matches.filter(i=>shellSearchFilter==='all'||i.type===shellSearchFilter);
   $('#shell-search-filters').innerHTML=Object.entries(shellSearchTypes).map(([type,label])=>`<button type="button" data-search-filter="${type}" aria-pressed="${type===shellSearchFilter}">${label}<span>${type==='all'?matches.length:(browsing&&type==='library'?items:matches).filter(i=>i.type===type).length}</span></button>`).join('')+`<button type="button" data-search-favorites aria-label="Show favorites only" aria-pressed="${shellSearchFavorites}">★ Favorites</button>`;
-  $('#shell-search-results').innerHTML=filtered.slice(0,shellSearchLimit).map(i=>`<li><button class="search-result" ${i.attr}="${esc(i.id)}"><span class="search-result-copy"><strong>${esc(i.title)}</strong>${i.description?`<small>${esc(i.description)}</small>`:''}</span><span class="search-result-meta"><span class="search-result-type">${i.label}</span>${i.at?`<time datetime="${new Date(i.at*1000).toISOString()}" title="${esc(new Date(i.at*1000).toLocaleString())}">${esc(searchDate(i.at))}</time>`:''}</span></button></li>`).join('')||`<li>${empty(q?'No matching '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+'.':'No '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+' here yet.',q?'Try another word or choose a different filter.':'')}</li>`;
+  $('#shell-search-results').innerHTML=filtered.slice(0,shellSearchLimit).map(i=>`<li><button class="search-result" ${i.attr}="${esc(i.id)}"><span class="search-result-copy"><strong>${esc(i.title)}</strong>${i.description?`<small>${esc(i.description)}</small>`:''}</span><span class="search-result-meta"><span class="search-result-type">${i.label}</span>${i.at?`<time datetime="${new Date(i.at*1000).toISOString()}" title="${esc(new Date(i.at*1000).toLocaleString())}">${esc(searchDate(i.at))}</time>`:''}</span></button></li>`).join('')||`<li>${empty(q?'No matching '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+'.':'No '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+' here yet.',q?'Try another word or choose a different filter.':'')}${['all','files'].includes(shellSearchFilter)?'<button type="button" class="text-button" id="search-browse-files">Browse for a file or folder…</button>':''}</li>`;
   if(typeof paintShellCommands==='function')paintShellCommands(q);
   const shown=Math.min(filtered.length,shellSearchLimit);
   $('#shell-search-more').hidden=shown===filtered.length;$('#shell-search-more').textContent='Show more results';
@@ -4115,6 +4130,7 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(b.id==='add-native-chat')await addNativeChat();if(b.id==='profile-open')openAnchoredSurface($('#more-dialog'),b,{width:330});if(b.id==='personalize-menu')await personalize();if(b.id==='account-settings')await accountProfile();if(b.id==='support-report')await supportReport();
   if(b.id==='reconnect-chat-workspace'){const scope=chatScope();b.disabled=true;try{const r=await api('/api/chats/reconnect',{business:state.business,id:state.chatMeta.id});if(scope!==chatScope())return;state.chatMeta=r.chat;rememberChatDraft();chatControls();await renderShell();}finally{if(b.isConnected)b.disabled=false;}}
   if(b.id==='search-open')await openShellSearch();
+  if(b.id==='search-browse-files'){$('#search-dialog').close();addLocation();}
   if(b.id==='sidebar-more-chats'){state.chatLimit=(state.chatLimit||20)+30;await renderShell();}
   if(b.dataset.shellAction==='sharing'){await openSharing();closeMobileSidebar();}
   if(b.id==='background-work'){

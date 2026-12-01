@@ -264,9 +264,12 @@ def handler_for(app):
                         if route=='/api/collection-view':result=workspace_views.rows(bid,query.get('id'),query.get('view','current'),query.get('q',''))
                         elif route=='/api/world':
                             import workspace_world
-                            result=workspace_world.world(bid,app=owner)
-                            # The page already has this world: say so instead of sending it again.
-                            if query.get('known')==result['revision']:result={'unchanged':True,'revision':result['revision']}
+                            if 'tasks' in query:
+                                result={'tasks':workspace_world.task_status(bid,set(query['tasks'].split(',')[:60]))}
+                            else:
+                                result=workspace_world.world(bid,app=owner)
+                                # The page already has this world: say so instead of sending it again.
+                                if query.get('known')==result['revision']:result={'unchanged':True,'revision':result['revision']}
                         elif route=='/api/running':result=workspace_views.running(owner,bid,query.get('project',''),query.get('goal',''),query.get('collection',''))
                         else:result=workspace_views.progress(bid,query.get('goal'))
                     self.send(200,result)
@@ -332,7 +335,7 @@ def handler_for(app):
                     chat=next((c for c in app.preferences['chats'] if c['id']==query.get('chat_id') and c['business_id']==bid),None)
                     if query.get('chat_id') and not chat:raise ValueError('Choose a chat in this business.')
                     if chat:kind=chat['agent']
-                    default=app.preferences.get('harness_permissions',{}).get(kind,'native')
+                    default=workspace_permissions.app_default(app.preferences,kind)
                     job=app.chat_job(bid,chat['id']) if chat else None
                     self.send(200,{**workspace_permissions.describe(kind,chat.get('permission_mode',default) if chat else default,app.permission_modes(kind,chat)),'default':default,'override':chat.get('permission_mode','') if chat else '', 'last_effective':(job or {}).get('permission_effective')})
                 elif route == '/api/documents':

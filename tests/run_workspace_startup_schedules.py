@@ -229,13 +229,47 @@ def main():
                 with patch.object(computer,'_place',side_effect=placed.append),patch.object(computer,'_win_status',return_value=None), \
                      patch.object(computer,'_call',return_value=''),patch.object(computer,'_cron_lines',return_value=[]),patch.object(computer,'_mac_unload'):
                     made=computer.create(bid,'claude','Weekly digest','weekly mon 9:00','Summarise the week.',model='haiku')
-                    assert made['permission']=='bypassPermissions' and placed[-1]['when']=={'every':'weekly','day':'mon','time':'09:00'},'unattended: no approval stops'
+                    assert made['permission']=='native' and placed[-1]['when']=={'every':'weekly','day':'mon','time':'09:00'},'new tasks use the host settings by default'
+                    from _common import write_json_atomic
+                    write_json_atomic(startup.workspace_settings_path(workspace),{'harness_permissions':{'claude':'bypassPermissions'}})
+                    inherited=computer.create(bid,'claude','Inherited mode','daily 09:00','Check notes.')
+                    assert inherited['permission']=='bypassPermissions'
+                    computer.change(inherited['id'],'edit',{'permission':'acceptEdits'})
+                    assert computer.load(inherited['id'])['permission']=='acceptEdits','a task can override its app default'
+                    computer.change(inherited['id'],'remove')
+                    app.preferences.setdefault('harness_permissions',{})['claude']='bypassPermissions'
+                    with patch.object(view,'installed_agents',return_value=[choice,{'id':'claude','name':'Claude Code','argv':['claude']}]):
+                        post_task(dict(payload,app='claude',name='From the browser',when='daily 08:30',permission='acceptEdits'))
+                    from_browser=next(t for t in computer.definitions() if t['name']=='From the browser')
+                    assert from_browser['permission']=='acceptEdits','the schedule form passes the explicit native mode'
+                    computer.change(from_browser['id'],'remove')
+                    import workspace_codex
+                    codex_fixture={'id':'codex','name':'Codex','argv':['codex','exec','-']}
+                    with patch.object(view,'installed_agents',return_value=[codex_fixture]), \
+                         patch.object(workspace_codex,'run',return_value={'reply':'Test run'}) as execute:
+                        for mode,sandbox in [('native',None),('full','danger-full-access')]:
+                            fixture=computer.create(bid,'codex','Native permission check','daily 10:00','Check notes.',permission=mode)
+                            computer.run(fixture['id'])
+                            argv=execute.call_args.args[0]
+                            assert ('--sandbox' not in argv) if sandbox is None else argv[argv.index('--sandbox')+1]==sandbox
+                            computer.change(fixture['id'],'remove')
                     try:computer.create(bid,'claude','Bad','every monday morning','x');raise AssertionError('expected the timing format')
                     except ValueError as error:assert 'weekly mon 09:00' in str(error)
                     row=next(t for t in schedules.inventory()['items'] if t.get('scheduler')=='computer')
                     assert row['schedule']=='weekly mon 09:00' and row['schedule_raw']=='FREQ=WEEKLY;BYHOUR=9;BYMINUTE=0;BYDAY=MO' and row['editable']
                     post_task({'id':row['id'],'action':'pause'});assert app.schedule_job['status']=='complete' and computer.load(made['id'])['paused']
                     post_task({'id':row['id'],'action':'edit','schedule':'daily 07:30'});assert computer.load(made['id'])['when']=={'every':'daily','time':'07:30'}
+                    before=computer.load(made['id'])
+                    with patch.object(computer,'_place',side_effect=[ValueError('Scheduler rejected the change'),None]) as scheduling:
+                        try:computer.change(made['id'],'edit',{'when':'daily 13:15'})
+                        except ValueError as error:assert 'rejected' in str(error)
+                        else:raise AssertionError('A rejected change was reported as saved')
+                    assert computer.load(made['id'])==before and scheduling.call_args.args[0]['when']==before['when']
+                    with patch.object(computer,'_place',side_effect=ValueError('Scheduler unavailable')):
+                        try:computer.change(made['id'],'edit',{'when':'daily 13:15'})
+                        except ValueError as error:assert 'could not be confirmed' in str(error)
+                        else:raise AssertionError('An uncertain change was reported as saved')
+                    assert computer.load(made['id'])==before
                     # Where its results go is part of its own instructions, changed here; a change in words is a chat with its app.
                     post_task({'id':row['id'],'app':'claude','action':'edit','collection_id':destination['id']})
                     assert '[Aura results]' in computer.load(made['id'])['prompt'] and projects.binding(bid,'task',row['id'])['collection_id']==destination['id']

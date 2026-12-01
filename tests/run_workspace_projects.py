@@ -39,6 +39,24 @@ def main():
         saved=remember(bid,{'objects':[{'object_type':'Asset','content':{'asset_type':'document','business_role':'Funding brief','version':'1','status':'active','location_reference':output.relative_to(root).as_posix()}}]})
         obj=object_index(bid)[saved['objects'][0]['id']][0];assert ident in obj['extensions']['businessos']['work']['project_refs']
         assert projects.resources(app,bid,ident)['items'][0]['id']==obj['id']
+        begun=datetime.now(timezone.utc).timestamp()
+        writing_chat='receiptchat12345'
+        other_chat='otherchat1234567'
+        projects.bind(bid,'chat',writing_chat,[ident])
+        producer=json.loads(os.environ['AURA_PRODUCER'])
+        with patch.dict(os.environ,AURA_PRODUCER=json.dumps({**producer,'id':writing_chat})):
+            remember(bid,{'objects':[{'object_ref':obj['id'],'content':{'version':'1.1'}}]})
+        unrelated=output.with_name('from-another-editor.txt')
+        unrelated.write_text('Nearby work with a recent timestamp.')
+        assert [f['name'] for f in app.saved_outputs(bid,writing_chat,begun)]==[output.name]
+        assert not app.saved_outputs(bid,other_chat,begun),'a fresh neighboring file belongs to neither chat'
+        assert any(f['name']==unrelated.name for f in app.file_inventory(bid,{})['items']),'unattributed files remain findable'
+        matches=app.file_inventory(bid,{'q':'funding brief','limit':'20'})['items']
+        assert any(f['name']==output.name and f['saved_title']=='Funding brief' for f in matches),'saved titles find the file'
+        with patch.dict(os.environ,AURA_PRODUCER=''):
+            remember(bid,{'objects':[{'object_ref':obj['id'],'content':{'version':'1.2'}}]})
+        assert not app.saved_outputs(bid,writing_chat,begun),'a later unrelated save cannot reuse a chat attribution'
+        unrelated.unlink()
         # Automatic provenance must cooperate with older goal/file controls.
         import workspace_goals as goals
         import workspace_assistants as assistants

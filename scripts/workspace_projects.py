@@ -216,7 +216,8 @@ def note_asset_save(bid,obj):
     chat=producer.get('id') if isinstance(producer,dict) else None
     if (isinstance(chat,str) and re.fullmatch(r'[a-zA-Z0-9_-]{16}',chat)
             and producer.get('kind')=='chat' and producer_context(bid,producer)):
-        obj.setdefault('extensions',{}).setdefault('businessos',{}).setdefault('work',{})['last_saved_chat']=chat
+        work=obj.setdefault('extensions',{}).setdefault('businessos',{}).setdefault('work',{})
+        work.update(last_saved_chat=chat,last_saved_chat_at=obj['updated_at'])
     return obj
 
 
