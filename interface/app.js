@@ -325,15 +325,33 @@ async function showTaskLimit(taskId){
   })));
 }
 // Settings → Accounts & backups: one place for accounts, nicknames and what happens at a limit.
-async function showAccounts(){
+async function showAccounts(app=''){
   $('#more-dialog')?.close();
-  const data=await api('/api/accounts',{business:state.business,action:'list'}),p=data.policy;
+  const data=await api('/api/accounts',{business:state.business,action:'list',app:typeof app==='string'?app:''}),p=data.policy;
+  // What adding an account just did (Claude's sign-in is saved by AURA as soon as it appears).
+  state.claudeAddNote=data.note||null;
+  if(data.note){notice(data.note.message,!data.note.ok);if(app==='claude')state.claudeAddFailed=!data.note.ok;}
   const connected=Object.keys(state.data.connection.presets||{}),apps=(state.data.connection.choices||[]).filter(c=>connected.includes(c.id));
   const option=(value,label,current)=>`<option value="${esc(value)}" ${value===current?'selected':''}>${esc(label)}</option>`;
   const modes=current=>option('ask','Ask me',current)+option('auto','Automatically',current)+option('off','Don’t switch',current);
-  const row=a=>`<div class="glance-row account-row"><span><strong>${esc(a.nickname)}</strong>${a.active?' <span class="row-meta">· in use</span>':''}<br><small class="row-meta">${esc([a.email,a.plan&&human(a.plan)].filter(Boolean).join(' · '))}</small></span><span class="inline-actions">${a.app==='codex'&&!a.active?`<button type="button" class="text-button" data-account-switch="${esc(a.id)}">Use</button>`:''}<button type="button" class="text-button" data-account-rename="${esc(a.id)}">Rename</button><button type="button" class="text-button" data-account-remove="${esc(a.id)}">Remove</button></span></div>`;
-  const claude=data.accounts.filter(a=>a.app==='claude'),codex=data.accounts.filter(a=>a.app==='codex');
-  details('Accounts & plan limits',`<p class="shell-help">Use more than one subscription. Each app signs in its own way; sign-ins stay protected on this computer.</p>
+  const day=t=>new Date(t*1000).toLocaleDateString([],{month:'short',day:'numeric',year:'numeric'});
+  const row=a=>`<div class="glance-row account-row"><span><strong>${esc(a.nickname)}</strong><br><small class="row-meta">${esc([a.active&&'In use',a.app==='claude'&&a.id===data.claude_default&&'Default',a.email!==a.nickname&&a.email,a.plan&&human(a.plan),a.renew&&a.expires_at&&'Sign-in ends '+day(a.expires_at)].filter(Boolean).join(' · '))}</small></span><span class="inline-actions">${a.renew?`<button type="button" class="text-button" data-terminal-run="claude-add-account">Sign in again</button>`:''}${a.app==='codex'&&!a.active?`<button type="button" class="text-button" data-account-switch="${esc(a.id)}">Use</button>`:''}${a.app==='claude'&&a.id!==data.claude_default?`<button type="button" class="text-button" data-claude-default="${esc(a.id)}">Use</button>`:''}<button type="button" class="text-button" data-account-rename="${esc(a.id)}">Rename</button><button type="button" class="text-button" data-account-remove="${esc(a.id)}">Remove</button></span></div>`;
+  // Every app adds an account the same way: one button that runs the app's own sign-in, and AURA keeps the result.
+  // Where the app keeps its accounts itself, the line says so; Antigravity uses one account at a time.
+  const installed=new Set((state.data.connection.choices||[]).filter(c=>c.available).map(c=>c.id));
+  const add=(attr,label='Add account')=>`<div class="inline-actions"><button type="button" class="secondary" ${attr}>${label}</button></div>`;
+  const section=(kind,body)=>installed.has(kind)?`<section class="accounts-section"><h3>${esc(limitAppName(kind))}</h3>${body}</section>`:'';
+  const saved=kind=>data.accounts.filter(a=>a.app===kind).map(row).join('');
+  const failed=state.claudeAddFailed?`<form id="claude-account-form" class="form-grid"><label>Or paste the sign-in Claude Code printed<input name="token" type="password" autocomplete="off" required></label><button class="secondary">Add</button></form>`:'';
+  const appSections=[
+    // Claude Code's own sign-in is an account too: the one chats use unless they pick a saved one.
+    section('claude',(data.claude_own?`<div class="glance-row account-row"><span><strong>${esc(data.claude_own.signed_in?data.claude_own.email||'Claude Code sign-in':'Not signed in')}</strong><br><small class="row-meta">${esc(['Claude Code’s own sign-in',!data.claude_default&&'Default',data.claude_own.plan&&human(data.claude_own.plan)].filter(Boolean).join(' · '))}</small></span>${!data.claude_own.signed_in?'<span class="inline-actions"><button type="button" class="text-button" data-terminal-run="claude-login">Sign in</button></span>':data.claude_default?'<span class="inline-actions"><button type="button" class="text-button" data-claude-default="">Use</button></span>':''}</div>`:'')+(saved('claude')?saved('claude')+'<p class="small-note">New chats use the default. Switch on a chat’s plan gauge changes just that chat.</p>':'<p class="small-note">Add another Claude account to continue on it when one reaches its limit.</p>')+add('data-terminal-run="claude-add-account"')+failed),
+    section('codex',data.codex_supported?(saved('codex')||'<p class="small-note">Add another Codex account to continue on it when one reaches its limit.</p>')+add('data-codex-login')+'<p class="small-note">Switching also switches the account in your Codex app. Your chats stay.</p>':`<p class="small-note">${esc(data.codex_reason)}</p>`),
+    section('omp',`<p class="small-note">${esc(data.native.omp)}</p>`+add('data-terminal-run="omp-login"')),
+    section('hermes',`<p class="small-note">${esc(data.native.hermes)}</p><div class="inline-actions"><button type="button" class="secondary" data-terminal-run="hermes-login-claude">Add Claude account</button><button type="button" class="secondary" data-terminal-run="hermes-login-chatgpt">Add ChatGPT account</button></div>`),
+    section('pi',`<p class="small-note">${esc(data.native.pi)}${data.pi?.installed?'':' Add account sets it up.'}</p>`+add(data.pi?.installed?'data-terminal-run="pi-add-account"':'data-pi-add')),
+    section('antigravity',`<p class="small-note">${esc(data.native.antigravity)}</p>`)].join('');
+  details('Accounts & plan limits',`<p class="shell-help">Use more than one subscription. Sign-ins stay protected on this computer.</p>
     <section class="accounts-section"><h3>When a plan limit is reached</h3>
       <label>Continue on another account or app<select data-policy="mode">${modes(p.mode)}</select></label>
       <label>Chats<select data-policy="chats">${option('','Same as above',p.chats)}${modes(p.chats)}</select></label>
@@ -342,21 +360,20 @@ async function showAccounts(){
       <label>Continue this chat when the limit resets<select data-policy="resume">${option('off','Off',p.resume)}${option('open','While AURA is open',p.resume)}${option('closed','Even when AURA is closed',p.resume)}</select></label>
       <p class="small-note">Switching to another app starts a new chat there, carrying where this chat stands and its latest exchanges. Scheduled tasks run inside each app and follow that app’s own behavior. You’re responsible for following each provider’s terms.</p>
     </section>
-    <section class="accounts-section"><h3>Claude Code</h3>${claude.map(row).join('')||'<p class="small-note">Only Claude Code’s own sign-in so far.</p>'}
-      <details><summary>Add a Claude account</summary><ol class="small-note"><li>Run <code>claude setup-token</code> <button type="button" class="text-button" data-terminal-run="claude-setup-token">Run in terminal</button> and sign in with the other account.</li><li>Paste the token it prints.</li></ol>
-      <form id="claude-account-form" class="form-grid"><label>Nickname<input name="nickname" maxlength="40" placeholder="Work"></label><label>Token<input name="token" type="password" autocomplete="off" required></label><button class="primary">Add account</button></form></details></section>
-    <section class="accounts-section"><h3>Codex</h3>${data.codex_supported?(codex.map(row).join('')||'<p class="small-note">Save the account Codex uses now, then add another.</p>')+`<div class="inline-actions"><button type="button" class="secondary" data-codex-capture>Save current account</button><button type="button" class="secondary" data-codex-login>Sign in to another account</button></div><p class="small-note">Switching also switches the account in your Codex app. Your chats stay.</p>`:`<p class="small-note">${esc(data.codex_reason)}</p>`}</section>
-    <section class="accounts-section"><h3>Other apps</h3>${Object.entries(data.native).map(([k,v])=>`<p class="small-note"><strong>${esc(limitAppName(k))}:</strong> ${esc(v)}${k==='pi'&&data.pi?(data.pi.installed?' <span class="row-meta">· Installed</span> <button type="button" class="text-button" data-terminal-run="pi-login">Open Pi to sign in</button>':' <button type="button" class="text-button" data-pi-install>Set it up</button>'):''}${k==='omp'?' <button type="button" class="text-button" data-terminal-run="omp-login">Run omp login</button>':''}</p>`).join('')}<p class="small-note">See <a href="https://github.com/deangeloscott/businessos/blob/main/docs/tools-and-services.md#several-accounts-or-subscriptions" target="_blank" rel="noopener noreferrer">several accounts ↗</a> for setup.</p></section>
+    ${appSections}
     ${data.histories?.length?`<section class="accounts-section"><h3>Your apps’ conversations</h3><p class="small-note">AURA’s backup keeps your business and saved work. Each app keeps its full conversations in its own folder; include these in your computer’s backup.</p>${data.histories.map(h=>`<p class="small-note"><strong>${esc(h.app)}:</strong> <code>${esc(h.folder)}</code></p>`).join('')}</section>`:''}`);
   const host=$('#detail');
   host.querySelectorAll('[data-policy]').forEach(select=>select.addEventListener('change',()=>attempt(async()=>{await api('/api/accounts',{business:state.business,action:'policy',changes:{[select.dataset.policy]:select.value}});notice('Saved.');await loadLimitOptions();})));
-  $('#claude-account-form')?.addEventListener('submit',event=>{event.preventDefault();attempt(async()=>{const f=new FormData(event.target);await api('/api/accounts',{business:state.business,action:'claude_add',token:f.get('token'),nickname:f.get('nickname')});notice('Claude account added.');await showAccounts();});});
-  host.querySelector('[data-pi-install]')?.addEventListener('click',()=>attempt(async()=>{if(!(await askConfirm('Install pi-multi-account, a third-party Pi extension, through Pi’s installer? Then sign in to each account with /login in Pi.',{action:'Install'})))return;notice('Installing in Pi…');await api('/api/accounts',{business:state.business,action:'pi_install'});notice('Installed. Sign in to each account with /login in Pi.');await showAccounts();}));
-  host.querySelector('[data-codex-capture]')?.addEventListener('click',()=>attempt(async()=>{await api('/api/accounts',{business:state.business,action:'codex_capture',nickname:''});await showAccounts();}));
-  host.querySelector('[data-codex-login]')?.addEventListener('click',()=>attempt(async()=>{const r=await api('/api/accounts',{business:state.business,action:'codex_login'});notice(r.note||'Sign in with the other account in your browser.');}));
+  $('#claude-account-form')?.addEventListener('submit',event=>{event.preventDefault();attempt(async()=>{const f=new FormData(event.target);await api('/api/accounts',{business:state.business,action:'claude_add',token:f.get('token')});state.claudeAddFailed=false;notice('Claude account added.');await showAccounts();});});
+  // Pi's accounts need its third-party extension: Add account sets it up (once, after asking), then opens Pi's /login.
+  host.querySelector('[data-pi-add]')?.addEventListener('click',()=>attempt(async()=>{if(!(await askConfirm('Pi keeps several accounts with pi-multi-account, a third-party extension. Install it through Pi’s installer, then sign in?',{action:'Install and sign in'})))return;notice('Installing in Pi…');await api('/api/accounts',{business:state.business,action:'pi_install'});$('#detail').close();state.terminalReturn=showAccounts;await window.auraTerminal.open({command:'pi-add-account'});notice('');}));
+  host.querySelector('[data-codex-login]')?.addEventListener('click',()=>attempt(async()=>{const r=await api('/api/accounts',{business:state.business,action:'codex_login'});notice(r.note||'Sign in with the other account in your browser.');
+    // The sign-in happens in the browser; coming back here shows the new account.
+    window.addEventListener('focus',()=>{if(panelShowing('Accounts & plan limits'))attempt(showAccounts);},{once:true});}));
+  host.querySelectorAll('[data-claude-default]').forEach(b=>b.addEventListener('click',()=>attempt(async()=>{await api('/api/accounts',{business:state.business,action:'claude_default',id:b.dataset.claudeDefault});notice('New Claude chats now use this account.');await showAccounts();})));
   host.querySelectorAll('[data-account-switch]').forEach(b=>b.addEventListener('click',()=>attempt(async()=>{await api('/api/accounts',{business:state.business,action:'codex_switch',id:b.dataset.accountSwitch});notice('Codex now uses this account.');await showAccounts();})));
   host.querySelectorAll('[data-account-rename]').forEach(b=>b.addEventListener('click',()=>attempt(async()=>{const name=prompt('Nickname');if(!name)return;await api('/api/accounts',{business:state.business,action:'rename',id:b.dataset.accountRename,nickname:name});await showAccounts();})));
-  host.querySelectorAll('[data-account-remove]').forEach(b=>b.addEventListener('click',()=>attempt(async()=>{if(!(await askConfirm('Remove this saved account from AURA?',{action:'Remove',danger:true})))return;await api('/api/accounts',{business:state.business,action:'remove',id:b.dataset.accountRemove});await showAccounts();})));
+  host.querySelectorAll('[data-account-remove]').forEach(b=>b.addEventListener('click',()=>attempt(async()=>{if(!(await askConfirm('Remove this account from AURA? Its saved sign-in is deleted from this computer.',{action:'Remove',danger:true})))return;await api('/api/accounts',{business:state.business,action:'remove',id:b.dataset.accountRemove});await showAccounts();})));
 }
 // One small gauge beside the model: this chat's app plan limit (tightest window), or its context when
 // the app reports no limits. Hover lists every window; click shows this chat's context, tokens and cost.
@@ -390,6 +407,14 @@ function paintGlance(){
   if(top&&d.limits.observed_at)lines.push('As of '+new Date(d.limits.observed_at*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}));
   button.title=lines.join('\n');button.setAttribute('aria-label',(top?'Plan usage ':'Context used ')+Math.round(pct)+'%. Show details');
   if($('#usage-pop').open)paintGlancePanel();
+}
+// Switch on the plan gauge: in a chat, the other accounts it can move to; otherwise the Accounts page.
+async function glanceSwitch(){
+  if(!state.chatMeta?.id){toggleGlance(false);return showAccounts();}
+  await loadLimitOptions();
+  const o=limitState.key===limitScope()?limitState.data:null,host=$('#usage-pop .glance-account');
+  if(!o?.accounts?.length||!host){toggleGlance(false);return showAccounts();}
+  host.innerHTML=`<span>Switch to</span><span class="inline-actions">${o.accounts.map(a=>`<button type="button" class="text-button" data-glance-use="${esc(a.id)}">${esc(a.nickname)}</button>`).join('')}</span>`;
 }
 function glanceAccount(d){
   const a=d.account||{},who=[a.nickname,a.label].filter(Boolean).join(' · ');
@@ -1755,7 +1780,7 @@ async function syncSchedules(force=false) {
   } finally {state.scheduleLoading=false;}
 }
 function startupSection(startup) {
-  return `<section class="startup-section"><h3>Startup</h3><form id="startup-form"><label class="startup-choice"><input type="checkbox" name="enabled" ${startup.enabled?'checked':''} ${startup.supported?'':'disabled'}> Start AURA when I sign in</label><p class="small-note">${startup.supported?'Keeps AURA available in the background on this computer.':'Automatic startup is unavailable on this system.'}</p>${startup.shortcut?.supported?`<label class="startup-choice"><input type="checkbox" name="shortcut" ${startup.shortcut.enabled?'checked':''}> ${esc(startup.shortcut.label)}</label><p class="small-note">Open AURA from there, without finding its folder.</p>`:''}${startup.product&&startup.product!==state.data.product?'<p class="small-note">Save to use this version at startup.</p>':startup.workspace&&startup.workspace!==state.data.workspace?'<p class="small-note">Save to use this workspace at startup.</p>':''}<div class="startup-actions"><button class="secondary" data-busy="Saving…" ${startup.supported||startup.shortcut?.supported?'':'disabled'}>Save</button><span id="startup-save-status" class="small-note" role="status"></span></div></form></section>`;
+  return `<section class="startup-section"><h3>Startup</h3><form id="startup-form"><label class="startup-choice"><input type="checkbox" name="enabled" ${startup.enabled?'checked':''} ${startup.supported?'':'disabled'}> Start AURA when I sign in</label><p class="small-note">${startup.supported?'Keeps AURA available in the background on this computer.':'Automatic startup is unavailable on this system.'}</p>${startup.shortcut?.supported?`<label class="startup-choice"><input type="checkbox" name="shortcut" ${startup.shortcut.enabled?'checked':''}> ${esc(startup.shortcut.label)}</label><p class="small-note">Open AURA from there, without finding its folder.</p>`:''}${startup.enabled&&startup.product&&startup.product!==state.data.product?'<p class="small-note">Sign-in opens another copy of AURA. <button class="text-button">Use this one</button></p>':startup.enabled&&startup.workspace&&startup.workspace!==state.data.workspace?'<p class="small-note">Sign-in opens another workspace. <button class="text-button">Use this one</button></p>':''}<p id="startup-save-status" class="small-note" role="status"></p></form></section>`;
 }
 /* Removing AURA: there is no installer, so deleting its folder is the uninstall. This takes away first what AURA set up
    on the computer outside that folder, so nothing is left running for a folder that's gone. */
@@ -1806,8 +1831,9 @@ function renderUpdates() {
   $('#update-current').textContent='Installed · '+data.current;
   $('#update-heading').textContent=release?'AURA '+release.version+' is available':data.checked_at?'You’re up to date':'AURA updates';
   $('#update-message').textContent=data.waiting_for||data.message||[!busy&&!data.pending&&complete?'Updated to AURA '+data.current+'.':!data.checked_at?'Check for the latest version.':!release?'You have the latest published version.':'',data.home_note||''].filter(Boolean).join(' ');
-  const progress=$('#update-progress'), size=$('#update-download-size'), transfer=data.progress;
-  progress.hidden=size.hidden=!transfer;
+  const progress=$('#update-progress'), size=$('#update-download-size'), transfer=data.progress, files=data.files;
+  progress.hidden=!transfer&&!files;size.hidden=!transfer;
+  if(files){progress.max=files.total;progress.value=files.done;}
   if(transfer){
     progress.max=transfer.total;progress.value=transfer.bytes;
     const mb=bytes=>(bytes/1e6).toLocaleString(undefined,{maximumFractionDigits:1});
@@ -1840,22 +1866,31 @@ async function openUpdates() {
   $('#more-dialog').close();$('#notification-dialog').close();
   await syncUpdates(true);
   const startup=await api('/api/startup');
-  details('Startup & updates',startupSection(startup)+`<section class="updates-section"><h3>Updates</h3><div id="update-panel"><div class="update-top"><span id="update-current" class="small-note"></span><button class="text-button" id="update-check">Check now</button></div><h4 id="update-heading"></h4><p id="update-message" role="status"></p><progress id="update-progress" aria-label="Update download progress" hidden></progress><p id="update-download-size" class="small-note" hidden></p><section id="update-release" hidden><ul id="update-highlights"></ul><details class="update-notes"><summary>Release notes</summary><pre id="update-notes"></pre><a id="update-release-link" target="_blank" rel="noopener noreferrer">View release ↗</a></details><p id="update-manual" class="small-note" hidden></p><div class="update-actions"><button class="primary" id="update-install" hidden>Update now</button><button class="secondary" id="update-later">Later</button><button class="text-button" id="update-skip">Skip this version</button></div></section><label class="update-policy">Updates<select id="update-policy"><option value="notify">Notify me</option><option value="auto">Update automatically when idle</option><option value="manual">Manual only</option></select></label><p class="small-note">Your workspace, connections, and custom views stay yours.</p><div class="update-bottom"><small id="update-checked"></small><button class="text-button" id="update-rollback" hidden>Use previous version</button><a href="https://github.com/deangeloscott/businessos/releases" target="_blank" rel="noopener noreferrer">Downloads ↗</a></div></div></section>`+removeSection());
+  details('Startup & updates',startupSection(startup)+`<section class="updates-section"><h3>Updates</h3><div id="update-panel"><div class="update-top"><span id="update-current" class="small-note"></span><button class="text-button" id="update-check">Check now</button></div><h4 id="update-heading"></h4><p id="update-message" role="status"></p><progress id="update-progress" aria-label="Update progress" hidden></progress><p id="update-download-size" class="small-note" hidden></p><section id="update-release" hidden><ul id="update-highlights"></ul><details class="update-notes"><summary>Release notes</summary><pre id="update-notes"></pre><a id="update-release-link" target="_blank" rel="noopener noreferrer">View release ↗</a></details><p id="update-manual" class="small-note" hidden></p><div class="update-actions"><button class="primary" id="update-install" hidden>Update now</button><button class="secondary" id="update-later">Later</button><button class="text-button" id="update-skip">Skip this version</button></div></section><label class="update-policy">Updates<select id="update-policy"><option value="notify">Notify me</option><option value="auto">Update automatically when idle</option><option value="manual">Manual only</option></select></label><p class="small-note">Your workspace, connections, and custom views stay yours.</p><div class="update-bottom"><small id="update-checked"></small><button class="text-button" id="update-rollback" hidden>Use previous version</button><a href="https://github.com/deangeloscott/businessos/releases" target="_blank" rel="noopener noreferrer">Downloads ↗</a></div></div></section>`+removeSection());
   state.updateSignature='';renderUpdates();
   state.updates=await api('/api/updates',{action:'read'});renderUpdates();renderNotifications();
+}
+// AURA can't report while it restarts, so the page says what it can see itself: the old AURA closing, the new one
+// starting, and for how long. Resolves true once the new one answers (the page then reloads into it).
+async function waitForRestart(show,tries=180) {
+  const started=Date.now();let stage='Closing AURA…';
+  for(let i=0;i<tries;i++) {
+    const seconds=Math.floor((Date.now()-started)/1000);
+    if(show)show(stage+(seconds>=3?` ${seconds} s`:'')+(seconds>=20?' · Taking longer than usual.':''));
+    try {
+      const response=await fetch('/',{cache:'no-store'}),page=await response.text();
+      const next=page.match(/name="aura-token" content="([^"]+)"/);
+      if(response.ok&&next&&next[1]!==token){if(show)show('Opening your workspace…');location.reload();return true;}
+    } catch {stage='Starting AURA…';}
+    if(i<tries-1)await new Promise(resolve=>setTimeout(resolve,500));
+  }
+  return false;
 }
 async function reconnectUpdate(restarting=true) {
   if(state.updateReconnecting)return;
   state.updateReconnecting=true;
-  if(restarting)notice('AURA is restarting. Your workspace will reopen here.');
-  for(let i=0;i<(restarting?180:1);i++) {
-    try {
-      const response=await fetch('/',{cache:'no-store'}),page=await response.text();
-      const next=page.match(/name="aura-token" content="([^"]+)"/);
-      if(response.ok&&next&&next[1]!==token){location.reload();return;}
-    } catch {}
-    await new Promise(resolve=>setTimeout(resolve,500));
-  }
+  const show=restarting?text=>{notice(text);if($('#update-message'))$('#update-message').textContent=text;}:null;
+  if(await waitForRestart(show,restarting?180:1))return;
   state.updateReconnecting=false;
   if(restarting)notice('AURA hasn’t reopened yet. Open it using your usual launcher, or check Updates again.',true);
 }
@@ -1863,18 +1898,10 @@ async function closeAura(action) {
   if(state.busy){notice('Finish or stop your current request before closing AURA.',true);return;}
   await api('/api/lifecycle',{action,business:state.business});
   state.closed=true;clearInterval(notificationTimer);clearInterval(scheduleTimer);
-  document.body.innerHTML=`<main><h1>${action==='restart'?'Restarting AURA…':'AURA is closed'}</h1><p>${action==='restart'?'Your workspace will reopen here in a moment.':'Your files are saved. Open AURA again whenever you’re ready.'}</p></main>`;
-  if(action==='restart') {
-    for(let i=0;i<40;i++) {
-      await new Promise(resolve=>setTimeout(resolve,500));
-      try {
-        const response=await fetch('/',{cache:'no-store'}), page=await response.text();
-        const next=page.match(/name="aura-token" content="([^"]+)"/);
-        if(response.ok&&next&&next[1]!==token){location.reload();return;}
-      } catch(error) {}
-    }
-    $('main p').textContent='Open AURA again using its launcher. If it still won’t open, ask your AI to check the connection.';
-  }
+  const restart=action==='restart';
+  document.body.innerHTML=`<main><h1>${restart?'Restarting AURA':'AURA is closed'}</h1><p role="status">${restart?'Closing AURA…':'Your files are saved. Open AURA again whenever you’re ready.'}</p>${restart?'<p class="small-note">Your chats, files and AI apps aren’t affected.</p>':''}</main>`;
+  if(restart&&!(await waitForRestart(text=>{$('main [role=status]').textContent=text;})))
+    $('main [role=status]').textContent='AURA hasn’t reopened. Open it again using its launcher. If it still won’t open, ask your AI to check the connection.';
 }
 function taskTiming(task) {
   const raw=task.schedule_raw||task.schedule||'', cron=raw.match(/^(\d{1,2}) (\d{1,2}) \* \* ([0-6]|\*)$/), interval=raw.match(/^every (\d+)(m|h|d)$/);
@@ -2044,6 +2071,7 @@ function appRecordsToggle(){
     <label class="check-label settings-check"><input type="checkbox" id="api-estimates" ${state.data?.api_estimates?'checked':''}><span>Estimate cost at API prices when an app reports only tokens (downloads OpenRouter’s public price list)</span></label>`;
 }
 document.addEventListener('change',event=>{
+  if(event.target.closest('#startup-form')&&event.target.type==='checkbox'){event.target.form.requestSubmit();return;}
   if(!['read-app-records','api-estimates'].includes(event.target.id))return;
   const on=event.target.checked,field=event.target.id==='read-app-records'?'read_app_records':'api_estimates';
   attempt(async()=>{try{await api('/api/preferences',{[field]:on});state.data[field]=on;}catch(error){event.target.checked=!on;throw error;}});
@@ -2120,9 +2148,19 @@ document.addEventListener('click',event=>{
   const kind=$('#agent-choice')?.value;
   state.terminalReturn=dialog.id==='chat-model-dialog'&&!state.chatModelDraft?.target?()=>openChatModels()
     :dialog.id==='connect-dialog'&&!$('#setup-models').hidden?()=>{if(kind)$('#agent-choice').value=kind;return openConnection(true,'models');}
-    :dialog.id==='detail'&&panelShowing('ai-apps')?()=>openYourAI({refresh:true}):null;
+    :dialog.id==='detail'&&panelShowing('ai-apps')?()=>openYourAI({refresh:true})
+    :dialog.id==='detail'&&panelShowing('Accounts & plan limits')?()=>showAccounts():null;
   for(const open of document.querySelectorAll('dialog[open]'))open.close();
 },true);
+window.addEventListener('aura-terminal-ended',event=>{
+  const purpose=String(event.detail?.purpose||'');if(!purpose.startsWith('account:'))return;
+  const app=purpose.slice(8);state.terminalReturn=null;
+  attempt(async()=>{
+    // Claude's sign-in is checked and saved just after its terminal ends; wait briefly for the outcome.
+    for(let i=0;i<40;i++){await showAccounts(app);if(app!=='claude'||state.claudeAddNote)break;await new Promise(r=>setTimeout(r,1000));}
+    if(app==='claude'&&state.claudeAddNote?.ok)window.auraTerminal.close(event.detail.id);
+  });
+});
 window.addEventListener('aura-terminal-ended',event=>{
   const purpose=String(event.detail?.purpose||'');if(!purpose.startsWith('sign-in:'))return;
   const kind=purpose.slice(8),back=state.terminalReturn;state.terminalReturn=null;
@@ -3517,9 +3555,18 @@ document.addEventListener('submit',event=>{
       if(form.getAttribute('id')==='custom-agent-form') { const saved=await api('/api/custom-agent',{name:data.get('name'),command:data.get('command')}); $('#detail').close(); notice(saved.name+' added. Choose it as your AI app.'); await refresh(); }
       if(form.getAttribute('id')==='business-form') { await api('/api/save',{business:state.business,kind:'business',name:data.get('name'),description:data.get('description')||'',ref:form.dataset.ref}); $('#detail').close(); notice('Saved.'); await refresh(); window.auraFocus?.afterDescription(data.get('description')||''); }
       if(form.getAttribute('id')==='startup-form') {
-        const shortcutBox=form.querySelector('[name=shortcut]');
-        const saved=await api('/api/startup',{enabled:data.has('enabled'),business:state.business,...(shortcutBox?{shortcut:shortcutBox.checked}:{})});
-        $('#startup-save-status').textContent=(data.has('enabled')?'Startup is on.':'Startup is off.')+(shortcutBox?(saved.shortcut?.enabled?' Shortcut added.':' No shortcut.'):'');
+        // Each box saves when it changes; on failure both show what is actually set.
+        const shortcutBox=form.querySelector('[name=shortcut]'),enabledBox=form.querySelector('[name=enabled]');
+        $('#startup-save-status').textContent='Saving…';
+        try {
+          const saved=await api('/api/startup',{enabled:data.has('enabled'),business:state.business,...(shortcutBox?{shortcut:shortcutBox.checked}:{})});
+          enabledBox.checked=saved.enabled;if(shortcutBox)shortcutBox.checked=!!saved.shortcut?.enabled;
+          $('#startup-save-status').textContent='Saved.';form.querySelector('.small-note button')?.closest('p').remove();
+        } catch(error) {
+          const now=await api('/api/startup').catch(()=>null);
+          if(now){enabledBox.checked=now.enabled;if(shortcutBox)shortcutBox.checked=!!now.shortcut?.enabled;}
+          $('#startup-save-status').textContent='';throw error;
+        }
       }
       if(form.getAttribute('id')==='task-request-form') {
         const task=state.editingTask;
@@ -4348,6 +4395,9 @@ async function openContextChat(){
 document.addEventListener('click',event=>{
   if(event.target.closest('#usage-gauge')){event.preventDefault();toggleGlance();return;}
   if(event.target.closest('[data-glance-all]')){toggleGlance(false);$('#usage-open')?.click();return;}
-  if(event.target.closest('[data-glance-switch]')){toggleGlance(false);attempt(showAccounts);return;}
+  if(event.target.closest('[data-glance-switch]')){attempt(glanceSwitch);return;}
+  const use=event.target.closest('[data-glance-use]');
+  if(use){attempt(async()=>{const app=glance.data?.app;await api('/api/limit-action',{business:state.business,chat_id:state.chatMeta?.id||'',action:'account',account_id:use.dataset.glanceUse});
+    notice(app==='codex'?'Codex now uses '+use.textContent+'.':'This chat now uses '+use.textContent+'.');await Promise.all([loadGlance(true),loadLimitOptions()]);});return;}
   if($('#usage-pop')?.open&&!event.target.closest('#usage-pop'))toggleGlance(false);
 });

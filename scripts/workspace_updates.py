@@ -83,7 +83,7 @@ def write_integrity(root):
     write(root / 'UPDATE-INTEGRITY.json', {'files': files, 'links': links})
 
 
-def modified(root):
+def modified(root, tick=None):
     root = Path(root)
     record = read(root / 'UPDATE-INTEGRITY.json')
     files, links = record.get('files'), record.get('links', {})
@@ -93,6 +93,7 @@ def modified(root):
         path = Path(root) / safe_name(name)
         if not path.is_file() or sha(path) != expected:
             return True
+        if tick:tick()
     for name, expected in links.items():
         path = root / safe_name(name)
         if not path.is_symlink() or os.readlink(path) != expected:
@@ -124,8 +125,14 @@ def safe_name(name):
     return Path(name)
 
 
-def extract(archive, destination):
-    """Bound extraction and reject escapes/devices, including archive links."""
+def counted(items, tick):
+    for item in items:
+        yield item
+        if tick:tick()
+
+
+def extract(archive, destination, step=None):
+    """Bound extraction and reject escapes/devices, including archive links. `step(total)` returns a per-file tick."""
     destination = Path(destination)
     if zipfile.is_zipfile(archive):
         with zipfile.ZipFile(archive) as bundle:
@@ -136,7 +143,7 @@ def extract(archive, destination):
                 safe_name(member.filename)
                 if stat.S_ISLNK(member.external_attr >> 16):
                     raise ValueError('The ZIP contains an unsupported link.')
-            bundle.extractall(destination)
+            bundle.extractall(destination, counted(members, step and step(len(members))))
     else:
         with tarfile.open(archive, 'r:gz') as bundle:
             members = bundle.getmembers()
@@ -148,7 +155,7 @@ def extract(archive, destination):
                     raise ValueError('The update contains an unsupported file.')
                 # Python's data filter also checks resolved link destinations.
                 tarfile.data_filter(member, str(destination))
-            bundle.extractall(destination, filter='data')
+            bundle.extractall(destination, counted(members, step and step(len(members))), filter='data')
     roots = list(destination.iterdir())
     if len(roots) != 1 or not roots[0].is_dir() or roots[0].is_symlink():
         raise ValueError('The update does not contain one AURA app folder.')
@@ -240,6 +247,7 @@ class Updater:
         self.install_lock = None
         self.progress = None
         self.timings = {}
+        self.files = None
         self.phase_started = None
         self.waiting_for = ''
         self.settling = False
@@ -249,8 +257,18 @@ class Updater:
             now = time.monotonic()
             if self.phase_started is not None:
                 self.timings[self.status] = round(self.timings.get(self.status, 0) + now - self.phase_started, 1)
-            self.status, self.message = status, message
+            self.status, self.message, self.files = status, message, None
             self.phase_started = now
+
+    def step(self, message, total=0):
+        """A named part of a phase. Where it goes through many files it counts them, so a long step shows it's
+        moving. Returns the per-file tick."""
+        with self.lock:
+            self.message, self.files = message, ({'done': 0, 'total': total} if total else None)
+        def tick():
+            with self.lock:
+                if self.files:self.files['done'] += 1
+        return tick
 
     def result(self, outcome, target):
         seconds = dict(self.timings)
@@ -275,6 +293,7 @@ class Updater:
                     'release': release if available else None, 'status': self.status,
                     'message': self.message or saved.get('error', ''), 'prepared': bool(self.prepared),
                     'progress': self.progress if self.status == 'downloading' else None,
+                    'files': self.files if self.status in {'preparing', 'verifying'} else None,
                     'waiting_for': self.waiting_for if self.status == 'ready' else '',
                     'last_update': saved.get('last_update'),
                     'pending': self.apply_when_idle, 'notice': bool(visible),
@@ -428,7 +447,7 @@ class Updater:
             release = state['release'] or {}
             if not state['can_install']:
                 raise ValueError(state['manual_reason'] or 'There is no update to install.')
-            if modified(self.product):
+            if modified(self.product, self.step('Checking your current version…', len(read(self.product / 'UPDATE-INTEGRITY.json').get('files') or {}))):
                 raise ValueError('Your app files have been customized. Download the new version separately to keep your changes.')
             asset = release['asset']
             tag, platform = release.get('tag'), native_platform()
@@ -449,7 +468,7 @@ class Updater:
                     '-app-' + fingerprint + '.' in app['name'] and app['size'] < asset['size']):
                 try:
                     target = self.download(app, temporary / 'a')
-                    reuse_runtime(self.product, target, fingerprint)
+                    reuse_runtime(self.product, target, fingerprint, self.step)
                     self.validate_target(target, release['version'], platform)
                     asset = app
                 except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError, zipfile.BadZipFile):
@@ -505,32 +524,38 @@ class Updater:
                 output.write(block)
                 with self.lock:
                     self.progress = {'bytes': total, 'total': asset['size']}
-        self.phase('verifying', 'Verifying and preparing the update…')
+        self.phase('verifying', 'Checking the download…')
         if total != asset['size'] or 'sha256:' + sha(archive) != asset['digest']:
             raise ValueError('The download could not be verified. Try downloading it again.')
         unpacked = directory / 'x'
         unpacked.mkdir()
-        return extract(archive, unpacked)
+        return extract(archive, unpacked, lambda count: self.step('Unpacking the update…', count))
 
     def validate_target(self, target, release_version, platform):
         metadata = read(target / 'BUNDLED-RUNTIME.json')
         if (metadata.get('platform') != platform or metadata.get('aura_version') != release_version or
-                (target / 'VERSION').read_text(encoding='utf-8').strip() != release_version or modified(target)):
+                (target / 'VERSION').read_text(encoding='utf-8').strip() != release_version or
+                modified(target, self.step('Checking the new version…', len(read(target / 'UPDATE-INTEGRITY.json').get('files') or {})))):
             raise ValueError('The update does not match this computer or its release.')
         if metadata.get('update_protocol') != 1 or metadata.get('workspace_schema_sha256') != schema_hash(target):
             raise ValueError('The update does not match this computer or its release.')
         # A newer version may save records in a newer format. It backs up each workspace before it first saves there
         # (workspace_storage.protect_format), so the update itself needs nothing from the person.
+        self.step('Making sure the new version opens…')
         interpreter = bundled_python(target)
         probe = "import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);import yaml,jsonschema,workspace_ui"
         subprocess.run([str(interpreter), '-I', '-B', '-c', probe, str(target / 'scripts')],
                        check=True, capture_output=True, timeout=45, **hidden_process())
 
 
-def reuse_runtime(current, target, fingerprint):
+def reuse_runtime(current, target, fingerprint, step=None):
     if (target / RUNTIME).exists() or (target / RUNTIME).is_symlink() or runtime_fingerprint(target) != fingerprint:
         raise ValueError('The smaller update needs a different runtime.')
-    shutil.copytree(current / RUNTIME, target / RUNTIME, symlinks=True)
+    tick = step and step('Copying the parts you already have…', sum(1 for p in (current / RUNTIME).rglob('*') if p.is_file()))
+    def copy(source, destination):
+        shutil.copy2(source, destination)
+        if tick:tick()
+    shutil.copytree(current / RUNTIME, target / RUNTIME, symlinks=True, copy_function=copy)
 
 
 def hidden_process():

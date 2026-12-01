@@ -612,6 +612,7 @@ def handler_for(app):
                             name=data.get('command') or 'shell'
                             terminal=terminals.start(argv,str(folder if folder.is_dir() else root),env,int(data.get('cols') or 100),int(data.get('rows') or 30),
                                                      title=app.terminal_title(name),purpose=app.terminal_purpose(name))
+                        app.after_terminal_start(name,terminal)
                         result=terminal.summary()
                     elif action=='input':terminals.get(data.get('id')).write(data.get('data'));result={'ok':True}
                     elif action=='resize':terminals.get(data.get('id')).resize(int(data.get('cols') or 100),int(data.get('rows') or 30));result={'ok':True}

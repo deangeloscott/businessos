@@ -2,7 +2,7 @@
 import json,os,sys,tempfile,threading,subprocess
 from pathlib import Path
 from unittest.mock import patch
-from datetime import datetime,timezone
+from datetime import datetime,timedelta,timezone
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'scripts'))
 from _common import workspace_scope,object_index
 from setup import setup
@@ -10,6 +10,9 @@ from remember import remember
 from workspace_ui import Workspace
 import workspace_projects as projects
 import workspace_collections as collections
+
+# The test grant is still open whenever this runs; it once expired on a fixed date.
+EXPIRES=(datetime.now(timezone.utc)+timedelta(days=30)).replace(microsecond=0)
 import workspace_storage as storage
 import workspace_chat_organization as organization
 
@@ -78,7 +81,7 @@ def main():
         assert collections.create(bid,{'key':'grants','name':'Grant shortlist'})['existing']
         assert collections.show(bid,cid)['project_refs']==[ident]
         run={'revision':c['revision'],'run_id':'native-1','status':'complete','coverage':{'checked':['agency-a','agency-b']},
-             'items':[{'id':'grant-1','title':'Research grant','fields':{'amount':5000,'topic':'Design'},'source_refs':[{'reference':'https://example.test/grant','published_at':'2026-11-01T10:00:00Z','data_as_of':'2026-10-01T00:00:00Z'}],'expires_at':'2026-12-01T00:00:00Z'}]}
+             'items':[{'id':'grant-1','title':'Research grant','fields':{'amount':5000,'topic':'Design'},'source_refs':[{'reference':'https://example.test/grant','published_at':'2026-11-01T10:00:00Z','data_as_of':'2026-10-01T00:00:00Z'}],'expires_at':EXPIRES.strftime('%Y-%m-%dT%H:%M:%SZ')}]}
         r=collections.apply(bid,cid,run);assert r['change_count']==1 and r['coverage']['status']=='complete'
         assert collections.apply(bid,cid,run)['replayed']
         rejects(lambda:collections.apply(bid,cid,{**run,'items':[]}))
@@ -102,7 +105,7 @@ def main():
         d=collections.show(bid,cid);assert d['items'][0]['fields']=={'amount':6000,'topic':'Architecture'} and not d['items'][0]['correction_conflict']
         collections.apply(bid,cid,{'revision':d['revision'],'run_id':'native-6','items':[{**other,'fields':{'amount':7000,'topic':'Architecture'}}]})
         d=collections.show(bid,cid);assert d['items'][0]['correction_conflict'] and d['items'][0]['fields']['amount']==6000
-        assert collections.show(bid,cid,at=datetime(2026,12,2,tzinfo=timezone.utc))['total']==0
+        assert collections.show(bid,cid,at=EXPIRES+timedelta(days=1))['total']==0
         # Same revision, concurrent producers: exactly one wins, the other rereads.
         basis=d['revision'];outcomes=[]
         def worker(n):

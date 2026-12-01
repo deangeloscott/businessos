@@ -1,6 +1,7 @@
 """Several accounts for one AI app, using each app's own sign-in.
 
-Claude Code: a long-lived token from its own `claude setup-token`, supplied per request.
+Claude Code: the long-lived sign-in its own `claude setup-token` makes (AURA runs it and saves what it prints), supplied
+per request.
 Codex: its saved sign-in file. Switching swaps that file, exactly as signing out and in does,
 so the same conversations stay available. OMP, Hermes and Pi manage their own accounts.
 
@@ -23,10 +24,14 @@ MODES = ('ask', 'auto', 'off')
 RESUME = ('off', 'open', 'closed')
 POLICY = {'mode': 'ask', 'chats': '', 'goals': '', 'backup_app': '', 'resume': 'off'}
 SWITCHABLE = {'claude', 'codex'}
-NATIVE = {'omp': 'OMP balances work across every account you sign in to (`omp login` once per account).',
-          'hermes': 'Hermes rotates to the next account in its credential pool when one hits a limit, and can then use a fallback provider.',
-          'pi': 'Pi switches accounts automatically with the pi-multi-account extension (third-party).',
-          'antigravity': 'Not available yet: Antigravity offers no supported way to use another account.'}
+NATIVE = {'omp': 'OMP keeps every account you sign in to and spreads work across them.',
+          'hermes': 'Hermes keeps every account you sign in to and moves to the next when one reaches a limit.',
+          'pi': 'Pi switches between accounts with pi-multi-account, a third-party extension.',
+          # Google's Antigravity FAQ: automating account rotation "is not supported under consumer plans".
+          'antigravity': 'Antigravity uses one Google account at a time; Google doesn\u2019t support switching automatically. '
+                         'To change it, type /logout in Antigravity and sign in with the other account.'}
+CLAUDE_SIGN_IN_DAYS = 365  # how long a `claude setup-token` sign-in lasts
+CLAUDE_TOKEN = re.compile(r'sk-ant-oat\d+-[A-Za-z0-9_\-]+')
 PI_PACKAGE = 'npm:pi-multi-account'
 
 
@@ -41,7 +46,9 @@ def load():
         data = {}
     accounts = [a for a in data.get('accounts', []) if isinstance(a, dict) and a.get('app') in SWITCHABLE and a.get('id')]
     policy = {**POLICY, **{k: v for k, v in (data.get('policy') or {}).items() if k in POLICY}}
-    return {'accounts': accounts, 'policy': policy}
+    # The Claude account new chats use; empty is Claude Code's own sign-in.
+    default = data.get('claude_default') if any(a['id'] == data.get('claude_default') and a['app'] == 'claude' for a in accounts) else ''
+    return {'accounts': accounts, 'policy': policy, 'claude_default': default}
 
 
 def _save(data):
@@ -96,9 +103,20 @@ def _nickname(value, fallback):
 def public(app=None):
     """Account list without secrets."""
     data = load()
-    rows = [{k: a.get(k) for k in ('id', 'app', 'nickname', 'email', 'plan', 'active', 'added_at')}
+    rows = [{**{k: a.get(k) for k in ('id', 'app', 'nickname', 'email', 'plan', 'active', 'added_at', 'expires_at')},
+             'renew': bool(a.get('expires_at') and a['expires_at'] - time.time() < 30 * 86400)}
             for a in data['accounts'] if app in (None, a['app'])]
-    return {'accounts': rows, 'policy': data['policy'], 'native': NATIVE}
+    return {'accounts': rows, 'policy': data['policy'], 'native': NATIVE, 'claude_default': data['claude_default']}
+
+
+def set_claude_default(account_id):
+    """Which Claude account new chats use: a saved one, or '' for Claude Code's own sign-in."""
+    data = load()
+    if account_id and not any(a['id'] == account_id and a['app'] == 'claude' for a in data['accounts']):
+        raise ValueError('That Claude account is no longer saved.')
+    data['claude_default'] = account_id or ''
+    _save(data)
+    return public('claude')
 
 
 def set_policy(changes):
@@ -148,14 +166,53 @@ def remove(account_id):
 
 # --- Claude Code ------------------------------------------------------------
 
+def claude_token_in(text):
+    """The sign-ins `claude setup-token` printed in this text, most likely first: the token joined with the lines after
+    it, in case a narrow terminal wrapped it, and the token as one line. Takes a terminal's raw output, where later
+    lines are often placed by moving the cursor rather than with line breaks; those moves end a line too."""
+    from workspace_terminal import plain
+    lines = plain(re.sub(r'\x1b\[[0-9;]*[HfABEFGd]', '\n', str(text or ''))).split('\n')
+    found = []
+    for i, line in enumerate(lines):
+        match = CLAUDE_TOKEN.search(line)
+        if not match:continue
+        joined = match.group(0)
+        for following in lines[i + 1:]:
+            if not re.fullmatch(r'[A-Za-z0-9_\-]+', following.strip()):break
+            joined += following.strip()
+        found += [joined, match.group(0)]
+    return list(dict.fromkeys(found))
+
+
+def _claude_identity(command, env):
+    """The account a sign-in belongs to, when Claude Code reports it."""
+    try:
+        result = subprocess.run([*command, 'auth', 'status', '--json'], capture_output=True, text=True, encoding='utf-8',
+                                errors='replace', timeout=30, env=env, stdin=subprocess.DEVNULL, cwd=str(state_dir()),
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        status = json.loads(result.stdout or '{}')
+        return status if isinstance(status, dict) else {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+
+
+def claude_own(command):
+    """The account Claude Code itself is signed in to, which chats use unless they pick a saved one."""
+    env = {k: v for k, v in os.environ.items() if k not in {'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'}}
+    status = _claude_identity(command, env)
+    return {'signed_in': status.get('loggedIn') is True, 'email': status.get('email') or '',
+            'plan': status.get('subscriptionType') or ''} if status else None
+
+
 def add_claude(command, token, nickname=''):
-    """Save a token made by `claude setup-token` and confirm Claude Code accepts it."""
+    """Save a sign-in made by `claude setup-token` and confirm Claude Code accepts it. Adding an account already saved
+    renews that one instead of listing it twice."""
     token = ''.join(str(token or '').split())  # terminals wrap long tokens; real tokens have no spaces
     if not re.fullmatch(r'[A-Za-z0-9_\-.]{20,4096}', token):
         raise ValueError('Paste the complete token that `claude setup-token` printed.')
     env = {**os.environ, 'CLAUDE_CODE_OAUTH_TOKEN': token}
     env.pop('ANTHROPIC_API_KEY', None)
-    # `auth status` only reports that a token is present; one tiny request is the real check.
+    # `auth status` doesn't prove a sign-in works; one tiny request is the real check.
     # It costs nothing when the token is wrong and a single short reply when it is right.
     try:
         result = subprocess.run([*command, '-p', 'Reply with OK', '--model', 'haiku', '--output-format', 'json'], capture_output=True,
@@ -163,19 +220,25 @@ def add_claude(command, token, nickname=''):
                                 cwd=str(state_dir()), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         checked = json.loads(result.stdout or '{}')
     except (OSError, ValueError, subprocess.SubprocessError):
-        raise ValueError('Claude Code could not check this token. Try again in a moment.') from None
+        raise ValueError('Claude Code could not check this sign-in. Try again in a moment.') from None
     if (result.returncode != 0 or not isinstance(checked, dict) or checked.get('type') != 'result'
             or checked.get('subtype') != 'success' or checked.get('is_error') is not False
             or not isinstance(checked.get('result'), str) or not checked['result'].strip()):
-        raise ValueError('Claude Code did not accept this token. Run `claude setup-token` again and paste the new token.')
-    status = {}
+        raise ValueError('Claude Code did not accept this sign-in. Add the account again.')
+    status = _claude_identity(command, env)
+    email = status.get('email') if isinstance(status.get('email'), str) else ''
     data = load()
-    ident = 'claude-' + secrets.token_hex(6)
-    data['accounts'].append({'id': ident, 'app': 'claude', 'nickname': _nickname(nickname, f'Claude account {sum(a["app"] == "claude" for a in data["accounts"]) + 2}'),
-                             'email': status.get('email') or '', 'plan': status.get('subscriptionType') or '', 'added_at': time.time()})
+    account = next((a for a in data['accounts'] if a['app'] == 'claude' and email and (a.get('email') or '').casefold() == email.casefold()), None)
+    if not account:
+        account = {'id': 'claude-' + secrets.token_hex(6), 'app': 'claude', 'added_at': time.time(),
+                   'nickname': _nickname(nickname, email or f'Claude account {sum(a["app"] == "claude" for a in data["accounts"]) + 2}')}
+        data['accounts'].append(account)
+    elif nickname:
+        account['nickname'] = _nickname(nickname, account['nickname'])
+    account.update(email=email, plan=status.get('subscriptionType') or '', expires_at=time.time() + CLAUDE_SIGN_IN_DAYS * 86400)
     vault = Vault()
     rows = vault.read()
-    rows[ident] = {'app': 'claude', 'token': token}
+    rows[account['id']] = {'app': 'claude', 'token': token}
     vault.write(rows)
     _save(data)
     return public('claude')
@@ -238,7 +301,7 @@ def codex_capture(nickname=''):
     account = next((a for a in data['accounts'] if a['app'] == 'codex' and a.get('account') == identity['account']), None)
     if not account:
         account = {'id': 'codex-' + secrets.token_hex(6), 'app': 'codex', 'account': identity['account'], 'added_at': time.time(),
-                   'nickname': _nickname(nickname, f'Codex account {sum(a["app"] == "codex" for a in data["accounts"]) + 1}')}
+                   'nickname': _nickname(nickname, identity['email'] or f'Codex account {sum(a["app"] == "codex" for a in data["accounts"]) + 1}')}
         data['accounts'].append(account)
     elif nickname:
         account['nickname'] = _nickname(nickname, account['nickname'])

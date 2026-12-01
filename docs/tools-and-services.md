@@ -26,14 +26,16 @@ AURA's [attachment guide](attachment.md) explains awareness and workspace access
 
 When one account reaches its plan limit, you can keep working on another without losing the conversation. Each app does this its own way; AURA uses that way and adds a switch where an app has none.
 
-| App | How | Setup |
-| --- | --- | --- |
-| Claude Code | AURA runs each chat on the account you choose, using Claude Code's own long-lived token. Same chat, model and context. | Settings → Accounts & plan limits → Add a Claude account. Run `claude setup-token`, sign in with the other account, paste the token. |
-| Codex | AURA swaps Codex's saved sign-in, as signing out and back in does. Your chats stay. It also switches the account in your Codex app. | Settings → Accounts & plan limits → Save current account, then Sign in to another account. Not available when Codex keeps its sign-in in your system keyring. |
-| OMP | Built in: OMP balances work across every account you sign in to. | Run `omp login` once per account (Settings → Accounts & plan limits → **Run omp login** opens it in AURA's terminal). `omp usage` shows each account's limits. |
-| Hermes | Built in: its [credential pool](https://github.com/NousResearch/hermes-agent) rotates to the next account at a limit, then to a fallback provider. | Add several credentials for the provider in Hermes. |
-| Pi | The third-party [pi-multi-account](https://pi.dev/packages/pi-multi-account) extension switches to the next signed-in account at a limit. | Settings → Accounts & plan limits → Set it up, or `pi install npm:pi-multi-account`; then `/login` once per account in Pi. Review third-party code before installing. |
-| Antigravity | Not available yet. | — |
+Every app adds one the same way: **Settings → Accounts & plan limits → Add account** runs that app's own sign-in, you sign in in your browser, and the account is kept.
+
+| App | How it switches |
+| --- | --- |
+| Claude Code | AURA runs each chat on the account you choose, using the long-lived sign-in Claude Code's own `claude setup-token` makes. AURA runs it and saves the sign-in itself; it lasts a year, and AURA offers **Sign in again** before it ends. Claude Code's own sign-in is listed too. **Use** picks the account new chats start on; **Switch** on a chat's plan gauge moves just that chat. Same chat, model and context. |
+| Codex | AURA swaps Codex's saved sign-in, as signing out and back in does, and keeps the one in use before adding another. Your chats stay. It also switches the account in your Codex app. Not available when Codex keeps its sign-in in your system keyring. |
+| OMP | Built in: OMP keeps every account you sign in to and spreads work across them. `omp usage` shows each account's limits. |
+| Hermes | Built in: its [credential pool](https://github.com/NousResearch/hermes-agent) moves to the next account at a limit, then to a fallback provider. **Add Claude account** and **Add ChatGPT account** add to it. |
+| Pi | The third-party [pi-multi-account](https://pi.dev/packages/pi-multi-account) extension switches to the next signed-in account at a limit. The first **Add account** installs it (after asking), then opens Pi at `/login`. Review third-party code before installing. |
+| Antigravity | One Google account at a time. Google's [Antigravity FAQ](https://antigravity.google/docs/faq) says automating account rotation isn't supported on consumer plans, so AURA doesn't switch it. To change accounts, type `/logout` in Antigravity and sign in with the other one. |
 
 **When a limit is reached** (Settings → Accounts & plan limits): *Ask me* (default), *Automatically*, or *Don't switch*, with separate choices for chats and goals. AURA can also continue in a **backup app** (a new chat carrying where this chat stands and its latest exchanges; see **Continue in another app** in the [visual workspace guide](visual-workspace.md)) or **continue the same chat when the limit resets**, while AURA is open or, using your system's scheduler, even when it's closed. Scheduled tasks run inside each app and follow that app's own behavior.
 

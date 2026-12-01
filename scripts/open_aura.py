@@ -21,6 +21,12 @@ def alive(pid):
     except ChildProcessError:return False
 
 
+def console_window():
+    """Whether this start shows a console window (Windows)."""
+    import ctypes
+    return bool(ctypes.windll.kernel32.GetConsoleWindow())
+
+
 def opened(workspace_startup, pid, wait=90):
     """Wait for the AURA started in the background to answer (it opens the browser itself), then say so. If it
     doesn't, show what it reported, so the person isn't left with nothing."""
@@ -85,8 +91,12 @@ def main():
     target = None if bypass else workspace_updates.launch_target(root)
     if target:
         import subprocess
-        argv = [str(workspace_updates.bundled_python(target)), '-X', 'utf8', '-E', '-s', '-B',
-                str(target / 'scripts/open_aura.py'), *sys.argv[1:]]
+        interpreter = workspace_updates.bundled_python(target)
+        # A start with no window (a restart, sign-in, the shortcut) stays windowless when it passes to the current
+        # version. Otherwise Windows gives the console Python a window of its own, and closing that closes AURA.
+        if os.name == 'nt' and not console_window() and interpreter.with_name('pythonw.exe').is_file():
+            interpreter = interpreter.with_name('pythonw.exe')
+        argv = [str(interpreter), '-X', 'utf8', '-E', '-s', '-B', str(target / 'scripts/open_aura.py'), *sys.argv[1:]]
         return subprocess.call(argv)
     if not any(a == '--workspace' or a.startswith('--workspace=') for a in sys.argv) and not os.environ.get('BUSINESSOS_WORKSPACE') and not os.environ.get('BUSINESSOS_WORKSPACE_CONFIG'):
         import workspace_catalog

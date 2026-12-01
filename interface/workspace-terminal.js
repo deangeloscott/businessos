@@ -37,7 +37,7 @@ window.auraTerminal=(()=>{
   }
   function ended(t,code,reason=''){
     t.ended=true;t.term.write(`\r\n\x1b[2m[${reason||('Ended'+(code!=null?' · exit code '+code:''))}]\x1b[0m\r\n`);paintTabs();
-    window.dispatchEvent(new CustomEvent('aura-terminal-ended',{detail:{purpose:t.info.purpose||''}}));
+    window.dispatchEvent(new CustomEvent('aura-terminal-ended',{detail:{purpose:t.info.purpose||'',id:t.id}}));
     // A chat continued in its app's own screen: AURA reads what happened there once it closes.
     if(String(t.info.purpose||'').startsWith('resume:'))window.dispatchEvent(new CustomEvent('aura-chat-terminal-closed',{detail:{chat_id:t.info.purpose.slice(7)}}));
   }
@@ -189,5 +189,5 @@ window.auraTerminal=(()=>{
   if(window.ResizeObserver)new ResizeObserver(()=>fit(tabs.get(active))).observe(document.getElementById('terminal-screens')||document.body);
   // A chat continued in its app's own screen, still open here.
   const resuming=id=>!!id&&[...tabs.values()].some(t=>!t.ended&&t.info.purpose==='resume:'+id);
-  return {open,attachExisting,hide,show,share,resuming};
+  return {open,attachExisting,hide,show,share,resuming,close};
 })();

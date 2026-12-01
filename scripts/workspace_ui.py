@@ -540,6 +540,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
     def __init__(self, agent=None, interface=None, settings_file=None):
         self.token = secrets.token_urlsafe(32)
         self.media_token = secrets.token_urlsafe(32)
+        self.account_notes = {}
         self.agent = agent
         self.launch_agent = agent
         self.configured_agent = agent or workspace_custom_agent.load()
@@ -819,7 +820,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             try:
                 workspace_startup.configure(True,PRODUCT_ROOT,target,extra=self.launch_extra)
             except (OSError, ValueError, subprocess.SubprocessError):
-                info['connection_note'] = 'Workspace opened. Save Startup again to use this folder when you sign in.'
+                info['connection_note'] = 'Workspace opened. To start it when you sign in, choose Use this one in Settings → Startup & updates.'
         self.protect_format(str(target))
         return info
 
@@ -2389,7 +2390,9 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
     # Each app's sign-in, update and plan sign-ins come from the app registry; these are the extra named commands.
     TERMINAL_PRESETS={**{name:preset[:3] for name,preset in workspace_apps.terminal_presets().items()},
                       'hermes-gateway-setup':('hermes',['gateway','setup'],'Hermes messages setup'),'hermes-gateway-start':('hermes',['gateway','start'],'Start Hermes messages'),
-                      'hermes-gateway-stop':('hermes',['gateway','stop'],'Stop Hermes messages'),'claude-setup-token':('claude',['setup-token'],'Claude token')}
+                      'hermes-gateway-stop':('hermes',['gateway','stop'],'Stop Hermes messages'),
+                      # Adding an account: AURA finishes these itself (see after_terminal_start).
+                      'claude-add-account':('claude',['setup-token'],'Add a Claude account'),'pi-add-account':('pi',[],'Add a Pi account')}
 
     def provider_signins(self,kind):
         """What an app reports about its own plan sign-ins beyond its model list (OMP: sign-ins that stopped working)."""
@@ -2404,6 +2407,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
 
     def terminal_purpose(self,name):
         """What a named terminal is for, so the interface can re-read what it changed once it closes."""
+        if name.endswith('-add-account'):return 'account:'+self.TERMINAL_PRESETS[name][0]
         preset=workspace_apps.terminal_presets().get(name)
         return f'{preset[3]}:{preset[0]}' if preset else ''
 
@@ -2422,6 +2426,45 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         return workspace_codex.base_command(choice['argv']) if kind=='codex' else workspace_agents.base_command(choice['argv'])
 
     def terminal_title(self,name):return self.TERMINAL_PRESETS.get(name,(None,None,'Terminal'))[2]
+
+    def after_terminal_start(self,name,terminal):
+        """Adding an account takes one step: Claude's long-lived sign-in is saved as soon as `claude setup-token`
+        prints it, so nothing is copied or pasted, and Pi opens straight at its /login. The outcome waits in
+        account_notes for the Accounts page."""
+        if name=='pi-add-account':
+            def login():
+                # Pi takes typed commands once its screen has settled.
+                last,steady,end='',0,time.monotonic()+30
+                while terminal.alive and time.monotonic()<end and steady<3:
+                    time.sleep(.5);screen=terminal.screen();steady=steady+1 if screen and screen==last else 0;last=screen
+                if terminal.alive:terminal.write('/login\r')
+            threading.Thread(target=login,daemon=True,name='aura-pi-login').start()
+        elif name=='claude-add-account':
+            # The same Claude Code the Accounts page checks sign-ins with.
+            choice=next((a for a in installed_agents() if a['id']=='claude' and a['argv']),None)
+            if not choice:return
+            command=workspace_agents.base_command(list(choice['argv']))
+            def save():
+                end,found=time.monotonic()+900,[]
+                while time.monotonic()<end:
+                    ended=not terminal.alive;found=workspace_accounts.claude_token_in(terminal.text)
+                    if found or ended:break
+                    time.sleep(.5)
+                if found and not ended:
+                    time.sleep(1)  # the rest of its line may still be arriving
+                    found=workspace_accounts.claude_token_in(terminal.text)
+                if not found:
+                    if ended:self.account_notes['claude']={'ok':False,'message':'The Claude sign-in closed before it finished. Add the account again.'}
+                    return
+                note={'ok':False,'message':'Claude Code did not accept this sign-in. Add the account again.'}
+                for token in found:
+                    try:
+                        workspace_accounts.add_claude(command,token)
+                        note={'ok':True,'message':'Claude account added.'};break
+                    except ValueError as error:note={'ok':False,'message':str(error)}
+                self.account_notes['claude']=note
+                terminal.stop()
+            threading.Thread(target=save,daemon=True,name='aura-claude-account').start()
 
     TERMINAL_APPS=('claude','codex','pi','omp','hermes')
 
@@ -2650,6 +2693,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             threading.Thread(target=finish,daemon=True).start()
             result={**workspace_accounts.public('codex'),'note':'Codex opened its sign-in in your browser. Sign in with the other account; it appears here when done.'}
         elif action=='codex_switch':result=switch_codex(data.get('id'))
+        elif action=='claude_default':result=workspace_accounts.set_claude_default(data.get('id') or '')
         elif action=='rename':result=workspace_accounts.rename(data.get('id'),data.get('nickname'))
         elif action=='remove':result=workspace_accounts.remove(data.get('id'))
         elif action=='policy':result={**workspace_accounts.public(),'policy':workspace_accounts.set_policy(data.get('changes'))}
@@ -2674,7 +2718,10 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                                 stdin=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             if done.returncode:raise ValueError('Pi could not install the extension. Try `pi install '+workspace_accounts.PI_PACKAGE+'` in a terminal.')
             result=workspace_accounts.public()
-        elif action=='list':result={**workspace_accounts.public(),'histories':self.app_histories()}
+        elif action=='list':
+            result={**workspace_accounts.public(),'histories':self.app_histories(),'note':self.account_notes.pop(data.get('app') or '',None)}
+            try:result['claude_own']=workspace_accounts.claude_own(base('claude'))
+            except ValueError:pass  # Claude Code isn't installed
         else:raise ValueError('Choose an account action.')
         supported,reason=workspace_accounts.codex_supported()
         pi=None
@@ -2706,7 +2753,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         others=[]
         if kind=='claude':
             current=(chat or {}).get('account_id') or ''
-            if current:others.append({'id':'','nickname':'Claude sign-in','used':None})
+            if current:others.append({'id':'','nickname':'Claude Code sign-in','used':None})
             for a in saved['accounts']:
                 if a['app']=='claude' and a['id']!=current:
                     others.append({'id':a['id'],'nickname':a['nickname'],'used':room(workspace_usage.account('anthropic','aura:'+a['id'])['id'])})
@@ -3502,7 +3549,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             owner._source_task=source_task
             owner._request_goal=goal_id
             owner._request_native_goal=native_goal
-            owner._request_account=account_id if account_id and self.saved_account(account_id) else None
+            # A new Claude chat uses the account chosen as the default unless the request names one.
+            owner._request_account=account_id if account_id and self.saved_account(account_id) else workspace_accounts.load()['claude_default'] or None
             owner._request_project=workspace_chat_organization.project_name(project,empty=True) if project is not None else ''
             owner._request_folder=str(Path(native_workspace).resolve()) if native_workspace and Path(native_workspace).is_dir() else ''
             if owner._request_project and not any(p['name']==owner._request_project for p in workspace_chat_organization.projects(self,bid)):raise ValueError('Choose an existing project.')
