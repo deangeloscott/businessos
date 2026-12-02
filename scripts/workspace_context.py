@@ -419,6 +419,8 @@ def main():
     parser.add_argument('--workspace',type=Path,default=workspace_root());parser.add_argument('--business-id',required=True)
     parser.add_argument('--search',default='');parser.add_argument('--kind',default='');parser.add_argument('--input');parser.add_argument('--goal');parser.add_argument('--chat');parser.add_argument('--index',type=int,default=0);parser.add_argument('--json',action='store_true')
     parser.add_argument('--project',default='');parser.add_argument('--assistant',default='');parser.add_argument('--exclude-chat',default='')
+    parser.add_argument('--contents', action='store_true', help='With find, search readable workspace document text.')
+    parser.add_argument('--offset', type=int, default=0, help='Continue a document search at its next_offset.')
     parser.add_argument('--variant',default='',help='Exact variant from recall results');parser.add_argument('--request-id',default='')
     from _common import parse_args_with_ids
     args=parse_args_with_ids(parser)
@@ -428,7 +430,20 @@ def main():
         app=Workspace()
         if args.action=='recall':result=recall(app,args.business_id,args.search,args.project,args.assistant,args.exclude_chat)
         elif args.action=='result':result=saved_result(app,args.business_id,args.chat,args.variant,args.request_id)
-        elif args.action=='find':result=inventory(app,args.business_id,args.search,args.kind)
+        elif args.action=='find':
+            if args.contents:
+                from workspace_search import file_contents
+                result=file_contents(app,args.business_id,args.search,args.offset,args.project)
+            else:
+                result=inventory(app,args.business_id,args.search,args.kind)
+                if args.search.strip() and args.kind in {'', 'record'}:
+                    from workspace_search import knowledge
+                    context=knowledge(args.business_id,args.search,[r['id'] for r in result['items'] if r['kind']=='record'])
+                    for row in result['items']:
+                        if row['id'] in context['replacements']:
+                            row['replacement_refs']=context['replacements'][row['id']]
+                    if context['other_workspaces']:
+                        result['other_workspaces']=context['other_workspaces']
         elif args.action=='message':result=reusable(app,args.business_id,args.chat,args.index)
         elif args.action=='handoff':result=handoff(app,args.business_id,args.chat)
         elif args.chat:result=saved_result(app,args.business_id,args.chat,args.variant,args.request_id)

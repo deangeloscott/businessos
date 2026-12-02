@@ -3,6 +3,7 @@
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 from urllib.request import Request, urlopen
+from urllib.parse import urlencode
 from urllib.error import HTTPError
 import json
 import re
@@ -211,6 +212,34 @@ time.sleep(30)
             assert created['status'] == 'ready'
             assert call('/api/setup', {'name': 'Visual example'})['business_id'] == bid
             init_business('other-business', 'Other business')
+            # The browser and a standalone AI app get the same bounded text lookup.
+            folder = workspace_root() / 'attachments' / bid / 'search-fixture'
+            folder.mkdir(parents=True)
+            original = folder / 'test-report.md'
+            original.write_text('# Test report\n\nThe remembered number is 417,255.\n', encoding='utf-8')
+            (folder / '.private.md').write_text('The remembered number is 417,255.', encoding='utf-8')
+            other_folder = workspace_root() / 'attachments' / 'other-business'
+            other_folder.mkdir(parents=True, exist_ok=True)
+            (other_folder / 'other-search-fixture.md').write_text('The remembered number is 417,255.', encoding='utf-8')
+            params = {'workspace': str(app.workspace_path), 'business': bid, 'contents': '1', 'q': '417,255'}
+            path = '/api/workspace-search?'+urlencode(params)
+            call(path, token=False, expect=403)
+            call('/api/workspace-search?'+urlencode({**params, 'workspace': str(base/'switched')}), expect=400)
+            hits = call(path)['items']
+            assert len(hits)==1 and hits[0]['line']==3 and hits[0]['path'].endswith('/test-report.md'),hits
+            cli = subprocess.run([sys.executable, str(ROOT/'scripts/workspace_context.py'), 'find',
+                '--workspace', str(app.workspace_path), '--business-id', bid, '--contents', '--search', '417,255'],
+                capture_output=True, text=True, encoding='utf-8', timeout=25)
+            assert cli.returncode==0 and json.loads(cli.stdout)['items']==hits,cli.stderr
+            original.write_text('Edited outside AURA. The number is 892.', encoding='utf-8')
+            assert not call(path)['items'], 'A new lookup must read the current original'
+            original.unlink()
+            (folder / '.private.md').unlink()
+            folder.rmdir()
+            folder.parent.rmdir()
+            (other_folder / 'other-search-fixture.md').unlink()
+            other_folder.rmdir()
+
             call('/api/save', {'business': bid, 'kind': 'business', 'name': 'Renamed example'})
             goal = call('/api/save', {'business': bid, 'kind': 'goal', 'name': 'Create a useful page'})
             ref = goal['objects'][0]['id']

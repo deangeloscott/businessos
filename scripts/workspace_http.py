@@ -473,6 +473,26 @@ def handler_for(app):
                     self.send(200, update)
                 elif route == '/api/connection-check':
                     self.send(200, app.check_connections(selected(query.get('business'))))
+                elif route == '/api/workspace-search':
+                    import workspace_search, workspace_reading
+
+                    with app.lock:
+                        root = app.workspace_path
+                        if query.get('workspace') != str(root):
+                            raise ValueError('The workspace changed. Search again.')
+                    with workspace_scope(root):
+                        bid = selected(query.get('business'))
+                        if query.get('source'):
+                            result = workspace_reading.preview(query['source'], query.get('source_business', ''), query.get('ref', ''))
+                        elif query.get('contents') == '1':
+                            result = workspace_search.file_contents(app, bid, query.get('q', ''), query.get('offset', 0),
+                                                                    query.get('project', ''), query.get('location', ''))
+                        else:
+                            result = workspace_search.knowledge(bid, query.get('q', ''), query.get('refs', '').split(',')[:100])
+                    with app.lock:
+                        if app.workspace_path != root:
+                            raise ValueError('The workspace changed. Search again.')
+                    self.send(200, result)
                 elif route == '/api/files':
                     bid = selected(query.get('business'))
                     self.send(200,app.file_inventory(bid,query))

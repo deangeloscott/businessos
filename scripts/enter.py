@@ -58,7 +58,15 @@ def _saved_work_candidates(task,index,limit=6,offset=0):
         title_score,_=weighted_overlap(terms,' '.join(str(obj.get(key) or '') for key in ('title','name','business_role','purpose')),frequencies,len(objects))
         row=describe_object(obj,path);row.update(matched_terms=matched,lexical_score=round(score+title_score,6))
         ranked.append((obj.get('status') in {'archived','superseded'},-row['lexical_score'],obj['id'],row))
-    return [item[-1] for item in sorted(ranked,key=lambda item:item[:3])[offset:offset+limit]]
+    candidates = [item[-1] for item in sorted(ranked,key=lambda item:item[:3])[offset:offset+limit]]
+    prior = [row['object_ref'] for row in candidates if row.get('object_type') == 'Insight' and row.get('status') == 'superseded']
+    if prior:
+        from workspace_search import replacement_refs
+        replacements = replacement_refs(objects, prior)
+        for row in candidates:
+            if row['object_ref'] in replacements:
+                row['replacement_refs'] = replacements[row['object_ref']]
+    return candidates
 
 
 def _workflow_candidates(task,business_id,owner_system=None,team_ref=None,role_ref=None,operator_ref=None,top=6,index=None):
@@ -138,7 +146,7 @@ def _prepare_work(task,business_id=None,workspace=None,focus=None,operator_ref=N
         'retrieval':{
             'focus_context':focus_context,'unresolved_focus':unresolved_focus,'saved_work_candidates':candidates[:saved_work_limit],
             'other_workspaces':{'items':other_workspaces,'read_only':'From your other workspaces that allow reading. Use as context and say where it came from; never write, copy or link it into this workspace unless the person asks to share a copy.'} if other_workspaces else None,
-            'saved_work_search':{'limit':saved_work_limit,'offset':saved_work_offset,'next_offset':saved_work_offset+saved_work_limit if len(candidates)>saved_work_limit else None,'broaden':'Use --saved-work-limit (up to 100), --saved-work-offset, or different title/purpose/filename terms. Linked document contents are not indexed.'},
+            'saved_work_search':{'limit':saved_work_limit,'offset':saved_work_offset,'next_offset':saved_work_offset+saved_work_limit if len(candidates)>saved_work_limit else None,'broaden':'Use --saved-work-limit (up to 100), --saved-work-offset, or search document text with workspace_context.py find --contents --search. Open matching files with your normal tools.'},
             'read_diagnostics':read_diagnostics[:10],'read_diagnostic_count':len(read_diagnostics),
             'correction_review':pending_corrections(index,saved_work_limit),
             'preferences':preferences,

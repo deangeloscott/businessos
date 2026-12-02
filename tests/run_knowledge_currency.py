@@ -123,7 +123,7 @@ def main():
         with workspace_scope(other):
             os.environ['BUSINESSOS_WORKSPACE']=str(other)
             lib=setup(organization='My research library')['business_id']
-            finding(lib,'Retrieval-augmented agents cut hallucinated citations.','supported','col_11111111111111111111')
+            library_ref=finding(lib,'Retrieval-augmented agents cut hallucinated citations.','supported','col_11111111111111111111')
         os.environ['BUSINESSOS_WORKSPACE']=str(root)
         state.mkdir(parents=True,exist_ok=True)
         (state/'recent-workspaces.json').write_text(json.dumps([{'path':str(root),'name':'Research desk'},{'path':str(other),'name':'My research library'},{'path':str(base/'missing'),'name':'Gone'}]),encoding='utf-8')
@@ -137,10 +137,28 @@ def main():
         from enter import prepare_work
         result=prepare_work('What do we know about hallucinated citations?',bid)
         assert result['retrieval']['other_workspaces']['items'][0]['workspace']=='My research library' and 'never write' in result['retrieval']['other_workspaces']['read_only']
+        preview=reading.preview(other,lib,library_ref)
+        assert preview['workspace']=='My research library' and preview['evidence_links'][0]['ref']
         with workspace_scope(other):
             assert reading.readable_workspaces()==[],'the switch lets others read this workspace; it does not open the others'
         reading.set_allowed(False,other)
         assert prepare_work('What do we know about hallucinated citations?',bid)['retrieval']['other_workspaces'] is None
+        rejects(lambda:reading.preview(other,lib,library_ref),'no longer available')
+
+        # Follow replacement chains while keeping conflicting conclusions visible.
+        latest=finding(bid,'Agents solve 52% on the updated benchmark.','contradicted',made['id'],supersedes=new)
+        remember(bid,{'objects':[{'object_ref':new,'content':{'status':'superseded'}}]})
+        alternate=finding(bid,'Benchmark results apply only to internal projects.','candidate',made['id'],supersedes=old)
+        from workspace_search import knowledge
+        replacements=knowledge(bid,'',[old])['replacements'][old]
+        assert {r['object_ref'] for r in replacements}=={latest,alternate},replacements
+        assert all(r['evidence_refs'] for r in replacements)
+        result=prepare_work('Agents solve 30% of benchmark tasks.',bid,saved_work_limit=40)
+        prior=next(row for row in result['retrieval']['saved_work_candidates'] if row['object_ref']==old)
+        assert prior['replacement_refs']==replacements
+        shown=collections.show(bid,made['id'])
+        history=next(row for row in shown['replaced'] if row['id']==old)
+        assert 'superseded_by' not in history and history['replacement_refs']==replacements
 
         # Every watch starter keeps knowledge current.
         import workspace_focus

@@ -102,7 +102,7 @@ async function render(view){
   }
   view.host.onclick=async event=>{const button=event.target.closest('button');if(!button)return;const action=button.dataset.fileAction;
     if(button.dataset.fileMode){snapshot(view);view.editing=button.dataset.fileMode==='edit';render(view).catch(e=>status(view,readableError(e),true));}
-    if(button.dataset.fileRelated)openFile({...view.ctx,ref:button.dataset.fileRelated});
+    if(button.dataset.fileRelated)openFile({...view.ctx,ref:button.dataset.fileRelated,line:undefined,excerpt:undefined});
     if(action==='open')openPanel(view);
     if(action==='history')fileHistory(view,button).catch(e=>status(view,readableError(e),true));
     if(action==='transfer'){
@@ -127,7 +127,27 @@ async function render(view){
   else if(info.kind==='media'){
     const audio=/\.(mp3|wav|ogg|m4a|aac|flac|opus)$/i.test(info.name),element=document.createElement(audio?'audio':'video');element.controls=true;element.preload='metadata';element.src=media(view);element.className='media-preview';area.replaceChildren(element);
   }else area.innerHTML=`<div class="empty"><strong>${info.kind==='office'?'Open this file in an editor':'Preview unavailable'}</strong><p>${info.kind==='office'?'Choose an editor with Open in above.':''}</p></div>`;
+  if(view.ctx.line&&!view.editing&&info.kind==='text')showFileMatch(view,area);
   if(info.partial&&!view.editing&&(info.kind==='text'||info.kind==='table'))area.insertAdjacentHTML('beforeend',`<p class="file-partial-note">Showing the start of this ${Math.max(1,Math.round(info.bytes/1048576))} MB file. Open it in another app to see all of it.</p>`);
+}
+function showFileMatch(view,area){
+  const lines=(view.edit.text||'').split(/\r\n|\r|\n/),index=view.ctx.line-1,line=lines[index];
+  const excerpt=(view.ctx.excerpt||'').replace(/^…|…$/g,'');
+  const normalize=text=>text.trim().replace(/\s+/g,' ');
+  if(!line||!excerpt||!normalize(line).includes(excerpt))return;
+  // Rendered Markdown can omit syntax from the matching source line.
+  let target=[...area.querySelectorAll('article p, article li, article h1, article h2, article h3, article pre, article td')]
+    .find(element=>normalize(element.textContent).includes(excerpt));
+  if(!target){
+    area.innerHTML=`<pre>${esc(lines.slice(0,index).join('\n'))}${index?'\n':''}<mark>${esc(line)}</mark>${index+1<lines.length?'\n':''}${esc(lines.slice(index+1).join('\n'))}</pre>`;
+    target=area.querySelector('mark');
+  }
+  const reveal=()=>requestAnimationFrame(()=>{
+    if(mounted(view,area)&&target.isConnected)target.scrollIntoView({block:'center',behavior:'instant'});
+  });
+  const style=document.querySelector('link[href="/file-editor.css"]');
+  if(style&&!style.sheet)style.addEventListener('load',reveal,{once:true});
+  reveal();
 }
 async function editTable(view,area){
   css('/vendor/data-grid.css');const {Tabulator}=await import('/vendor/data-grid.js');if(!mounted(view,area))return;

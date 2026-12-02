@@ -1280,7 +1280,7 @@ async function render() {
     renderMemory();
   } else if(state.view==='files') {
     const result=await cachedApi('/api/files?business='+encodeURIComponent(state.business));if(!current())return; state.files=result.items;state.fileLocations=result.locations||[];state.missingAssets=result.missing_assets||[];state.fileProjects=result.projects||[];if(!state.fileProjects.some(p=>p.id===state.fileProject))state.fileProject='';if(!state.fileLocations.some(l=>l.id===fileLocation&&!l.missing))fileLocation='';
-    view.innerHTML=`<div class="linked-locations">${state.fileLocations.map(l=>`<div class="linked-location"><button ${l.missing?'data-reconnect-location':'data-filelocation'}="${esc(l.id)}"><strong>${esc(l.name)}</strong><small>${l.missing?'Location missing · Reconnect':l.kind==='folder'?'Linked folder':'Linked file'}</small></button><button data-unlink-location="${esc(l.id)}" aria-label="Unlink ${esc(l.name)}">✕</button></div>`).join('')}</div>${state.missingAssets.length?`<details class="missing-files"><summary>${state.missingAssets.length} saved file${state.missingAssets.length===1?' has moved or is':'s have moved or are'} unavailable</summary>${state.missingAssets.map(f=>`<button class="row" data-reconnect-asset="${esc(f.ref)}">${esc(f.name)} · Reconnect →</button>`).join('')}</details>`:''}<div class="files-toolbar"><input class="search" id="file-search" type="search" aria-label="Search saved files" placeholder="Find a file…" value="${esc(state.fileQuery||'')}"><label class="sr-only" for="file-project-filter">Project</label><select id="file-project-filter"><option value="">All projects</option>${(state.fileProjects||[]).map(p=>`<option value="${esc(p.id)}" ${state.fileProject===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><span class="files-actions"><button type="button" class="secondary" id="workspace-file-add">Add files</button><input type="file" id="workspace-file-picker" multiple hidden><button type="button" class="text-button" data-add-location>Link existing file or folder</button><button type="button" class="text-button" data-create-collection="${esc(state.fileProject||'')}">New collection</button></span></div>${fileTypeFilters('full')}<button id="file-all-locations" class="text-button" hidden>All locations</button><div id="workspace-file-receipt" role="status"></div><div id="file-list" class="file-grid bounded-list" tabindex="0" aria-label="Saved files"></div>`;
+    view.innerHTML=`<div class="linked-locations">${state.fileLocations.map(l=>`<div class="linked-location"><button ${l.missing?'data-reconnect-location':'data-filelocation'}="${esc(l.id)}"><strong>${esc(l.name)}</strong><small>${l.missing?'Location missing · Reconnect':l.kind==='folder'?'Linked folder':'Linked file'}</small></button><button data-unlink-location="${esc(l.id)}" aria-label="Unlink ${esc(l.name)}">✕</button></div>`).join('')}</div>${state.missingAssets.length?`<details class="missing-files"><summary>${state.missingAssets.length} saved file${state.missingAssets.length===1?' has moved or is':'s have moved or are'} unavailable</summary>${state.missingAssets.map(f=>`<button class="row" data-reconnect-asset="${esc(f.ref)}">${esc(f.name)} · Reconnect →</button>`).join('')}</details>`:''}<div class="files-toolbar"><input class="search" id="file-search" type="search" aria-label="Search saved files" placeholder="Find a file…" value="${esc(state.fileQuery||'')}"><label class="sr-only" for="file-project-filter">Project</label><select id="file-project-filter"><option value="">All projects</option>${(state.fileProjects||[]).map(p=>`<option value="${esc(p.id)}" ${state.fileProject===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><span class="files-actions"><button type="button" class="secondary" id="workspace-file-add">Add files</button><button type="button" class="text-button" id="workspace-file-contents">Search file contents</button><input type="file" id="workspace-file-picker" multiple hidden><button type="button" class="text-button" data-add-location>Link existing file or folder</button><button type="button" class="text-button" data-create-collection="${esc(state.fileProject||'')}">New collection</button></span></div>${fileTypeFilters('full')}<button id="file-all-locations" class="text-button" hidden>All locations</button><div id="workspace-file-receipt" role="status"></div><div id="file-list" class="file-grid bounded-list" tabindex="0" aria-label="Saved files"></div>`;
     renderFiles();wireFileSave(view);
   } else if(state.view==='work') {
     if(!state.library.length){const library=await cachedApi('/api/library');if(!current())return;state.library=library;}
@@ -2450,7 +2450,9 @@ async function openFileWorkspace(ref,option='',presentation={}) {
     saved:async()=>{invalidateReads();const [files,data]=await Promise.all([api('/api/files?business='+encodeURIComponent(business)),api('/api/state?business='+encodeURIComponent(business))]);if(state.business!==business||state.data.workspace!==workspace)return;state.files=files.items;state.data.records=data.records;state.data.records_revision=data.records_revision;if($('#file-list'))renderFiles();if($('#quick-files'))renderQuickFiles();}
   });
 }
-async function fileDetails(path) {await openFileWorkspace(path);}
+async function fileDetails(path, match={}) {
+  await openFileWorkspace(path,'',match.line?{raw:true,...match}:{});
+}
 async function showComponents(){
   if(!document.querySelector('link[href="/file-editor.css"]')){const link=document.createElement('link');link.rel='stylesheet';link.href='/file-editor.css';document.head.append(link);}
   $('#more-dialog').close();const data=await api('/api/components');
@@ -3252,6 +3254,9 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(button.hasAttribute('data-find-workspace')){state.repairWorkspace=button.dataset.findWorkspace;const chosen=await api('/api/locations/browse',{kind:'folder'});if(chosen.path)await previewWorkspace(chosen.path);}
   if(button.dataset.browseLocation){button.disabled=true;try{const result=await api('/api/locations/browse',{kind:button.dataset.browseLocation});if(result.path&&$('#location-path'))$('#location-path').value=result.path;}finally{button.disabled=false;}}
   if(button.dataset.unlinkLocation){await api('/api/locations',{business:state.business,remove:button.dataset.unlinkLocation});await refresh();notice('Location unlinked. The original files are unchanged.');}
+  if(button.id==='workspace-file-contents')await openShellSearch({
+    initialQuery:state.fileQuery||'',contents:true,project:state.fileProject||'',location:fileLocation||''
+  });
   if(button.id==='file-more'){state.fileLimit=(state.fileLimit||100)+100;renderFiles();}
   if(button.dataset.filelocation){state.fileLimit=100;fileLocation=button.dataset.filelocation;$('#file-all-locations').hidden=false;document.querySelectorAll('[data-filelocation]').forEach(b=>b.classList.toggle('active',b===button));renderFiles();}
   if(button.id==='file-all-locations'){fileLocation='';button.hidden=true;document.querySelectorAll('[data-filelocation]').forEach(b=>b.classList.remove('active'));renderFiles();}
@@ -4018,7 +4023,7 @@ let shellSearchFilter='all',shellSearchLimit=50,shellSearchFavorites=false;
 const shellSearchTypes={all:'All',chats:'Chats',files:'Files',records:'Knowledge',library:'Library'};
 function rememberSearchResult(button){
   if(!$('#search-dialog').open)return;
-  const attr=['data-search-file','data-search-record','data-search-library'].find(a=>button.hasAttribute(a));
+  const attr=['data-search-file','data-search-record','data-search-library','data-search-shared'].find(a=>button.hasAttribute(a));
   state.searchReturn={scope:JSON.stringify([state.data.workspace,state.business]),attr,id:button.getAttribute(attr),scroll:$('#shell-search-results').scrollTop};
 }
 function backToSearchResults(){
@@ -4029,17 +4034,19 @@ function backToSearchResults(){
   const item=[...$('#shell-search-results').querySelectorAll('button')].find(b=>b.getAttribute(origin.attr)===origin.id);
   (item||$('#shell-search')).focus({preventScroll:true});
 }
-async function openShellSearch(){
+async function openShellSearch({initialQuery="",contents=false,project="",location=""}={}){
   if(!state.data?.workspace){notice('Your workspace is opening. Try again in a moment.');return;}
-  if(!state.business)return;state.searchReturn=null;closeAnchoredSurface(false);shellSearchData=null;shellSearchFilter='all';shellSearchLimit=50;shellSearchFavorites=false;
+  if(!state.business)return;state.searchReturn=null;closeAnchoredSurface(false);shellSearchData=null;shellSearchFilter=contents?'files':'all';shellSearchLimit=50;shellSearchFavorites=false;
   const root=state.data.workspace,business=state.business,ticket=++shellSearchTicket;
-  if(!$('#search-dialog').open)$('#search-dialog').showModal();$('#shell-search').value='';$('#shell-search').focus();$('#shell-search-results').innerHTML='';$('#shell-search-filters').innerHTML='';$('#shell-search-more').hidden=true;$('#shell-search-status').textContent='Finding your workspace items…';
+  if(!$('#search-dialog').open)$('#search-dialog').showModal();$('#shell-search').value=initialQuery;$('#shell-search').focus();$('#shell-search-results').innerHTML='';$('#shell-search-filters').innerHTML='';$('#shell-search-more').hidden=true;$('#shell-search-status').textContent='Finding your workspace items…';
   const results=await Promise.allSettled([api('/api/chats?business='+encodeURIComponent(business)),cachedApi('/api/files?business='+encodeURIComponent(business)),cachedApi('/api/library')]);
   if(ticket!==shellSearchTicket||root!==state.data.workspace||business!==state.business)return;
   const value=(index,fallback)=>results[index].status==='fulfilled'?results[index].value:fallback;
   const chats=value(0,{items:[]}),files=value(1,{items:[]}),library=value(2,[]);
-  shellSearchData={chats:chats.items,files:files.items,library,records:state.data.records,unavailable:results.flatMap((r,i)=>r.status==='rejected'?[['Chats','Files','Library'][i]]:[])};
-  if(results[1].status==='fulfilled')state.files=files.items;shellSearchData.items=indexShellSearch(shellSearchData);paintShellSearch();
+  shellSearchData={searchContents:contents,project,location,chats:chats.items,
+    files:(files.items||[]).filter(file=>(!project||file.project_refs?.includes(project))&&(!location||file.location===location)),
+    library,records:state.data.records,unavailable:results.flatMap((r,i)=>r.status==='rejected'?[['Chats','Files','Library'][i]]:[])};
+  if(results[1].status==='fulfilled')state.files=files.items;shellSearchData.items=indexShellSearch(shellSearchData);paintShellSearch();queueSearchDetails();
 }
 function searchTimestamp(value){
   const stamp=typeof value==='number'?value:Date.parse(value||'')/1000;
@@ -4087,29 +4094,143 @@ function indexShellSearch(source){
   const items=[
     ...source.chats.filter(c=>!c.archived&&!c.deleted_at&&!['deleted','trashed'].includes(c.status)).map(c=>({at:c.updated||c.created,type:'chats',label:'Chat',title:c.title,description:(c.summary||c.latest_request||c.description)?chatDescription(c):'',match:c.title+' '+((c.summary||c.latest_request||c.description)?chatDescription(c):''),attr:'data-chat',id:c.id})),
     ...source.files.filter(usefulFile).map(f=>({favoriteKeys:fileFavoriteKeys(f.path),at:f.modified,type:'files',label:'File',title:fileTitle(f),description:f.saved_title&&f.saved_title!==f.name?f.name:f.location_name||(!f.path.startsWith('asset/')?f.path:''),match:fileSearchText(f),attr:'data-search-file',id:f.path})),
-    ...source.records.filter(r=>!searchHidden(r.data)&&(r.type!=='Asset'||!fileRefs.has(r.ref))).map(r=>({at:r.data.updated_at||r.data.created_at,type:'records',label:'Knowledge',title:r.title,description:[shareType(r.type||r.ref.split('/')[0]),r.type==='Insight'?({candidate:'Unverified',supported:'Supported',contradicted:'Challenged',stale:'Needs review',superseded:'Superseded'})[r.data.status]:null].filter(Boolean).join(' · '),match:r.title+' '+JSON.stringify(r.data),attr:'data-search-record',id:r.ref})),
+    ...source.records.filter(r=>!searchHidden(r.data)&&(r.type!=='Asset'||!fileRefs.has(r.ref))).map(r=>({at:r.data.updated_at||r.data.created_at,type:'records',label:'Knowledge',title:r.title,finding:r.type==='Insight'&&r.data.status==='superseded',description:[shareType(r.type||r.ref.split('/')[0]),r.type==='Insight'?({candidate:'Unverified',supported:'Supported',contradicted:'Challenged',stale:'Needs review',superseded:'Superseded'})[r.data.status]:null].filter(Boolean).join(' · '),match:r.title+' '+JSON.stringify(r.data),attr:'data-search-record',id:r.ref})),
     ...source.library.filter(libraryGuidance).map(i=>({favoriteKeys:[i.key,...(i.aliases||[])],at:i.updated_at,type:'library',label:'Library',title:i.title||i.name||i.id,description:[i.subtype||i.kind,(i.apps||[]).map(appName).join(', ')].filter(Boolean).join(' · '),attr:'data-search-library',id:i.key||i.id}))
   ];
   return items.map(i=>({...i,at:searchTimestamp(i.at),match:String(i.match||'').toLowerCase(),titleLower:String(i.title).toLowerCase()})).sort((a,b)=>b.at-a.at||a.titleLower.localeCompare(b.titleLower));
 }
+let searchDetailsTimer;
+const sharedSearchKey=(row,ref=row.object_ref)=>JSON.stringify([row.workspace_path,row.business_id,ref]);
+const searchScope=()=>JSON.stringify([state.data?.workspace,state.business]);
+const searchQuery=()=>$('#shell-search').value.trim().toLowerCase();
+const searchFindingState=status=>({candidate:'Unverified',supported:'Supported',contradicted:'Challenged',stale:'Needs review',superseded:'Replaced'})[status]||'';
+
+function queueSearchDetails(){
+  if(searchDetailsTimer)clearTimeout(searchDetailsTimer);
+  if(!shellSearchData||!searchQuery()||!$('#search-dialog').open)return;
+  searchDetailsTimer=setTimeout(()=>{
+    void loadSearchDetails('knowledge');
+    if(shellSearchData?.searchContents)void loadSearchDetails('filesSearch');
+  },240);
+}
+
+async function loadSearchDetails(part,more=false){
+  const source=shellSearchData,q=searchQuery(),scope=searchScope();
+  if(!source||!q||!$('#search-dialog').open)return;
+  if(part==='filesSearch'&&(!['all','files'].includes(shellSearchFilter)||q.length<2))return;
+  if(part==='knowledge'&&!['all','records'].includes(shellSearchFilter))return;
+  const prior=source[part];
+  if(prior?.pending||(prior?.q===q&&!more&&!prior.error))return;
+  const entry={...(more?prior:{}),q,pending:true,error:false};
+  source[part]=entry;paintShellSearch();
+  const params=new URLSearchParams({workspace:state.data.workspace,business:state.business,q});
+  if(part==='filesSearch'){
+    params.set('contents','1');
+    if(source.project)params.set('project',source.project);
+    if(source.location)params.set('location',source.location);
+    if(more)params.set('offset',prior.next_offset);
+  }
+  else{
+    const terms=q.split(/\s+/);
+    params.set('refs',source.items.filter(i=>i.finding&&terms.every(t=>i.match.includes(t)))
+      .slice(0,100).map(i=>i.id).join(','));
+  }
+  const current=()=>source===shellSearchData&&source[part]===entry&&scope===searchScope()&&q===searchQuery();
+  const discard=()=>{
+    if(source[part]===entry)delete source[part];
+    if(source===shellSearchData&&scope===searchScope())queueSearchDetails();
+  };
+  try{
+    const result=await api('/api/workspace-search?'+params);
+    if(!current()){discard();return;}
+    Object.assign(entry,result,{pending:false});
+    if(more)Object.assign(entry,{items:[...(prior.items||[]),...result.items],
+      name_only:(prior.name_only||0)+result.name_only,unavailable:(prior.unavailable||0)+result.unavailable});
+  }catch{
+    if(!current()){discard();return;}
+    Object.assign(entry,{pending:false,error:true});
+  }
+  if(!$('#search-dialog').open)return;
+  paintShellSearch();
+  if(part==='filesSearch'&&entry.next_offset!=null&&!entry.error&&entry.items.length<40){
+    // One deliberate search can work through a large scope without blocking quick results.
+    setTimeout(()=>{if(current())void loadSearchDetails(part,true);},0);
+  }
+}
+
+function replacementButtons(i){
+  if(!i.replacements?.length)return '';
+  return '<div class="inline-actions">'+i.replacements.map(item=>{
+    const key=i.shared?sharedSearchKey(i.shared,item.object_ref):item.object_ref;
+    const label=i.replacements.length===1?'Open current finding':item.title;
+    const status=searchFindingState(item.status);
+    return '<button type="button" class="text-button" '+i.attr+'="'+esc(key)+'">'+esc(label+(status?' · '+status:''))+'</button>';
+  }).join('')+'</div>';
+}
+
+async function openSharedSearchRecord(key){
+  const [source,source_business,ref]=JSON.parse(key),scope=searchScope();
+  const row=await api('/api/workspace-search?'+new URLSearchParams({
+    workspace:state.data.workspace,business:state.business,source,source_business,ref
+  }));
+  if(scope!==searchScope())return;
+  $('#search-dialog').close();
+  const button=(ref,title)=>'<li><button class="text-button" type="button" data-search-shared="'+
+    esc(sharedSearchKey(row,ref))+'">'+esc(title)+'</button></li>';
+  const related=(row.replacement_refs||[]).map(item=>button(item.object_ref,
+    item.title+(searchFindingState(item.status)?' · '+searchFindingState(item.status):''))).join('');
+  const evidence=(row.evidence_links||[]).filter(link=>link.ref).map(link=>
+    button(link.ref,link.reason||human(link.relationship)||'Open evidence')).join('');
+  details(row.title,'<p class="item-type">'+esc('From '+row.workspace+' · Read-only'+
+    (searchFindingState(row.status)?' · '+searchFindingState(row.status):''))+'</p>'+
+    (row.summary&&row.summary!==row.title?'<p>'+esc(row.summary)+'</p>':'')+
+    (row.fields||[]).map(field=>'<div class="field"><strong>'+esc(human(field.name))+'</strong><p>'+
+      esc(field.value)+'</p></div>').join('')+
+    (row.source_reference&&/^https?:\/\//i.test(row.source_reference)?'<p><a target="_blank" rel="noopener noreferrer" href="'+esc(row.source_reference)+'">Open source</a></p>':'')+
+    (related?'<h3>Replaced by</h3><ul>'+related+'</ul>':'')+(evidence?'<h3>Evidence</h3><ul>'+evidence+'</ul>':'')+
+    '<button class="text-button" type="button" data-search-open-workspace="'+esc(key)+'">Open in '+esc(row.workspace)+'</button>','context');
+}
+
 function paintShellSearch(){
   if(!shellSearchData)return;
-  const q=$('#shell-search').value.trim().toLowerCase(),terms=q.split(/\s+/).filter(Boolean),source=shellSearchData,items=source.items;
+  const q=searchQuery(),terms=q.split(/\s+/).filter(Boolean),source=shellSearchData;
+  const contents=source.filesSearch?.q===q?source.filesSearch:null,knowledge=source.knowledge?.q===q?source.knowledge:null;
+  const fileHits=new Map((contents?.items||[]).map(hit=>[hit.path,hit]));
+  const items=source.items.map(i=>{
+    const hit=i.type==='files'&&fileHits.get(i.id);
+    if(hit){fileHits.delete(i.id);return {...i,hit};}
+    const replacements=i.finding&&knowledge?.replacements?.[i.id];
+    return replacements?{...i,replacements}:i;
+  });
+  for(const hit of fileHits.values())items.push({type:'files',label:'File',title:hit.title,titleLower:hit.title.toLowerCase(),at:searchTimestamp(hit.modified),attr:'data-search-file',id:hit.path,hit,match:''});
+  for(const row of knowledge?.other_workspaces||[])items.push({type:'records',label:'Knowledge',title:row.title,titleLower:row.title.toLowerCase(),
+    description:['From '+row.workspace,searchFindingState(row.status)].filter(Boolean).join(' · '),
+    attr:'data-search-shared',id:sharedSearchKey(row),at:searchTimestamp(row.updated_at),shared:row,replacements:row.replacement_refs,match:''});
   const favorites=libraryPrefs().favorites;
   const libraryHits=q?new Map(searchLibrary(source.library.filter(libraryGuidance),q).map((item,index)=>[item.key||item.id,index])):null;
   // Before typing, show your own recent things; the whole Library joins once you type, pick Library, or show favorites.
   const browsing=!q&&shellSearchFilter!=='library'&&!shellSearchFavorites;
-  const matches=items.filter(i=>(i.type==='library'?(q?libraryHits.has(i.id):!browsing):terms.every(term=>i.match.includes(term)))&&(!shellSearchFavorites||i.favoriteKeys?.some(k=>favorites.includes(k))));
+  const matches=items.filter(i=>(i.type==='library'?(q?libraryHits.has(i.id):!browsing):(i.hit||i.shared||terms.every(term=>i.match.includes(term))))&&(!shellSearchFavorites||i.favoriteKeys?.some(k=>favorites.includes(k))));
   if(!q)matches.sort((a,b)=>b.at-a.at);
-  const rank=i=>{const title=i.titleLower;return q&&title===q?0:q&&title.startsWith(q)?1:q&&terms.every(t=>title.includes(t))?2:3;};
+  const rank=i=>{const title=i.titleLower;return q&&title===q?0:q&&title.startsWith(q)?1:q&&terms.every(t=>title.includes(t))?2:i.shared||(i.hit&&!terms.every(t=>i.match.includes(t)))?4:3;};
   if(q)matches.sort((a,b)=>rank(a)-rank(b)||b.at-a.at||a.type.localeCompare(b.type)||(a.type==='library'?libraryHits.get(a.id)-libraryHits.get(b.id):0)||a.titleLower.localeCompare(b.titleLower));
   const filtered=matches.filter(i=>shellSearchFilter==='all'||i.type===shellSearchFilter);
   $('#shell-search-filters').innerHTML=Object.entries(shellSearchTypes).map(([type,label])=>`<button type="button" data-search-filter="${type}" aria-pressed="${type===shellSearchFilter}">${label}<span>${type==='all'?matches.length:(browsing&&type==='library'?items:matches).filter(i=>i.type===type).length}</span></button>`).join('')+`<button type="button" data-search-favorites aria-label="Show favorites only" aria-pressed="${shellSearchFavorites}">★ Favorites</button>`;
-  $('#shell-search-results').innerHTML=filtered.slice(0,shellSearchLimit).map(i=>`<li><button class="search-result" ${i.attr}="${esc(i.id)}"><span class="search-result-copy"><strong>${esc(i.title)}</strong>${i.description?`<small>${esc(i.description)}</small>`:''}</span><span class="search-result-meta"><span class="search-result-type">${i.label}</span>${i.at?`<time datetime="${new Date(i.at*1000).toISOString()}" title="${esc(new Date(i.at*1000).toLocaleString())}">${esc(searchDate(i.at))}</time>`:''}</span></button></li>`).join('')||`<li>${empty(q?'No matching '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+'.':'No '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+' here yet.',q?'Try another word or choose a different filter.':'')}${['all','files'].includes(shellSearchFilter)?'<button type="button" class="text-button" id="search-browse-files">Browse for a file or folder…</button>':''}</li>`;
+  if(q.length>=2&&['all','files'].includes(shellSearchFilter)){
+    $('#shell-search-filters').insertAdjacentHTML?.('beforeend',
+      !source.searchContents||contents?.error
+        ?'<button type="button" id="search-file-contents">Search file contents</button>'
+        :contents?.next_offset!=null&&!contents.pending?'<button type="button" id="search-more-file-contents">Search more files</button>':'');
+  }
+  $('#shell-search-results').innerHTML=filtered.slice(0,shellSearchLimit).map(i=>`<li><button class="search-result" ${i.attr}="${esc(i.id)}"${i.hit?` data-search-line="${i.hit.line}" data-search-excerpt="${esc(i.hit.excerpt)}"`:''}><span class="search-result-copy"><strong>${esc(i.title)}</strong>${i.description?`<small>${esc(i.description)}</small>`:''}${i.hit?`<small>Line ${i.hit.line} · ${esc(i.hit.excerpt)}</small>`:''}</span><span class="search-result-meta"><span class="search-result-type">${i.label}</span>${i.at?`<time datetime="${new Date(i.at*1000).toISOString()}" title="${esc(new Date(i.at*1000).toLocaleString())}">${esc(searchDate(i.at))}</time>`:''}</span></button>${replacementButtons(i)}</li>`).join('')||`<li>${empty(q?'No matching '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+'.':'No '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+' here yet.',q?'Try another word or choose a different filter.':'')}${['all','files'].includes(shellSearchFilter)?'<button type="button" class="text-button" id="search-browse-files">Browse for a file or folder…</button>':''}</li>`;
   if(typeof paintShellCommands==='function')paintShellCommands(q);
   const shown=Math.min(filtered.length,shellSearchLimit);
   $('#shell-search-more').hidden=shown===filtered.length;$('#shell-search-more').textContent='Show more results';
-  const unavailable=source.unavailable.length?' · Couldn’t search '+source.unavailable.join(', ')+'. Close and reopen search to try again.':'';
+  const fileNotes=contents?.pending?' · Searching file contents…':contents?.error?' · Couldn’t search file contents. Try again.':
+    contents?[(contents.next_offset!=null||contents.limited)?'Some files remain outside this search.':'',
+      contents.name_only?'Some files searchable by name only.':'',contents.unavailable?'Some files unavailable.':''].filter(Boolean).map(n=>' · '+n).join(''):'';
+  const unavailable=(source.unavailable.length?' · Couldn’t search '+source.unavailable.join(', ')+'. Close and reopen search to try again.':'')+
+    fileNotes+(knowledge?.error?' · Some workspace records couldn’t be looked up.':'');
   $('#shell-search-status').textContent=(browsing?(filtered.length?'Recent in this workspace. Type to search everything, including the Library.':'Type to search your chats, files, knowledge and the Library.'):`${shown<filtered.length?shown+' of ':''}${filtered.length} result${filtered.length===1?'':'s'}`)+unavailable;
 }
 // A deliberately small Markdown renderer: all content is escaped before markup.
@@ -4144,20 +4265,29 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(b.id==='chat-checked'){await api('/api/chats/recover',{business:state.business,id:state.chatMeta.id});state.needsCheck=false;await hydrateConversation();}
   if(b.id==='chat-reconnect-now'){if(window.auraContinuity)await window.auraContinuity.checkRecovery(true);else{state.connectionInterrupted=false;await hydrateConversation();}}
   if(b.id==='restore-standard-view'){await api('/api/interface/reset',{});location.reload();}
-  if(b.dataset.searchFile||b.dataset.searchRecord||b.dataset.searchLibrary)rememberSearchResult(b);
+  if(b.dataset.searchFile||b.dataset.searchRecord||b.dataset.searchLibrary||b.dataset.searchShared)rememberSearchResult(b);
+  if(b.id==='search-file-contents'){shellSearchData.searchContents=true;await loadSearchDetails('filesSearch');}
+  if(b.id==='search-more-file-contents')await loadSearchDetails('filesSearch',true);
+  if(b.dataset.searchShared)await openSharedSearchRecord(b.dataset.searchShared);
+  if(b.dataset.searchOpenWorkspace){
+    const [root,business,ref]=JSON.parse(b.dataset.searchOpenWorkspace);
+    await openStoredWorkspace(root);
+    if(state.business!==business)await changeWorkspace(business);
+    recordDetails(ref);
+  }
   if(b.id==='detail-search-back'){const back=state.detailBack;if(back?.scope===JSON.stringify([state.data?.workspace,state.business]))await back.run();return;}
-  if(b.dataset.searchFile||b.dataset.replyFile){$('#search-dialog').close();let ref=b.dataset.searchFile||b.dataset.replyFile;if(b.dataset.replyFile){try{ref=decodeURIComponent(ref);}catch{}}const result=await cachedApi('/api/files?business='+encodeURIComponent(state.business));state.files=result.items;const normalize=p=>{let value=String(p||'').replaceAll('\\','/').replace(/^file:\/\/\/?/i,'').replace(/#L\d+(?:-L?\d+)?$/,'');return /^[a-z]:\//i.test(value)?value.toLowerCase():value;};const f=state.files.find(f=>[f.path,f.local_path,state.data.workspace+'/'+f.path].some(p=>normalize(p)===normalize(ref)));if(f)await fileDetails(f.path);else notice('This file is not in the selected workspace or linked locations. Open Files to locate it.',true);}
+  if(b.dataset.searchFile||b.dataset.replyFile){$('#search-dialog').close();const scope=searchScope();let ref=b.dataset.searchFile||b.dataset.replyFile;if(b.dataset.replyFile){try{ref=decodeURIComponent(ref);}catch{}}const result=await cachedApi('/api/files?business='+encodeURIComponent(state.business));if(scope!==searchScope())return;state.files=result.items;const normalize=p=>{let value=String(p||'').replaceAll('\\','/').replace(/^file:\/\/\/?/i,'').replace(/#L\d+(?:-L?\d+)?$/,'');return /^[a-z]:\//i.test(value)?value.toLowerCase():value;};const f=state.files.find(f=>[f.path,f.local_path,state.data.workspace+'/'+f.path].some(p=>normalize(p)===normalize(ref)));if(f||b.dataset.searchLine)await fileDetails(f?.path||ref,{line:Number(b.dataset.searchLine),excerpt:b.dataset.searchExcerpt});else notice('This file is not in the selected workspace or linked locations. Open Files to locate it.',true);}
   if(b.dataset.searchRecord){$('#search-dialog').close();recordDetails(b.dataset.searchRecord);}
   if(b.dataset.searchLibrary){$('#search-dialog').close();await openLibrary(b.dataset.searchLibrary);}
   if(b.hasAttribute('data-search-favorites')){shellSearchFavorites=!shellSearchFavorites;shellSearchLimit=50;paintShellSearch();$('[data-search-favorites]').focus();}
-  if(b.dataset.searchFilter){shellSearchFilter=b.dataset.searchFilter;shellSearchLimit=50;paintShellSearch();$(`[data-search-filter="${shellSearchFilter}"]`).focus();}
+  if(b.dataset.searchFilter){shellSearchFilter=b.dataset.searchFilter;shellSearchLimit=50;paintShellSearch();queueSearchDetails();$(`[data-search-filter="${shellSearchFilter}"]`).focus();}
   if(b.id==='shell-search-archive'){$('#search-dialog').close();await showArchivedItems();}
   if(b.id==='shell-search-more'){const position=[...document.querySelectorAll('#shell-search-results .search-result')].length;shellSearchLimit+=50;paintShellSearch();[...document.querySelectorAll('#shell-search-results .search-result')][position]?.focus();}
 }));
 document.addEventListener('submit',event=>{
   if(event.target.id!=='profile-form')return;event.preventDefault();attempt(async()=>{const data=Object.fromEntries(new FormData(event.target));const p=await api('/api/profile',{style:data.style,accent:data.accent,text_size:Number(data.text_size),density:data.density,panel_width:Number(data.panel_width)});await api('/api/preferences',{appearance:data.appearance});state.data.profile=p;state.data.appearance=data.appearance;applyProfile(p);applyAppearance(data.appearance);$('#detail').close();});
 });
-$('#shell-search').addEventListener('input',()=>{shellSearchLimit=50;paintShellSearch();});
+$('#shell-search').addEventListener('input',()=>{shellSearchLimit=50;paintShellSearch();queueSearchDetails();});
 $('#search-dialog').addEventListener('click',event=>{if(event.target.closest('[data-chat]'))$('#search-dialog').close();});
 $('#request').addEventListener('input',rememberChatDraft);
 

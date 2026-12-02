@@ -58,13 +58,36 @@ def search(task, limit=5):
                 for business in business_directory():
                     bid = business['id'];index = object_index(bid)
                     for row in _saved_work_candidates(task, index, limit):
-                        if row.get('status') in {'archived', 'superseded'}:continue
+                        if row.get('status') == 'archived' or (
+                                row.get('status') == 'superseded' and not row.get('replacement_refs')):
+                            continue
                         _, path = index[row['object_ref']]
                         found.append({**row, 'path': str(Path(path).resolve()), 'workspace': workspace['name'], 'workspace_path': workspace['path'],
                                       'business_id': bid, 'business': business.get('name') or bid})
         except (OSError, ValueError, KeyError):continue
     found.sort(key=lambda r: -r.get('lexical_score', 0))
     return found[:limit]
+
+
+def preview(root, bid, ref):
+    """Resolve a shared result again under the source's current read permission."""
+    from workspace_goals import discoverable
+    from workspace_search import record_preview, replacement_refs
+
+    target = Path(root).resolve()
+    origin = next((item for item in readable_workspaces() if Path(item['path']) == target), None)
+    if not origin:
+        raise ValueError('This workspace is no longer available for reading.')
+    with workspace_scope(target):
+        if not any(row['id'] == bid for row in business_directory()):
+            raise ValueError('This organization is no longer available.')
+        index = object_index(bid)
+        obj, path = index.get(ref, (None, None))
+        if not obj or not discoverable(obj) or not allowed(target):
+            raise ValueError('This saved record is no longer available for reading.')
+        row = record_preview(obj, path)
+        row['replacement_refs'] = replacement_refs((item for item, _ in index.values()), [ref]).get(ref, [])
+        return {**row, 'workspace': origin['name'], 'workspace_path': origin['path'], 'business_id': bid}
 
 
 def main():

@@ -96,7 +96,7 @@ def linked(obj,ident):
 def findings(bid,ident,limit=30,at=None):
     """Findings and source memory linked to a watch: what its things add up to, newest evidence first within each status."""
     from workspace_lifecycle import archived
-    at=at or datetime.now(timezone.utc);rows=[];sources=[];replaced_by={}
+    at=at or datetime.now(timezone.utc);rows=[];sources=[];objects=[]
     for obj,where in object_index(bid).values():
         if archived(obj) or not linked(obj,ident):continue
         if obj.get('object_type')=='SourceProfile':
@@ -104,7 +104,7 @@ def findings(bid,ident,limit=30,at=None):
                             'watch_status':obj.get('watch_status'),'last_checked_at':obj.get('last_checked_at')});continue
         if obj.get('object_type')!='Insight':continue
         bos=(obj.get('extensions') or {}).get('businessos') or {}
-        if bos.get('supersedes'):replaced_by[bos['supersedes']]=obj['id']
+        objects.append(obj)
         links=[l for l in obj.get('evidence_links') or [] if isinstance(l,dict)]
         count=lambda kind:sum(l.get('relationship')==kind for l in links)
         review=bos.get('review_after')
@@ -113,8 +113,14 @@ def findings(bid,ident,limit=30,at=None):
         rows.append({'id':obj['id'],'statement':str(obj.get('statement',''))[:800],'record':storage_ref(where),'status':obj.get('status'),'reviewed_at':obj.get('reviewed_at'),
                      'review_after':review,'needs_review':due,'updated_at':obj.get('updated_at'),'supersedes':bos.get('supersedes'),
                      'evidence':{'supports':count('supports')+count('derived_from'),'extends':count('extends'),'contradicts':count('contradicts')}})
-    for r in rows:
-        if r['id'] in replaced_by:r['superseded_by']=replaced_by[r['id']]
+    from workspace_search import replacement_refs
+    replaced_by = replacement_refs(objects, [r['id'] for r in rows if r['status']=='superseded'])
+    for row in rows:
+        successors = replaced_by.get(row['id'], [])
+        if len(successors) == 1:
+            row['superseded_by'] = successors[0]['object_ref']
+        elif successors:
+            row['replacement_refs'] = successors
     current=[r for r in rows if r['status'] not in {'superseded','archived'}]
     current.sort(key=lambda r:str(r.get('updated_at') or ''),reverse=True);current.sort(key=lambda r:FINDING_ORDER.get(r['status'],4))
     replaced=sorted([r for r in rows if r['status']=='superseded'],key=lambda r:r.get('updated_at') or '',reverse=True)

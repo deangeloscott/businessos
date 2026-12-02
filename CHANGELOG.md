@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- **Search inside saved files.** Search and Files can find words in readable workspace text documents and linked folders, show the matching line, and open the original. The same lookup is available to AI apps through the workspace CLI.
+- **Find what replaced a finding.** Older results link to the current finding and show its status. Competing replacements stay visible.
+- **Read shared workspace knowledge in Search.** Workspaces that allow reading can appear by name in Search and open in a read-only preview.
+
 ## 0.7.9 Alpha — 2026-11-30
 - **Scheduled changes are confirmed.** AURA checks with the computer’s scheduler before saving a new time, pause or resume. If a change fails, AURA tries to restore the previous schedule and says when it can’t confirm the result.
 - **New tasks use your app permissions.** AURA uses the app setting you chose, including full access. You can choose a different setting for a task. Existing tasks keep their saved permissions.
