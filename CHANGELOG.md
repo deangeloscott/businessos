@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.10 Alpha — 2026-12-02
 - **Search inside saved files.** Search and Files can find words in readable workspace text documents and linked folders, show the matching line, and open the original. The same lookup is available to AI apps through the workspace CLI.
 - **Find what replaced a finding.** Older results link to the current finding and show its status. Competing replacements stay visible.
 - **Read shared workspace knowledge in Search.** Workspaces that allow reading can appear by name in Search and open in a read-only preview.
