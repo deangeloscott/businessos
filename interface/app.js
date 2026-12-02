@@ -2105,7 +2105,7 @@ const settingsGroups=[
   ['Workspaces',[['workspace-manager','Your workspaces','Switch, start a new one, or open one from a folder','business folder new open switch create add'],['share-settings','Share or import','Copy information, files or projects between workspaces','export import package share copy'],['workspace-reading','Reading across workspaces','Let your other workspaces use what this one knows','share read other workspaces research knowledge findings']]],
   ['Backups & history',[['workspace-backups','Back up or restore','Keep a copy of your workspace somewhere safe','backup restore copy'],['workspace-history','Version history','Earlier versions of your files','undo restore previous version']]],
   ['You',[['account-settings','Profile','Your name, picture and how you like your AI to work','name avatar preferences'],['personalize-menu','Personalization','Style, appearance, accent colour, text size and density','theme dark light colour color font size compact retro style look']]],
-  ['AURA',[['startup-settings','Startup & updates','Open AURA at sign-in and keep it up to date','update version launch remove uninstall delete removing'],['hermes-messages','Phone messages','Chat with Hermes from your phone, and get notices there','telegram discord whatsapp hermes gateway phone mobile notify text'],['review-setup','Quick setup & tour','Connect an AI and see where things are','onboarding tour setup'],['support-report','Feedback & help','Suggest a feature or get help with a problem','bug help report feature support troubleshooting']]],
+  ['AURA',[['startup-settings','Startup & updates','Open AURA at sign-in and keep it up to date','update version launch remove uninstall delete removing'],['hermes-messages','Phone messages','Chat with Hermes from your phone, and get notices there','telegram discord whatsapp hermes gateway phone mobile notify text'],['review-setup','Quick setup & tour','Connect an AI and see where things are','onboarding tour setup'],['tools-guide','Recommended tools & services','Optional apps, services, and setup guidance','guide recommendations add-ons integrations providers ffmpeg viraltrac drive libreoffice'],['support-report','Feedback & help','Suggest a feature or get help with a problem','bug help report feature support troubleshooting']]],
 ];
 async function workspaceReading(){
   const data=await api('/api/reading'),here=data.readable_here||[];
@@ -2264,6 +2264,19 @@ const present=()=>{if(document.hidden||Date.now()-presenceSent<30000)return;pres
 document.addEventListener('visibilitychange',present);
 // A chat from your phone updates within seconds while it's open (Hermes's records are checked, not re-read).
 setInterval(()=>{if(state.chatMeta?.gateway&&!document.hidden)checkNativeChanges();},5000);
+const toolsGuideUrl='https://github.com/deangeloscott/businessos/blob/main/docs/tools-and-services.md';
+async function openToolsGuide(){
+  details('Recommended tools & services','<article id="tools-guide" class="message guidance-preview"><p role="status">Opening guide…</p></article>');
+  const guide=$('#tools-guide');
+  try{
+    const {markdown}=await api('/api/tools-guide');
+    const body=markdown.replace(/^# [^\n]+\n+/,'')
+      .replace(/\]\(([\w-]+\.md(?:#[\w-]+)?)\)/g,(_,path)=>']('+new URL(path,toolsGuideUrl).href+')');
+    guide.innerHTML=chatMarkdown(body);
+  }catch{
+    guide.innerHTML=`<p>The bundled guide couldn’t open. <a href="${toolsGuideUrl}" target="_blank" rel="noopener noreferrer">Open the guide on GitHub</a>.</p>`;
+  }
+}
 function openSettings(query=''){
   closeAnchoredSurface(false);if($('#more-dialog').open)$('#more-dialog').close();
   const update=$('#update-menu-status')?.textContent.trim();
@@ -2274,7 +2287,7 @@ function openSettings(query=''){
 document.addEventListener('click',event=>{
   const b=event.target.closest('#open-settings,[data-settings-open]');if(!b)return;
   if(b.id==='open-settings'){openSettings();return;}
-  const own={'app-versions':openAppVersions,'hermes-messages':openPhoneMessages,'your-ai':openYourAI}[b.dataset.settingsOpen],target=own?null:$('#'+b.dataset.settingsOpen);if(!own&&!target)return;
+  const own={'app-versions':openAppVersions,'hermes-messages':openPhoneMessages,'your-ai':openYourAI,'tools-guide':openToolsGuide}[b.dataset.settingsOpen],target=own?null:$('#'+b.dataset.settingsOpen);if(!own&&!target)return;
   closeAnchoredSurface(false);if($('#more-dialog').open)$('#more-dialog').close();
   if(own){attempt(()=>own());return;}
   target.click();
@@ -2509,7 +2522,7 @@ async function fileDetails(path, match={}) {
 async function showComponents(){
   if(!document.querySelector('link[href="/file-editor.css"]')){const link=document.createElement('link');link.rel='stylesheet';link.href='/file-editor.css';document.head.append(link);}
   $('#more-dialog').close();const data=await api('/api/components');
-  details('What makes up AURA',`<p class="shell-help">Included components run locally. Connected AI apps, models and optional tools remain separate.</p><div class="component-list"><article><strong>AURA</strong><p>Local browser interface, Python file and workspace operations, and organization-owned memory.</p><small>Python · PyYAML · jsonschema · <a href="https://github.com/deangeloscott/businessos/blob/main/docs/components.md" target="_blank" rel="noopener noreferrer">Architecture and component guide ↗</a></small></article>${data.components.map(c=>`<article><strong>${esc(c.name)} · ${esc(c.version)}</strong><p>${esc(c.purpose)}</p><small>${esc(c.license)} · Included with AURA · <a href="${esc(c.source)}" target="_blank" rel="noopener noreferrer">Source ↗</a></small></article>`).join('')}<article><strong>Optional tools and connections</strong><p>AI apps and models, LibreOffice, FFmpeg, and Google’s editors are not bundled or required.</p><a href="https://github.com/deangeloscott/businessos/blob/main/docs/tools-and-services.md" target="_blank" rel="noopener noreferrer">Tools and setup guidance ↗</a></article></div><details><summary>Third-party notices</summary><a href="/vendor/THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener noreferrer">Read included license notices</a></details>`);
+  details('What makes up AURA',`<p class="shell-help">Included components run locally. Connected AI apps, models and optional tools remain separate.</p><div class="component-list"><article><strong>AURA</strong><p>Local browser interface, Python file and workspace operations, and organization-owned memory.</p><small>Python · PyYAML · jsonschema · <a href="https://github.com/deangeloscott/businessos/blob/main/docs/components.md" target="_blank" rel="noopener noreferrer">Architecture and component guide ↗</a></small></article>${data.components.map(c=>`<article><strong>${esc(c.name)} · ${esc(c.version)}</strong><p>${esc(c.purpose)}</p><small>${esc(c.license)} · Included with AURA · <a href="${esc(c.source)}" target="_blank" rel="noopener noreferrer">Source ↗</a></small></article>`).join('')}<article><strong>Optional tools and connections</strong><p>AI apps and models, LibreOffice, FFmpeg, and Google’s editors are not bundled or required.</p><a href="${toolsGuideUrl}" target="_blank" rel="noopener noreferrer">Tools and setup guidance ↗</a></article></div><details><summary>Third-party notices</summary><a href="/vendor/THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener noreferrer">Read included license notices</a></details>`);
 }
 
 function prompt(text) {

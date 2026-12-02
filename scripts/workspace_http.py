@@ -273,6 +273,9 @@ def handler_for(app):
                         elif route=='/api/running':result=workspace_views.running(owner,bid,query.get('project',''),query.get('goal',''),query.get('collection',''))
                         else:result=workspace_views.progress(bid,query.get('goal'))
                     self.send(200,result)
+                elif route == '/api/tools-guide':
+                    markdown = (PRODUCT_ROOT / 'docs/tools-and-services.md').read_text(encoding='utf-8')
+                    self.send(200, {'markdown': markdown})
                 elif route == '/api/components':
                     self.send(200,workspace_catalog.read_json(PRODUCT_ROOT/'distribution/ui-components.json',{'components':[]}))
                 elif route in {'/api/project-resources','/api/project-binding','/api/collections'}:
