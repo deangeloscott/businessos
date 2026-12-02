@@ -649,11 +649,14 @@ def handoff(updater, workspace, business, port, extra):
     updater.save(active=str(target), previous=str(previous), launch_roots=roots, error='', settled_from='', home_note='',
                  last_update=updater.result('rolled_back' if target_version != skipped_version else 'updated', target_version),
                  skipped=skipped_version)
-    if startup.get('enabled'):
+    # A registered home launcher already follows the new active version. Keep its shortcut and workspace choices.
+    registered = Path(startup.get('product') or '.').resolve()
+    if startup.get('enabled') and registered not in home_folders({'launch_roots': roots}, updater.store):
         try:
             workspace_startup.configure(True, target, workspace, business, extra, interpreter=bundled_python(target))
         except (OSError, ValueError, subprocess.SubprocessError):
-            updater.save(error='AURA updated. Open Settings → Startup & updates and save once to update automatic startup.')
+            updater.save(error='AURA updated, but couldn’t update starting at sign-in. In Settings → Startup & updates, '
+                               'turn Start AURA when I sign in off and on again.')
     updater.cancel_pending()
 
 
@@ -777,7 +780,7 @@ def settle(updater, wait=120):
         if done:
             import workspace_startup
             startup = workspace_startup.status()
-            if startup.get('enabled') and startup.get('workspace') and Path(startup.get('product') or '.').resolve() != done[0]:
+            if startup.get('enabled') and startup.get('workspace') and Path(startup.get('product') or '.').resolve() not in homes:
                 workspace_startup.configure(True, done[0], startup['workspace'], interpreter=bundled_python(done[0]))
         return done
     except (OSError, ValueError, subprocess.SubprocessError) as error:

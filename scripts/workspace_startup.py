@@ -52,6 +52,25 @@ def launch_background(argv, product):
     return process.pid
 
 
+def _windows_shortcut(target, argv, folder, settings):
+    """Write a Windows shortcut through Windows PowerShell's shortcut object (Python has no built-in way)."""
+    def quoted(value):
+        return "'" + str(value).replace("'", "''") + "'"
+    command = ("$ErrorActionPreference='Stop';$s=(New-Object -ComObject WScript.Shell).CreateShortcut(" + quoted(target) + ");"
+               "$s.TargetPath=" + quoted(argv[0]) + ";$s.Arguments=" + quoted(subprocess.list2cmdline(argv[1:])) +
+               ";$s.WorkingDirectory=" + quoted(folder) + ";" + settings + "$s.Save()")
+    encoded = base64.b64encode(command.encode('utf-16-le')).decode('ascii')
+    powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    try:
+        subprocess.run([str(powershell), '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+                       check=True, timeout=15, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise ValueError('Windows PowerShell isn’t responding on this computer, so AURA couldn’t make the shortcut. '
+                         'Restarting Windows usually fixes this; then try again.') from None
+    except subprocess.CalledProcessError:
+        raise ValueError('Windows couldn’t make the shortcut. Try again; if it keeps happening, report it from Settings.') from None
+
+
 def registration():
     if sys.platform == 'win32':
         return Path(os.environ['APPDATA']) / 'Microsoft/Windows/Start Menu/Programs/Startup/ViralTrac AURA.lnk'
@@ -110,16 +129,7 @@ def configure(enabled, product, workspace, business='', extra=(), interpreter=No
     target.parent.mkdir(parents=True, exist_ok=True)
     state_dir().mkdir(parents=True, exist_ok=True)
     if sys.platform == 'win32':
-        def quoted(value):
-            return "'" + str(value).replace("'", "''") + "'"
-        command = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut(" + quoted(target) + ");"
-                   "$s.TargetPath=" + quoted(argv[0]) + ";$s.Arguments=" + quoted(subprocess.list2cmdline(argv[1:])) +
-                   ";$s.WorkingDirectory=" + quoted(product) + ";$s.WindowStyle=7;"
-                   "$s.Description='Start the local AURA interface';$s.Save()")
-        encoded = base64.b64encode(command.encode('utf-16-le')).decode('ascii')
-        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-        subprocess.run([str(powershell), '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-                       check=True, timeout=15, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        _windows_shortcut(target, argv, product, "$s.WindowStyle=7;$s.Description='Start the local AURA interface';")
     elif sys.platform == 'darwin':
         # launchd starts programs with only the system folders on the search path; keep the one AI apps were found on.
         target.write_bytes(plistlib.dumps({'Label':'com.viraltrac.aura', 'ProgramArguments':argv,
@@ -342,15 +352,7 @@ def configure_shortcut(enabled, product):
     argv = _opener(root)
     target.parent.mkdir(parents=True, exist_ok=True)
     if sys.platform == 'win32':
-        def quoted(value):
-            return "'" + str(value).replace("'", "''") + "'"
-        command = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut(" + quoted(target) + ");"
-                   "$s.TargetPath=" + quoted(argv[0]) + ";$s.Arguments=" + quoted(subprocess.list2cmdline(argv[1:])) +
-                   ";$s.WorkingDirectory=" + quoted(root) + ";$s.Description='Open AURA';$s.Save()")
-        encoded = base64.b64encode(command.encode('utf-16-le')).decode('ascii')
-        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-        subprocess.run([str(powershell), '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-                       check=True, timeout=15, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        _windows_shortcut(target, argv, root, "$s.Description='Open AURA';")
     elif sys.platform == 'darwin':
         # A small app made here, not downloaded, so macOS opens it without asking. Apps started from the Dock get only
         # the system folders on their search path; keep the one AI apps were found on.

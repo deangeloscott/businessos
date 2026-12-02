@@ -220,11 +220,16 @@ HTTPServer(('127.0.0.1',int(sys.argv[sys.argv.index('--port')+1])),Handler).serv
             sock.bind(('127.0.0.1', 0)); return sock.getsockname()[1]
     hand = updates.Updater(current, base / 'handoff'); hand.store.mkdir()
     hand.prepared = newer.parent / 'new app' / '..' / 'new app'
-    with patch.object(updates, 'bundled_python', return_value=Path(sys.executable)), patch('workspace_startup.status', return_value={'enabled': False}), patch.object(updates.subprocess, 'Popen', side_effect=spawn):
+    login = {'enabled': True, 'product':str(current), 'workspace':str(workspace)}
+    with patch.object(updates, 'bundled_python', return_value=Path(sys.executable)), \
+         patch('workspace_startup.status', return_value=login), \
+         patch('workspace_startup.configure') as configure_login, \
+         patch.object(updates.subprocess, 'Popen', side_effect=spawn):
         try:
             updates.handoff(hand, workspace, '', port(), [])
             assert updates.read(hand.path)['active'] == str(newer)
             assert updates.read(hand.path)['skipped'] == '0.2.2'
+            configure_login.assert_not_called()  # The registered original launcher follows the updated pointer.
             with patch.object(updates, 'state_dir', return_value=base / 'pointer'):
                 updates.write(base / 'pointer/updates/settings.json', updates.read(hand.path))
                 assert updates.launch_target(current) == newer

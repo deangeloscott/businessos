@@ -5,6 +5,15 @@
 - **Find what replaced a finding.** Older results link to the current finding and show its status. Competing replacements stay visible.
 - **Read shared workspace knowledge in Search.** Workspaces that allow reading can appear by name in Search and open in a read-only preview.
 
+From turning on Start AURA when I sign in on 0.7.9:
+- **Startup choices say why they didn't save.** On Windows, AURA makes the sign-in and Start menu shortcuts through Windows PowerShell. When PowerShell isn't responding, the choice used to switch back with a general error. It now says PowerShell isn't responding and that restarting Windows usually fixes it.
+- **Startup choices save independently.** Changing the app shortcut only saves that choice. Changing sign-in startup, or switching workspaces with it enabled, uses the user's AURA folder and its own Python.
+- **Updates keep the sign-in shortcut pointing at your AURA folder.** The original launcher follows the current version during an update. Settings checks against that launcher so it can tell you accurately what opens at sign-in.
+- **Accounts opens sooner.** Checking whether Pi can switch accounts waits 10 seconds at most instead of a minute.
+- The message after an update that couldn't change starting at sign-in says to turn it off and on again, since Startup no longer has a Save button.
+- **Settings shows what was saved.** Update, plan-limit, and phone settings go back to the last saved choice if a change fails. Appearance previews clear when you leave Personalization. A slow Share or import load no longer takes you out of the setting you opened next.
+- **Restore and move reuse workspace setup directly.** AURA uses the same setup for either copy. Restoring a backup leaves the current workspace open.
+
 ## 0.7.9 Alpha — 2026-11-30
 - **Scheduled changes are confirmed.** AURA checks with the computer’s scheduler before saving a new time, pause or resume. If a change fails, AURA tries to restore the previous schedule and says when it can’t confirm the result.
 - **New tasks use your app permissions.** AURA uses the app setting you chose, including full access. You can choose a different setting for a task. Existing tasks keep their saved permissions.

@@ -38,7 +38,9 @@ def main():
         saved = workspace_storage.backup(source, backups)
         assert saved['verified'] and asset.read_text(encoding='utf-8').startswith('A useful')
         target = base / 'Restored workspace'
+        from _common import workspace_root
         restored = workspace_storage.restore(saved['path'], target)
+        assert workspace_root().resolve() == source.resolve(), 'Restoring must leave the current workspace selected'
         assert restored['verified'] and (target / asset.relative_to(source)).read_bytes() == asset.read_bytes()
         assert workspace_storage.inspect(target)['businesses'][0]['id'] == bid
         for folder in (source, target):

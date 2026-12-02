@@ -115,6 +115,34 @@ def main():
         worker.start()
         first, second = startup.RunningAura(ROOT), startup.RunningAura(ROOT / 'another-aura-folder')
         try:
+            # Both settings use the original install even if this process runs from a different copy.
+            home = base / "Original AURA's folder"
+            runtime = home / '.aura-runtime'
+            runtime.mkdir(parents=True)
+            (runtime / 'python.exe').touch()
+            (home / 'BUNDLED-RUNTIME.json').write_text(json.dumps({'interpreter':'.aura-runtime/python.exe'}))
+            def save_startup(**changes):
+                req = Request(f'http://127.0.0.1:{server.server_port}/api/startup',
+                    data=json.dumps(dict(changes,business=bid)).encode(),
+                    headers={'Content-Type':'application/json','X-Aura-Token':app.token})
+                with urlopen(req,timeout=20) as response:
+                    return json.load(response)
+            with patch.object(app, 'launcher_root', return_value=home):
+                result = save_startup(enabled=True)
+                assert result['enabled'] and result['uses_launcher_root'] and Path(result['product']) == home
+                startup_before = startup.registration().read_bytes()
+                with patch.object(startup, 'configure', side_effect=AssertionError('Do not rewrite sign-in')) as untouched:
+                    assert save_startup(shortcut=True)['shortcut']['enabled']
+                    result = save_startup(shortcut=False)
+                    assert not result['shortcut']['enabled'] and result['enabled']
+                    untouched.assert_not_called()
+                assert startup.registration().read_bytes() == startup_before
+                assert save_startup(shortcut=True)['shortcut']['enabled']
+                with patch.object(startup, 'configure_shortcut', side_effect=AssertionError('Do not rewrite the menu')) as untouched:
+                    result = save_startup(enabled=False)
+                    assert not result['enabled'] and result['shortcut']['enabled']
+                    untouched.assert_not_called()
+                assert not save_startup(shortcut=False)['shortcut']['enabled']
             assert first.acquire()
             first.publish(server.server_port,app.token)
             assert not second.acquire(), 'one AURA at a time for these settings, from whichever folder'

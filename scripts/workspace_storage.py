@@ -9,7 +9,7 @@ import sys
 import tempfile
 import zipfile
 
-from _common import PRODUCT_ROOT, workspace_root,path_link as linked
+from _common import PRODUCT_ROOT, workspace_root, workspace_scope, path_link as linked
 from migrate_workspace import NAMESPACES, _source_files, _sha256
 import workspace_catalog
 
@@ -435,16 +435,19 @@ def _restore(archive, destination, report=_quiet):
         target.mkdir(exist_ok=True)
         _copy_into(target, rows, report, created, 'Restoring your files')
         normalize_file_links(target, manifest.get('source_workspace'))
-        # Set up only scaffold/profile, in a separate process so active selection
-        # does not change until the caller explicitly opens this restored folder.
-        env = dict(os.environ, BUSINESSOS_WORKSPACE=str(target), BUSINESSOS_WORKSPACE_CONFIG=str(target / '.businessos/workspace.json'))
-        flags = {'creationflags':subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
-        result = subprocess.run([sys.executable, str(PRODUCT_ROOT / 'scripts/configure_workspace.py'), str(target), '--profile', profile.get('profile','power_user'), '--no-link', '--json',
-                                 *(['--no-knowledge'] if profile.get('knowledge_enabled') is False else [])],
-                                env=env, capture_output=True, text=True, encoding='utf-8', timeout=30, **flags)
-        if result.returncode:
-            raise ValueError('Your files were restored, but setup needs attention. Keep the backup and ask your AI to finish connecting the restored folder.')
+        try:
+            _configure_copy(target, profile)
+        except (OSError, ValueError) as exc:
+            raise ValueError('Your files were restored, but setup needs attention. Keep the backup and ask your AI to finish connecting the restored folder.') from exc
     return {'path':str(target), 'files':len(rows), 'verified':True}
+
+
+def _configure_copy(target, profile):
+    from configure_workspace import configure
+    # Only the copy gets scaffold and profile data. The active workspace and its pointer stay in place.
+    with workspace_scope(target):
+        configure(target, profile.get('profile', 'power_user'),
+                  profile.get('knowledge_enabled') is not False, write_link=False)
 
 
 def _copy_into(target, rows, report, created, step):
@@ -483,11 +486,7 @@ def relocate(source, destination, report=_quiet):
         _remove_written(target, [r[0] for r in rows], created);raise
     normalize_file_links(target,str(source))
     profile = workspace_catalog.read_json(source / '.businessos/workspace.json',{})
-    flags = {'creationflags':subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
-    env = dict(os.environ, BUSINESSOS_WORKSPACE=str(target), BUSINESSOS_WORKSPACE_CONFIG=str(target / '.businessos/workspace.json'))
-    subprocess.run([sys.executable,str(PRODUCT_ROOT / 'scripts/configure_workspace.py'),str(target),
-        '--profile',profile.get('profile','power_user'),'--no-link','--json',
-        *(['--no-knowledge'] if profile.get('knowledge_enabled') is False else [])],env=env,check=True,capture_output=True,timeout=30,**flags)
+    _configure_copy(target, profile)
     return {'path':str(target),'files':len(rows),'verified':True,'source_retained':True}
 
 

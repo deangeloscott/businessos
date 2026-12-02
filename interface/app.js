@@ -363,7 +363,18 @@ async function showAccounts(app=''){
     ${appSections}
     ${data.histories?.length?`<section class="accounts-section"><h3>Your apps’ conversations</h3><p class="small-note">AURA’s backup keeps your business and saved work. Each app keeps its full conversations in its own folder; include these in your computer’s backup.</p>${data.histories.map(h=>`<p class="small-note"><strong>${esc(h.app)}:</strong> <code>${esc(h.folder)}</code></p>`).join('')}</section>`:''}`);
   const host=$('#detail');
-  host.querySelectorAll('[data-policy]').forEach(select=>select.addEventListener('change',()=>attempt(async()=>{await api('/api/accounts',{business:state.business,action:'policy',changes:{[select.dataset.policy]:select.value}});notice('Saved.');await loadLimitOptions();})));
+  host.querySelectorAll('[data-policy]').forEach(select=>{
+    let saved=select.value;
+    select.addEventListener('change',()=>attempt(async()=>{
+      const key=select.dataset.policy,requested=select.value;
+      select.disabled=true;
+      try{
+        const result=await api('/api/accounts',{business:state.business,action:'policy',changes:{[key]:requested}});
+        saved=result.policy?.[key]??requested;
+      }finally{select.value=saved;select.disabled=false;}
+      notice('Saved.');await loadLimitOptions();
+    }));
+  });
   $('#claude-account-form')?.addEventListener('submit',event=>{event.preventDefault();attempt(async()=>{const f=new FormData(event.target);await api('/api/accounts',{business:state.business,action:'claude_add',token:f.get('token')});state.claudeAddFailed=false;notice('Claude account added.');await showAccounts();});});
   // Pi's accounts need its third-party extension: Add account sets it up (once, after asking), then opens Pi's /login.
   host.querySelector('[data-pi-add]')?.addEventListener('click',()=>attempt(async()=>{if(!(await askConfirm('Pi keeps several accounts with pi-multi-account, a third-party extension. Install it through Pi’s installer, then sign in?',{action:'Install and sign in'})))return;notice('Installing in Pi…');await api('/api/accounts',{business:state.business,action:'pi_install'});$('#detail').close();state.terminalReturn=showAccounts;await window.auraTerminal.open({command:'pi-add-account'});notice('');}));
@@ -1790,7 +1801,33 @@ async function syncSchedules(force=false) {
   } finally {state.scheduleLoading=false;}
 }
 function startupSection(startup) {
-  return `<section class="startup-section"><h3>Startup</h3><form id="startup-form"><label class="startup-choice"><input type="checkbox" name="enabled" ${startup.enabled?'checked':''} ${startup.supported?'':'disabled'}> Start AURA when I sign in</label><p class="small-note">${startup.supported?'Keeps AURA available in the background on this computer.':'Automatic startup is unavailable on this system.'}</p>${startup.shortcut?.supported?`<label class="startup-choice"><input type="checkbox" name="shortcut" ${startup.shortcut.enabled?'checked':''}> ${esc(startup.shortcut.label)}</label><p class="small-note">Open AURA from there, without finding its folder.</p>`:''}${startup.enabled&&startup.product&&startup.product!==state.data.product?'<p class="small-note">Sign-in opens another copy of AURA. <button class="text-button">Use this one</button></p>':startup.enabled&&startup.workspace&&startup.workspace!==state.data.workspace?'<p class="small-note">Sign-in opens another workspace. <button class="text-button">Use this one</button></p>':''}<p id="startup-save-status" class="small-note" role="status"></p></form></section>`;
+  return `<section class="startup-section"><h3>Startup</h3><form id="startup-form"><label class="startup-choice"><input type="checkbox" name="enabled" ${startup.enabled?'checked':''} ${startup.supported?'':'disabled'}> Start AURA when I sign in</label><p class="small-note">${startup.supported?'Keeps AURA available in the background on this computer.':'Automatic startup is unavailable on this system.'}</p>${startup.shortcut?.supported?`<label class="startup-choice"><input type="checkbox" name="shortcut" ${startup.shortcut.enabled?'checked':''}> ${esc(startup.shortcut.label)}</label><p class="small-note">Open AURA from there, without finding its folder.</p>`:''}${startup.enabled&&startup.uses_launcher_root===false?'<p class="small-note" data-startup-location>Sign-in opens another copy of AURA. <button type="submit" class="text-button">Use this one</button></p>':startup.enabled&&startup.workspace&&startup.workspace!==state.data.workspace?'<p class="small-note" data-startup-location>Sign-in opens another workspace. <button type="submit" class="text-button">Use this one</button></p>':''}<p id="startup-save-status" class="small-note" role="status"></p></form></section>`;
+}
+async function saveStartupSetting(form, changes) {
+  if(form.dataset.saving)return;
+  const enabled=form.elements.namedItem('enabled'),shortcut=form.elements.namedItem('shortcut'),status=form.querySelector('#startup-save-status');
+  const controls=[...form.querySelectorAll('input,button')].filter(control=>!control.disabled);
+  const sync=result=>{
+    enabled.checked=result.enabled;if(shortcut)shortcut.checked=!!result.shortcut?.enabled;
+    if(!result.enabled||(result.uses_launcher_root&&(!result.workspace||result.workspace===state.data.workspace)))form.querySelector('[data-startup-location]')?.remove();
+  };
+  form.dataset.saving='1';
+  controls.forEach(control=>{control.disabled=true;});
+  status.textContent='Saving…';
+  const workspace=state.data.workspace,business=state.business;
+  try{
+    const saved=await api('/api/startup',{business,...changes});
+    if(form.isConnected&&workspace===state.data.workspace){sync(saved);status.textContent='Saved.';}
+  }catch(error){
+    const actual=await api('/api/startup').catch(()=>null);
+    if(form.isConnected&&workspace===state.data.workspace){
+      if(actual)sync(actual);
+      else for(const [name,on] of Object.entries(changes)){const box=form.elements.namedItem(name);if(box)box.checked=!on;}
+      status.textContent='';throw error;
+    }
+  }finally{
+    delete form.dataset.saving;controls.forEach(control=>{control.disabled=false;});
+  }
 }
 /* Removing AURA: there is no installer, so deleting its folder is the uninstall. This takes away first what AURA set up
    on the computer outside that folder, so nothing is left running for a folder that's gone. */
@@ -2036,6 +2073,7 @@ function syncPanelBack(){
 /* `panel` names what the panel shows (an id, not its title, which two things can share): opening a different one inside
    an open panel is a new step; the same one is the panel refreshing itself. */
 function details(title,html,mode='panel',anchor=null,panel=title){
+  if($('#profile-form')&&document.documentElement?.dataset.previewing)restoreLook();
   const d=$('#detail'),wasOpen=d.open&&anchoredSurface?.dialog!==d;
   const page=mode==='page'||(state.view==='sharing'&&mode!=='context'),modal=!anchor&&!page&&mode!=='context';
   // A new step inside an open panel; the same title is the panel refreshing itself.
@@ -2081,7 +2119,11 @@ function appRecordsToggle(){
     <label class="check-label settings-check"><input type="checkbox" id="api-estimates" ${state.data?.api_estimates?'checked':''}><span>Estimate cost at API prices when an app reports only tokens (downloads OpenRouter’s public price list)</span></label>`;
 }
 document.addEventListener('change',event=>{
-  if(event.target.closest('#startup-form')&&event.target.type==='checkbox'){event.target.form.requestSubmit();return;}
+  if(event.target.form?.id==='startup-form'&&event.target.type==='checkbox'){
+    const box=event.target;
+    attempt(()=>saveStartupSetting(box.form,{[box.name]:box.checked}));
+    return;
+  }
   if(!['read-app-records','api-estimates'].includes(event.target.id))return;
   const on=event.target.checked,field=event.target.id==='read-app-records'?'read_app_records':'api_estimates';
   attempt(async()=>{try{await api('/api/preferences',{[field]:on});state.data[field]=on;}catch(error){event.target.checked=!on;throw error;}});
@@ -2197,11 +2239,22 @@ async function openPhoneMessages(){
     <select id="phone-after" aria-label="How long away before texting" ${d.phone?.on?'':'disabled'}>${[5,10,30,60].map(m=>`<option value="${m}" ${(d.phone?.after||600)===m*60?'selected':''}>${m<60?m+' minutes':'1 hour'}</option>`).join('')}</select>
     ${d.phone?.problem?`<p class="small-note app-problem">${esc(d.phone.problem)}</p>`:''}`);
   const chats=$('#phone-chats'),pick=$('#phone-chats-business'),phone=$('#phone-notices'),after=$('#phone-after');
-  const save=(change,undo)=>attempt(async()=>{try{await api('/api/hermes-messages',change);notice('Saved.');}catch(error){undo();throw error;}});
-  chats.onchange=()=>{pick.disabled=!chats.checked;save({chats:chats.checked?pick.value||state.business:''},()=>{chats.checked=!chats.checked;pick.disabled=!chats.checked;});};
-  pick.onchange=()=>save({chats:pick.value},()=>{});
-  phone.onchange=()=>{after.disabled=!phone.checked;save({phone:phone.checked,...(phone.checked?{phone_after:Number(after.value)}:{})},()=>{phone.checked=!phone.checked;after.disabled=!phone.checked;});};
-  after.onchange=()=>save({phone_after:Number(after.value)},()=>{});
+  let saved=d;
+  const save=change=>attempt(async()=>{
+    [chats,pick,phone,after].forEach(control=>{control.disabled=true;});
+    try{saved=await api('/api/hermes-messages',change);}
+    finally{
+      chats.checked=!!saved.chats?.business;chats.disabled=!saved.gateway?.set_up;
+      pick.value=saved.chats?.business||state.business;pick.disabled=!chats.checked;
+      phone.checked=!!saved.phone?.on;phone.disabled=!saved.gateway?.home;
+      after.value=String((saved.phone?.after||600)/60);after.disabled=!phone.checked;
+    }
+    notice('Saved.');
+  });
+  chats.onchange=()=>save({chats:chats.checked?pick.value||state.business:''});
+  pick.onchange=()=>save({chats:pick.value});
+  phone.onchange=()=>save({phone:phone.checked,...(phone.checked?{phone_after:Number(after.value)}:{})});
+  after.onchange=()=>save({phone_after:Number(after.value)});
 }
 // Phone notices wait until you're away: any use of an AURA window says you're here (at most twice a minute).
 let presenceSent=0;
@@ -2512,6 +2565,7 @@ async function openSharing(key='') {
   opening.promise=(async()=>{
     state.view='sharing';$('#section-dialog').close();recordShellRoute();renderShell();$('#more-dialog').close();
     details('Share or import', '<p role="status">Finding saved information and files…</p>');
+    const panel = state.fileDetailTicket;
     const query=new URLSearchParams({business,workspace:state.data.workspace,...(key.startsWith('file:')?{file:key.slice(5)}:{})});
     const data=await api('/api/sharing?'+query);
     if(scope!==sharingScope()||sharingOpening!==opening||state.view!=='sharing')return;
@@ -2519,7 +2573,7 @@ async function openSharing(key='') {
     const selected=data.selected_key||(data.items.some(r=>r.key===key)?key:'');
     if(key&&!data.items.some(row=>row.key===selected))throw new Error('This item is no longer available for sharing. Reopen it and try again.');
     sharing={scope,business,...data,selected:new Set(selected?[selected]:[]),tab:'share',query:'',filter:'all',fileType:'all',selectedOnly:!!selected,stage:'select',selectionId:'',name:'',note:'',groupOpen:{},queryGroupOpen:{},groupLimits:{},recordByKey:new Map((state.data.records||[]).map(r=>['record:'+r.ref,r]))};
-    renderSharing();
+    if($('#detail').open&&panel===state.fileDetailTicket)renderSharing();
   })();
   try{return await opening.promise;}finally{if(sharingOpening===opening)sharingOpening=null;}
 }
@@ -3572,20 +3626,7 @@ document.addEventListener('submit',event=>{
       if(form.getAttribute('id')==='setup-form') { const result=await api('/api/setup',{name:data.get('name')});state.drafts??={};state.drafts[state.business]=$('#request').value;$('#request').value=state.drafts[result.business_id]||'';state.business=result.business_id; state.view='home'; state.chat=[];state.chatMeta=null;state.newAssistantId=null;state.newAssistantName='';state.hydrated=false; state.setupStep='welcome';state.connectionChecks=null;state.welcome=null;showMessages();$('#detail').close(); notice('Ready. What would you like to do?'); await refresh(); }
       if(form.getAttribute('id')==='custom-agent-form') { const saved=await api('/api/custom-agent',{name:data.get('name'),command:data.get('command')}); $('#detail').close(); notice(saved.name+' added. Choose it as your AI app.'); await refresh(); }
       if(form.getAttribute('id')==='business-form') { await api('/api/save',{business:state.business,kind:'business',name:data.get('name'),description:data.get('description')||'',ref:form.dataset.ref}); $('#detail').close(); notice('Saved.'); await refresh(); window.auraFocus?.afterDescription(data.get('description')||''); }
-      if(form.getAttribute('id')==='startup-form') {
-        // Each box saves when it changes; on failure both show what is actually set.
-        const shortcutBox=form.querySelector('[name=shortcut]'),enabledBox=form.querySelector('[name=enabled]');
-        $('#startup-save-status').textContent='Saving…';
-        try {
-          const saved=await api('/api/startup',{enabled:data.has('enabled'),business:state.business,...(shortcutBox?{shortcut:shortcutBox.checked}:{})});
-          enabledBox.checked=saved.enabled;if(shortcutBox)shortcutBox.checked=!!saved.shortcut?.enabled;
-          $('#startup-save-status').textContent='Saved.';form.querySelector('.small-note button')?.closest('p').remove();
-        } catch(error) {
-          const now=await api('/api/startup').catch(()=>null);
-          if(now){enabledBox.checked=now.enabled;if(shortcutBox)shortcutBox.checked=!!now.shortcut?.enabled;}
-          $('#startup-save-status').textContent='';throw error;
-        }
-      }
+      if(form.getAttribute('id')==='startup-form')await saveStartupSetting(form,{enabled:true});
       if(form.getAttribute('id')==='task-request-form') {
         const task=state.editingTask;
         await scheduleOperation({id:task.id,app:task.owner,action:'request',request:data.get('request')});
@@ -3636,7 +3677,15 @@ const scheduleTimer=setInterval(()=>syncSchedules().catch(()=>{}),30000);
 const scheduleOperationTimer=setInterval(()=>{if(!document.hidden&&state.scheduleJob?.status==='working')syncScheduleOperation().catch(()=>{});},2000);
 $('#appearance').addEventListener('change',()=>attempt(async()=>{const value=$('#appearance').value;await api('/api/preferences',{appearance:value});state.data.appearance=value;applyAppearance(value);}));
 document.addEventListener('change',event=>{if(event.target.id==='backup-linked')attempt(backupSummary);});
-document.addEventListener('change',event=>{if(event.target.id==='update-policy')attempt(async()=>{state.updates=await api('/api/updates',{action:'policy',policy:event.target.value});state.updateSignature='';renderUpdates();renderNotifications();});});
+document.addEventListener('change',event=>{
+  if(event.target.id!=='update-policy')return;
+  const select=event.target,policy=select.value;
+  attempt(async()=>{
+    select.disabled=true;
+    try{state.updates=await api('/api/updates',{action:'policy',policy});}
+    finally{state.updateSignature='';renderUpdates();renderNotifications();}
+  });
+});
 document.addEventListener('change',event=>{
   if(event.target.id==='organization-primary')organizationGroups(true);
   if(event.target.closest('#organization-sources'))organizationGroups();
@@ -3766,7 +3815,12 @@ document.addEventListener('change',event=>{
   if(event.target.name==='style')form.accent.innerHTML=accentOptions(form.style.value,'');
   document.documentElement.dataset.previewing='1';previewLook();
 });
-$('#detail').addEventListener('close',()=>{if(!document.documentElement.dataset.previewing)return;delete document.documentElement.dataset.previewing;applyProfile(state.profile);applyAppearance(state.data?.appearance||'system');});
+function restoreLook(){
+  if(!document.documentElement.dataset.previewing)return;
+  delete document.documentElement.dataset.previewing;
+  applyProfile(state.profile);applyAppearance(state.data?.appearance||'system');
+}
+$('#detail').addEventListener('close',restoreLook);
 function applyProfile(profile){
   queueMicrotask(previewLook);
   state.profile={display_name:'',sidebar_collapsed:false,sidebar_width:null,panel_width:480,text_size:15,accent:'forest',...profile,...panelWidthOverrides};

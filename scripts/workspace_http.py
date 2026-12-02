@@ -463,7 +463,7 @@ def handler_for(app):
                     result=workspace_schedules.history(query.get('id',''),[workspace_root(),*(row['path'] for row in app.recent_workspaces())])
                     self.send(200,json.loads(app.connections.redact(json.dumps(result))))
                 elif route == '/api/startup':
-                    self.send(200, {**workspace_startup.status(), 'shortcut':workspace_startup.shortcut_status()})
+                    self.send(200, app.startup_settings())
                 elif route == '/api/updates':
                     if query.get('editing') == '1':
                         app.update_editing_until = time.time() + 8
@@ -1088,16 +1088,15 @@ def handler_for(app):
                         app.option_cache.clear()
                         self.send(200, app.connections.rows())
                     elif route == '/api/startup':
-                        if not isinstance(data.get('enabled'), bool):
-                            raise ValueError('Choose whether AURA should start when you sign in.')
-                        # The shortcut is saved first: it is the quick one, and a startup problem shouldn't undo it.
-                        shortcut = workspace_startup.shortcut_status()
-                        if isinstance(data.get('shortcut'), bool) and data['shortcut'] != shortcut['enabled']:
-                            shortcut = workspace_startup.configure_shortcut(data['shortcut'], app.launcher_root())
-                        result = workspace_startup.configure(data['enabled'], PRODUCT_ROOT,
-                            workspace_root(), selected(data.get('business')) if data.get('business') else '',
-                            getattr(app, 'launch_extra', ()))
-                        self.send(200, {**result, 'shortcut':shortcut})
+                        changes = {name: data[name] for name in ('enabled', 'shortcut') if name in data}
+                        if not changes or any(not isinstance(value, bool) for value in changes.values()):
+                            raise ValueError('Choose a startup option to turn on or off.')
+                        if 'shortcut' in changes and changes['shortcut'] != workspace_startup.shortcut_status()['enabled']:
+                            workspace_startup.configure_shortcut(changes['shortcut'], app.launcher_root())
+                        if 'enabled' in changes:
+                            app.configure_startup(changes['enabled'],
+                                business=selected(data.get('business')) if data.get('business') else '')
+                        self.send(200, app.startup_settings())
                     elif route == '/api/schedules/action':
                         self.send(202, app.schedule_action(selected(data.get('business')),data))
                     elif route == '/api/schedules/stop':

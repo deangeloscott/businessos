@@ -817,7 +817,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         startup = workspace_startup.status()
         if startup.get('enabled'):
             try:
-                workspace_startup.configure(True,PRODUCT_ROOT,target,extra=self.launch_extra)
+                self.configure_startup(True, target)
             except (OSError, ValueError, subprocess.SubprocessError):
                 info['connection_note'] = 'Workspace opened. To start it when you sign in, choose Use this one in Settings → Startup & updates.'
         self.protect_format(str(target))
@@ -1913,6 +1913,20 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if workspace_updates.launch_target(root)==PRODUCT_ROOT.resolve():return root
         return PRODUCT_ROOT
 
+    def startup_settings(self):
+        status = workspace_startup.status()
+        product = status.get('product')
+        return {**status, 'uses_launcher_root': not product or Path(product).resolve() == self.launcher_root().resolve(),
+                'shortcut': workspace_startup.shortcut_status()}
+
+    def configure_startup(self, enabled, workspace=None, business=''):
+        root = self.launcher_root()
+        interpreter = None
+        if enabled and (root / 'BUNDLED-RUNTIME.json').is_file():
+            interpreter = workspace_updates.bundled_python(root)
+        return workspace_startup.configure(enabled, root, workspace or workspace_root(), business,
+                                           getattr(self, 'launch_extra', ()), interpreter=interpreter)
+
     def notify(self, bid, chat_id, title, kind='limit', task_id=None, goal_id=None, collection_id=None, item_title=None, item_id=None, due_at=None):
         """A bell notification for something that happened while the user may not be looking."""
         refs={k:v for k,v in {'task_id':task_id,'goal_id':goal_id,'collection_id':collection_id,'item_title':item_title,'item_id':item_id,'due_at':due_at}.items() if v}
@@ -2726,7 +2740,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         pi=None
         if action in {'list','pi_install'} and any(a['id']=='pi' and a['argv'] for a in installed_agents()):
             try:
-                listed=subprocess.run([*base('pi'),'list'],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=60,
+                # A quick check; the Accounts page shouldn't wait long on it (Add account sets it up either way).
+                listed=subprocess.run([*base('pi'),'list'],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=10,
                                       stdin=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)).stdout
                 pi={'installed':'pi-multi-account' in listed}
             except (OSError,subprocess.SubprocessError):pi=None
