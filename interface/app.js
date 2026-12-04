@@ -236,7 +236,8 @@ async function refresh(light=false,preserveDetails=light) {
 const providerLabel=id=>({openai:'OpenAI',anthropic:'Anthropic',google:'Google',xai:'xAI / Grok',openrouter:'OpenRouter',local:'Local models',other:'Other'})[id]||human(id);
 const modelProvider=model=>model.access==='openrouter'?'openrouter':model.access==='local'?'local':model.access==='google-app'?'google':['openai','anthropic','google','xai'].includes(model.provider)?model.provider:'other';
 const providerKey=model=>'connection:'+modelProvider(model);
-const catalogModels=()=>state.catalog?.models||[];
+// Choices only a scheduled task can use (Codex on an API key) stay out of the app's default and chats.
+const catalogModels=()=>(state.catalog?.models||[]).filter(m=>m.routes.some(r=>!r.tasks_only));
 // Plan limits: choose how to continue before a request is cut off, not after.
 // Ask (default) shows the choices; Automatic uses another account or the backup app; Off sends as usual.
 const limitState={key:'',data:null,ticket:0};
@@ -504,7 +505,7 @@ const paidFilter=models=>{const want=modelPicker().paid||'all';return want==='al
 const paidChips=(models,attr)=>{const kinds=paidKinds(models),want=modelPicker().paid||'all';if(kinds.length<2)return '';
   return ['all',...['signin','api','local'].filter(k=>kinds.includes(k))].map(k=>`<button type="button" ${attr}="${k}" aria-pressed="${k===want}" class="${k===want?'active':''}">${{all:'All',signin:'Subscription',api:'API',local:'Local'}[k]}</button>`).join('');};
 const sameModelRoute=(model,choice)=>model.id===choice.model&&(model.credential||'')===(choice.credential||'');
-const modelRoutes=(catalog,kind)=>catalog.models.flatMap(m=>m.routes.filter(r=>r.agent===kind).map(r=>({...r,id:r.model,name:m.name,provider:m.provider,access:m.access,favorite_id:m.id})));
+const modelRoutes=(catalog,kind,tasks=false)=>catalog.models.flatMap(m=>m.routes.filter(r=>r.agent===kind&&(tasks||!r.tasks_only)).map(r=>({...r,id:r.model,name:m.name,provider:m.provider,access:m.access,favorite_id:m.id})));
 const preferredRoute=(models,choice)=>models.find(m=>sameModelRoute(m,choice))||models.find(m=>m.current)||models.find(m=>m.access==='signin')||models.find(m=>!m.credential)||models[0];
 const modelOptionValue=m=>m.credential?'saved:'+m.favorite_id:m.id;
 const modelOption=(m,showPaid)=>`<option value="${esc(modelOptionValue(m))}" data-model="${esc(m.id)}" data-model-key="${esc(m.credential||'')}" data-model-name="${esc(m.name)}">${esc([m.name,showPaid&&m.billing_label].filter(Boolean).join(' · '))}</option>`;
@@ -1739,7 +1740,7 @@ async function loadScheduleModels(refresh=false) {
     const catalog=await api('/api/model-catalog?kind='+encodeURIComponent(app)+(refresh?'&refresh=1':''));
     if(request!==state.scheduleModelRequest||!select.isConnected)return;
     const onComputer=state.data.connection.schedules_on_computer?.includes(app);
-    const models=modelRoutes(catalog,app).filter(m=>onComputer||!m.credential);
+    const models=modelRoutes(catalog,app,true).filter(m=>onComputer||!m.credential);
     state.scheduleModels=models;$('#schedule-add').dataset.loaded=app;
     if(!models.length)throw Error('No models found. Check this app’s connection or choose another app.');
     select.innerHTML=models.map(m=>modelOption(m,paidKinds(models).length>1)).join('');
@@ -2052,7 +2053,7 @@ async function taskModels(app) {
     if(!select.isConnected||$('#task-edit-form select[name=app]').value!==app)return;
     const retained=select.querySelector('option:checked')?.outerHTML||'';
     const canUseKey=task.scheduler==='computer'&&app===task.owner;
-    const models=modelRoutes(catalog,app).filter(m=>canUseKey||!m.credential);
+    const models=modelRoutes(catalog,app,true).filter(m=>canUseKey||!m.credential);
     const selected=app===task.owner&&models.find(m=>sameModelRoute(m,{model:current,credential:task.credential}));
     select.innerHTML=(task.scheduler==='computer'?'':'<option value="">App default</option>')+(current&&!selected?retained:'')+models.map(m=>modelOption(m,paidKinds(models).length>1)).join('');
     select.value=selected?modelOptionValue(selected):current;
@@ -3547,6 +3548,7 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(button.id==='notification-read-all') {if(state.business)state.inbox=await api('/api/notifications',{business:state.business,action:'read',all:true});state.updates=await api('/api/updates',{action:'read'});renderNotifications();state.systemAlert?.close();}
   if(button.dataset.notification) {
     const item=state.inbox.items.find(n=>n.id===button.dataset.notification);if(!item)return;
+    if(item.kind==='task_problem'&&item.task_id){$('#notification-dialog').close();if(!state.schedules?.items?.some(t=>t.id===item.task_id))await syncSchedules(true);await scheduleDetails(item.task_id);state.inbox=await api('/api/notifications',{business:state.business,action:'read',id:item.id});renderNotifications();return;}
     if(item.kind==='task_limit'&&item.task_id){$('#notification-dialog').close();await showTaskLimit(item.task_id);state.inbox=await api('/api/notifications',{business:state.business,action:'read',id:item.id});renderNotifications();return;}
     if(item.kind==='goal'&&item.goal_id&&window.auraCompose){$('#notification-dialog').close();await window.auraCompose.openGoal(item.goal_id);}
     if(['deadline','changes'].includes(item.kind)&&item.collection_id&&window.auraProjects){

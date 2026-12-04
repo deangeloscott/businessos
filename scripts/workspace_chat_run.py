@@ -219,7 +219,12 @@ class ChatRun:
                     terminal='stopped';job.update(progress='Stopped')
                 else:
                     detail = app.connections.redact(str(exc))
-                    terminal='error';job.update(error_detail=detail, error_type=type(exc).__name__, reply=setup_error(detail))
+                    reply=setup_error(detail)
+                    if reply==SETUP_ERRORS['billing']:
+                        # Name the account that pays and link to where its credits and limits are set.
+                        provider=app.paying_provider(kind,model,getattr(execution,'connection',{}))
+                        if provider:reply=__import__('workspace_connections').billing_help(provider)
+                    terminal='error';job.update(error_detail=detail, error_type=type(exc).__name__, reply=reply)
         finally:
             if not execution.native_session:execution.requests.close()
             if hasattr(execution,'release_continuation'):execution.release_continuation()

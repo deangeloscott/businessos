@@ -27,6 +27,9 @@ MODEL_NAMES = {ident: name for ident, name, _, _ in PRESETS if ident in MODEL_PR
 # requests to a key in its environment instead of the person's subscription, so it gets that key only on its API route.
 # (Codex and Antigravity keep their own sign-in when given a key; Pi, OMP and Hermes name the provider in each model.)
 API_ROUTE = {'claude': 'anthropic'}
+# A scheduled task runs Codex as a one-off command, which can use an OpenAI key for that run only, while Codex's own
+# sign-in (shared by every chat) stays as it is.
+TASK_API_ROUTE = {**API_ROUTE, 'codex': 'openai'}
 OWN_KEY_ENV = {'claude': {'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'}}
 
 
@@ -42,6 +45,16 @@ def claude_environment(env, credential='', subscription=False):
             env.pop('CLAUDE_CODE_OAUTH_TOKEN',None)
         else:env.pop('ANTHROPIC_API_KEY',None)
     return env
+
+
+def billing_help(provider, link=True):
+    """What to do when a pay-per-use account has run out of credits or reached a spending limit set with the provider.
+    AURA can't change those limits; the provider's own account page can."""
+    name = MODEL_NAMES[provider]
+    url = next(row[3] for row in PRESETS if row[0] == provider)
+    account = f'[your {name} account]({url})' if link else f'your {name} account ({url})'
+    return (f'{name} needs credits, or this key has reached a spending limit set with {name}. Add credits or raise the '
+            f'limit in {account}, then try again, or choose another model.')
 
 
 def billing_label(access, provider='', app='your AI app'):
@@ -217,8 +230,8 @@ class Connections:
         held = set() if credential else OWN_KEY_ENV.get(app, set())
         return {r['env']: r['key'] for r in self.all().values() if r['env'] not in held}
 
-    def request_environment(self, app, credential=''):
-        if credential and credential != API_ROUTE.get(app):
+    def request_environment(self, app, credential='', routes=API_ROUTE):
+        if credential and credential != routes.get(app):
             raise ValueError('This AI app can’t use an API key for one chat. Choose another model.')
         env = self.environment(app, credential)
         if credential and not env.get(MODEL_ENV[credential]):
@@ -227,7 +240,7 @@ class Connections:
 
     def require_scheduled_key(self, app, credential):
         if credential:
-            self.request_environment(app, credential)
+            self.request_environment(app, credential, TASK_API_ROUTE)
             if credential not in self.stored() or credential in self.session:
                 raise ValueError('Save this key on this computer in Settings → API keys so the task can use it when AURA is closed.')
 

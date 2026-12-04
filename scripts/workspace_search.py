@@ -14,6 +14,9 @@ TEXT_TYPES = {'.txt', '.md', '.markdown', '.rst', '.csv', '.tsv', '.json', '.yam
 # library, paragraph by paragraph (cells and slide lines count as paragraphs). Older binary formats stay name-only.
 OFFICE_PARTS = {'.docx': r'word/(document|header\d*|footer\d*)\.xml', '.xlsx': r'xl/(sharedStrings|worksheets/sheet\d+)\.xml',
                 '.pptx': r'ppt/slides/slide\d+\.xml', '.odt': r'content\.xml', '.ods': r'content\.xml', '.odp': r'content\.xml'}
+# The document's details (title, subject, author, keywords, description) are searchable too.
+OFFICE_PARTS = {suffix: f'(?:{pattern}|docProps/core\\.xml|meta\\.xml)' for suffix, pattern in OFFICE_PARTS.items()}
+DETAIL_END = re.compile(r'</(?:dc:title|dc:subject|dc:creator|dc:description|cp:keywords|cp:category|cp:lastModifiedBy|meta:keyword|meta:initial-creator)>')
 MAX_FILE = 512 * 1024
 MAX_OFFICE = 20 * 1024 * 1024      # the file on disk, pictures included
 MAX_OFFICE_TEXT = 8 * 1024 * 1024  # the XML read out of it
@@ -105,7 +108,8 @@ def office_text(path, suffix):
             if info.filename.startswith('xl/worksheets/'):
                 # A sheet's text cells point into sharedStrings (read separately); formulas aren't words people wrote.
                 xml = SHEET_SKIP.sub('', xml)
-            lines.extend(' '.join(unescape(TAG.sub(' ', piece)).split()) for piece in PARAGRAPH_END.split(xml))
+            ends = DETAIL_END if info.filename in {'docProps/core.xml', 'meta.xml'} else PARAGRAPH_END
+            lines.extend(' '.join(unescape(TAG.sub(' ', piece)).split()) for piece in ends.split(xml))
     return '\n'.join(line for line in lines if line)
 
 

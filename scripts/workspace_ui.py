@@ -73,7 +73,7 @@ import workspace_chat_organization
 import workspace_recovery
 from configure_workspace import configure
 from workspace_execution import Execution, Stopped
-from workspace_connections import (API_ROUTE, Connections, MODEL_ENV, MODEL_NAMES, PRESETS, billing_label, catalog_source,
+from workspace_connections import (API_ROUTE, TASK_API_ROUTE, Connections, MODEL_ENV, MODEL_NAMES, PRESETS, billing_label, catalog_source,
                                    claude_environment)
 
 STATIC = PRODUCT_ROOT / 'interface'
@@ -479,7 +479,8 @@ def setup_error(message):
     text = message.lower()
     if message in SETUP_ERRORS.values():
         return message
-    if any(word in text for word in ('payment required', 'insufficient balance', 'insufficient credits', 'out of credits', 'billing')) or re.search(r'\b402\b', text):
+    if any(word in text for word in ('payment required', 'insufficient balance', 'insufficient credits', 'out of credits', 'billing',
+                                     'credit balance', 'key limit', 'spending limit', 'spend limit')) or re.search(r'\b402\b', text):
         return SETUP_ERRORS['billing']
     if any(word in text for word in ('quota', 'rate limit', 'rate_limit', 'resource_exhausted', 'usage limit', 'too many requests', '429', 'hit your limit', 'limit reached', 'limit will reset')):
         return SETUP_ERRORS['limit']
@@ -1191,11 +1192,13 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                                           'credential':'', 'billing_label':billing_label(access,family,choice['name'])}
                     row['routes'].append(route)
                     # Claude Code can also run this model on a saved Anthropic key, for one chat: a second way to pay.
-                    key=API_ROUTE.get(self.native_kind(choice['id']))
+                    # Codex can do the same for a scheduled task only (it runs as a one-off command there).
+                    key=TASK_API_ROUTE.get(self.native_kind(choice['id']))
                     if key in saved_keys and access!='api':
                         paid_id=hashlib.sha256(json.dumps((family,'api',bare)).encode()).hexdigest()[:24]
                         paid=grouped.setdefault(paid_id,{'id':paid_id,'name':row['name'],'provider':family,'access':'api','routes':[]})
-                        paid['routes'].append({**route,'credential':key,'current':False,'billing_label':billing_label('api',key)})
+                        paid['routes'].append({**route,'credential':key,'current':False,'billing_label':billing_label('api',key),
+                                               **({} if key==API_ROUTE.get(self.native_kind(choice['id'])) else {'tasks_only':True})})
         models = sorted(grouped.values(), key=lambda m:(m['provider'],m['access'],m['name'].casefold()))
         saved = self.preferences['model_picker']
         picker = saved.get('all')
@@ -1211,19 +1214,32 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             picker = {'view':'all', 'favorites':favorites, 'providers':list(dict.fromkeys(m['provider'] for m in models)), 'efforts':efforts}
         return {'models':models, 'picker':picker, 'unavailable':unavailable, 'kind':kind}
 
-    def billing_choice(self, kind, model, credential='', profile=None):
-        """How a chosen model is paid, from the app's own model list. Only Claude Code takes an API key for one chat;
-        other apps get their keys anyway, so a key named by an older choice is simply dropped."""
+    def billing_choice(self, kind, model, credential='', profile=None, task=False):
+        """How a chosen model is paid, from the app's own model list. Only Claude Code takes an API key for one chat (and
+        Codex for one scheduled task); other apps get their keys anyway, so a key named by an older choice is dropped."""
         if not isinstance(credential,str):raise ValueError('Choose a valid model.')
-        if credential!=API_ROUTE.get(self.native_kind(kind)):credential=''
+        routes=TASK_API_ROUTE if task else API_ROUTE
+        if credential!=routes.get(self.native_kind(kind)):credential=''
         if self.native_kind(kind) not in NATIVE_AGENTS or not model:return {}
         options=self.agent_options(kind,**({'profile':profile} if profile else {}))
         match=next((row for row in options['models'] if row['id']==model),None)
         if not match:raise ValueError('This model is no longer available in this app. Choose another model.')
         if credential:
-            self.connections.request_environment(self.native_kind(kind),credential)
+            self.connections.request_environment(self.native_kind(kind),credential,routes)
             return {'credential':credential,'billing_access':'api'}
         return {'credential':'','billing_access':catalog_source(kind,match)[3]}
+
+    def paying_provider(self, kind, model, connection=None):
+        """The API account that pays for this model, when it's pay-per-use and AURA can name it."""
+        credential=(connection or {}).get('credential','')
+        if credential in MODEL_NAMES:return credential
+        access=(connection or {}).get('billing_access') or self.cached_access(kind,model)
+        if access=='openrouter':return 'openrouter'
+        if access!='api':return ''
+        options=self.option_cache.get(kind)
+        match=options and next((m for m in options.get('models',[]) if m['id']==model),None)
+        family=catalog_source(kind,match)[2] if match else {'claude':'anthropic','codex':'openai'}.get(self.native_kind(kind),'')
+        return family if family in MODEL_NAMES else ''
 
     def cached_access(self, kind, model):
         """How a saved model choice is paid, from the app's model list if AURA already has it (never waits for it)."""
@@ -2161,13 +2177,18 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             self.notify(bid,chat_id,f'{app_name} limit reached and AURA couldn’t continue automatically: {workspace_support.human_error(error)[:120]}')
 
     def check_task_limits(self):
-        """Native scheduled tasks run inside their app. When one stops at a plan limit, ring the bell once."""
+        """Scheduled tasks run with nobody watching. When a run fails or needs attention, ring the bell once: a plan limit
+        offers to run it another way; anything else opens the task, which says what happened."""
         try:
             folders=[workspace_root().resolve(),*(Path(r['path']) for r in self.recent_workspaces())]
             tasks=workspace_schedules.inventory(workspaces=folders)['items']
         except (OSError,ValueError):return
         for task in tasks:
-            if task.get('last_status') not in {'error','failed','failure'} or setup_error(task.get('last_error') or '')!=SETUP_ERRORS['limit']:continue
+            status=str(task.get('last_status') or '').lower()
+            if status not in {'error','failed','failure','delivery_failed','interrupted','blocked_config','needs attention'}:continue
+            ran=workspace_usage.timestamp(task.get('last_run'))
+            if ran and time.time()-ran>7*86400:continue  # an old failure, already visible on the task
+            limit=status!='needs attention' and setup_error(task.get('last_error') or '')==SETUP_ERRORS['limit']
             key=f"{task['id']}:{task.get('last_run','')}"
             destination=self.task_destination(task)
             if not destination:continue  # Unknown ownership belongs in scheduled tasks, not an unrelated business's bell.
@@ -2176,7 +2197,10 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 seen=owner.preferences.setdefault('task_limit_seen',[])
                 if key in seen:continue
                 owner.preferences['task_limit_seen']=[*seen,key][-200:]
-                owner.notify(bid,None,f"\u201c{task['name']}\u201d stopped at {task.get('app','its app')}\u2019s plan limit. Open to run it another way.",kind='task_limit',task_id=task['id'])
+                if limit:owner.notify(bid,None,f"\u201c{task['name']}\u201d stopped at {task.get('app','its app')}\u2019s plan limit. Open to run it another way.",kind='task_limit',task_id=task['id'])
+                else:
+                    outcome='needs attention' if status=='needs attention' else 'didn\u2019t finish'
+                    owner.notify(bid,None,f"\u201c{task['name']}\u201d {outcome}. Open it to see why.",kind='task_problem',task_id=task['id'])
 
     def check_goals_reached(self):
         """When a goal's recorded measure meets its target, say so once. Completing or raising it stays the user's choice."""
@@ -3343,7 +3367,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             # No scheduler of its own that AURA can reach: the computer's scheduler runs it, through AURA's helper. The AI
             # turns the person's timing into the helper's small format; AURA does the rest.
             helper=f'"{Path(sys.executable).as_posix()}" "{(PRODUCT_ROOT/"scripts/workspace_os_schedules.py").as_posix()}"'
-            credential=self.billing_choice(kind,model,payload['credential']).get('credential','') if payload.get('credential') else ''
+            credential=self.billing_choice(kind,model,payload['credential'],task=True).get('credential','') if payload.get('credential') else ''
             if credential:self.connections.require_scheduled_key(self.native_kind(kind),credential)
             text = (f"Please set up a scheduled task on this computer's own scheduler, which will run {app} for it, using AURA's helper:\n"
                     f"{helper} create --business-id {bid} --app {kind} --name \"<name>\" --when \"<timing>\" --prompt-file \"<a file with the instructions below>\""
@@ -3454,7 +3478,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                     'model':payload.get('model'),'effort':payload.get('effort'),'permission':payload.get('permission')}
             if action=='edit' and (payload.get('model') or 'credential' in payload):
                 model=payload.get('model') or task.get('model','')
-                values.update(self.billing_choice(task['owner'],model,payload.get('credential','')))
+                values.update(self.billing_choice(task['owner'],model,payload.get('credential',''),task=task.get('scheduler')=='computer'))
                 if task['owner']=='claude' and values.get('billing_access')=='signin':
                     values['account_id']=task.get('account_id') or workspace_accounts.load()['claude_default']
                 values['model_name']=next((m['name'] for m in self.agent_options(task['owner'])['models'] if m['id']==model),model)
@@ -3540,7 +3564,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             # A timing chosen in the form needs no AI to understand it: AURA puts the task on the computer's scheduler
             # itself, the same way its helper does when an AI sets one up.
             permission=payload.get('permission') or 'full'  # nobody can approve anything while it runs
-            billing=self.billing_choice(kind,payload['model'],payload.get('credential',''))
+            billing=self.billing_choice(kind,payload['model'],payload.get('credential',''),task=True)
             if kind=='claude' and billing.get('billing_access')=='signin':
                 billing['account_id']=workspace_accounts.load()['claude_default']
             made=computer.create(bid,kind,payload['name'],raw,payload['description'],payload.get('model',''),payload.get('effort',''),

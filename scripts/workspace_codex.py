@@ -178,7 +178,8 @@ def run(command, cwd, prompt, native_id, model, effort, update, env=None, execut
         from workspace_native_io import codex_run
         return codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,child_model)
     access=getattr(execution,'connection',{}).get('billing_access')
-    if access in {'signin','api'}:
+    # A run given its own key (a scheduled task on the OpenAI API) doesn't depend on Codex's sign-in.
+    if access in {'signin','api'} and not getattr(execution,'connection',{}).get('credential'):
         identity,settings=rpc(command,[('account/read',{'refreshToken':False}),('config/read',{'includeLayers':False})],cwd,env)
         confirm_billing(identity,access,settings.get('config',{}).get('model_provider') or 'openai')
     from workspace_delegation import Tracker

@@ -435,11 +435,13 @@ def run(ident):
         choice=next((a for a in workspace_ui.installed_agents() if a['id']==task['app'] and a.get('argv')),None)
         if not choice:raise ValueError(f"{NAMES.get(task['app'],task['app'])} isn't installed on this computer anymore, or isn't where it was when this task was set up.")
         command=list(choice['argv'])
-        from workspace_connections import API_ROUTE
-        credential=task.get('credential','') if task.get('credential')==API_ROUTE.get(task['app']) else ''
+        from workspace_connections import TASK_API_ROUTE,MODEL_ENV
+        credential=task.get('credential','') if task.get('credential')==TASK_API_ROUTE.get(task['app']) else ''
         connections=Connections(state_dir())
-        env={**os.environ,**connections.request_environment(task['app'],credential),
+        env={**os.environ,**connections.request_environment(task['app'],credential,TASK_API_ROUTE),
              'BUSINESSOS_WORKSPACE':task['workspace'],'PYTHONUTF8':'1'}
+        if task['app']=='codex' and credential:
+            env['CODEX_API_KEY']=env[MODEL_ENV[credential]]  # this run only; Codex's own sign-in is unchanged
         if task['app']=='claude':
             claude_environment(env,credential,subscription=task.get('billing_access')=='signin')
             if task.get('account_id') and task.get('billing_access')=='signin':
@@ -467,6 +469,14 @@ def run(ident):
                           "Nobody can approve while a task runs: choose Full access in this task's settings.")
     except Exception as error:  # the run's own record says what happened; nothing else is waiting on it
         record['error']=Connections(state_dir()).redact(str(error))[:600]
+        from workspace_ui import setup_error,SETUP_ERRORS
+        from workspace_connections import MODEL_NAMES,billing_help
+        if setup_error(record['error'])==SETUP_ERRORS['billing']:
+            # A pay-per-use account ran out or hit its limit: name it, with where to fix it, ahead of the app's own words.
+            prefix=re.split(r'[/:]',str(task.get('model') or ''),maxsplit=1)[0]
+            provider=task.get('credential') if task.get('credential') in MODEL_NAMES else \
+                {'openai-api':'openai','gemini':'google'}.get(prefix,prefix) if task.get('billing_access') in {'api','openrouter'} else ''
+            if provider in MODEL_NAMES:record['error']=(billing_help(provider,link=False)+' Details: '+record['error'])[:900]
     finally:
         history=(runs(ident)+[record])[-20:]
         try:
