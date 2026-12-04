@@ -191,10 +191,13 @@ def inventory(codex_home=None, hermes_home=None, workspaces=(), antigravity_home
                    schedule_raw=computer.rrule(t['when']),model=t.get('model',''),model_name=t.get('model_name',''),effort=t.get('effort',''),status=t['status'],next_run=t['next_run'],
                    credential=t.get('credential',''),billing_access=t.get('billing_access',''),
                    billing_label=__import__('workspace_connections').billing_label(t['billing_access'],t.get('credential',''),computer.NAMES.get(t['app'],t['app'])) if t.get('billing_access') else '',
-                   account_id=t.get('account_id',''),
+                   account_id=t.get('account_id',''),budget_usd=t.get('budget_usd'),month_spend_usd=t.get('month_spend_usd'),
                    last_run=t['last_run'],last_status=t['last_status'],last_error=t['last_error'],workspace=[t['workspace']],editable=True,scheduler='computer',
                    permission=t.get('permission','native'),
-                   runtime="Runs on this computer's own scheduler while "+computer.runs_while())
+                   runtime="Runs on this computer's own scheduler while "+computer.runs_while()+
+                           # Codex's sign-in is one for the whole app: a task on the subscription uses whichever account is active.
+                           (". It uses the Codex account that's active when it runs, so switching accounts for your chats switches it too."
+                            if t['app']=='codex' and not t.get('credential') else ''))
     except (ValueError,OSError) as exc:notes.append('This computer’s scheduler could not be read: '+str(exc)[:200])
     return {'items':items, 'notes':notes,
             'support':'Shows local Codex and Hermes schedules, Pi schedule-prompt jobs in opened workspaces, and Google Antigravity schedule sidecars. Live-chat timers, Claude schedules and cloud-only jobs are not automatically listed. Enabled means configured; the owning app must still be running.'}

@@ -382,7 +382,7 @@ def openrouter_limits(key):
             'provider':'openrouter', 'mode':'api', 'scope':'key', 'via':['API connection'],
             'label':'Key '+hashlib.sha256(key.encode()).hexdigest()[:6],
             'source':'API key', 'checked_at':time.time(), 'windows':[],
-            'key_limit_remaining_usd':number(data.get('limit_remaining')),
+            'key_limit_remaining_usd':number(data.get('limit_remaining')),'key_limit_usd':number(data.get('limit')),
             'spend_month_usd':number(data.get('usage_monthly')), 'period_note':'Provider month (UTC)',
             'spend_today_usd':number(data.get('usage_daily')), 'spend_total_usd':number(data.get('usage'))}
     # These are the key's totals, including requests made outside AURA.

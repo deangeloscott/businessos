@@ -1581,9 +1581,15 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             for w in account.get('windows',[]):
                 if (workspace_usage.number(w.get('used_percent')) or 0)>=90 and w.get('resets_at') and w['resets_at']>time.time():
                     candidates.append((f"quota-{account['id']}-{w.get('bucket','')}-{w['name']}-{w['resets_at']}",account['name'],f"{w['name']} {round(w['used_percent'])}% used · resets {time.strftime('%a %H:%M',time.localtime(w['resets_at']))}"))
+            # A key with a spending limit (OpenRouter reports what's left): warn before it runs out, once a day while low.
+            left,cap=workspace_usage.number(account.get('key_limit_remaining_usd')),workspace_usage.number(account.get('key_limit_usd'))
+            if left is not None and (left<1 or cap and left<=cap*.1):
+                candidates.append((f"key-low-{account['id']}-{time.strftime('%Y-%m-%d')}",account['name'],f"Key limit almost used · ${left:.2f} left"))
         budget=workspace_usage.number(settings.get('budget_usd'))
         month=workspace_usage.summary(self.preferences,bid,'','month',offset=int(offset),since=month_start)
         spent=month['budget_costs'].get('cost_usd')
+        tasks=__import__('workspace_os_schedules').business_spend(bid)  # paid scheduled tasks count toward the budget too
+        if tasks:spent=round((spent or 0)+tasks,2)
         if budget and spent is not None and spent>=budget*.8:
             stamp=time.strftime('%Y-%m',time.gmtime(time.time()-int(offset)*60))
             level='reached' if spent>=budget else 'near'
@@ -2855,13 +2861,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                     others.append({'id':a['id'],'nickname':a['nickname'],'used':room(workspace_usage.account('openai',a.get('account'))['id'])})
         others=[o for o in others if o['used'] is None or o['used']<95]
         backup=self.continue_choice(policy,kind,(chat or {}).get('connection',{}).get('credential',''),connected)
-        budget_reached=False
-        if backup.get('paid'):
-            settings=self.preferences.get('usage_settings',{}).get(bid,{})
-            budget=workspace_usage.number(settings.get('budget_usd'))
-            if budget:
-                spent=workspace_usage.summary(self.preferences,bid,'','month')['budget_costs'].get('cost_usd')
-                budget_reached=spent is not None and spent>=budget
+        budget_reached=bool(backup.get('paid')) and __import__('workspace_os_schedules').budget_status(self.preferences,bid)['reached']
         return {'app':kind,'top':top,'near':bool(top and used(top)>=95),'blocked':bool(top and top.get('status')=='rejected'),
                 'accounts':others,'backup_app':backup.get('app',''),'backup_credential':backup.get('credential',''),
                 'backup_label':backup.get('label',''),'backup_paid':bool(backup.get('paid')),'budget_reached':budget_reached,
@@ -2926,7 +2926,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 'choices': choices, 'selected': self.connection_kind, 'schedules_listed': list(workspace_schedules.LISTED_APPS),
                 'schedules_on_computer': list(__import__('workspace_os_schedules').APPS),
                 'schedule_permissions': {app: workspace_permissions.choices(app) for app in __import__('workspace_os_schedules').APPS},
-                'presets':{kind:{**{k:value.get(k,'') for k in ('model','effort','credential')},
+                'presets':{kind:{**{k:value.get(k,'') for k in ('model','model_name','effort','credential')},
                                  'billing_access':value.get('billing_access') or self.cached_access(kind,value.get('model',''))}
                            for kind,value in self.preferences['connected_apps'].items()},
                 'apps': [dict(self.preferences['connected_apps'][kind].get('check') or {}, id=kind,
@@ -3225,6 +3225,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 'read_app_records': self.reads_app_records(),
                 'api_estimates': self.preferences.get('api_estimates') is True,
                 'usage_alerts': self.preferences.get('usage_settings',{}).get(bid,{}).get('alerts') is True,
+                # Whether this month's API budget in Usage & spend is used up: the message box says so beside "API".
+                'api_budget_reached': bool(bid) and __import__('workspace_os_schedules').budget_status(self.preferences,bid)['reached'],
                 'model_picker': self.preferences['model_picker'],
                 'harness_permissions': self.preferences.get('harness_permissions',{}),
                 'apps': workspace_apps.interface(),
@@ -3475,7 +3477,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             import workspace_os_schedules as computer
             if action not in {'edit','pause','resume','remove','request'}:raise ValueError('Change this task here, or remove it and set up a new one.')
             values={'when':payload.get('when') or payload.get('schedule'),'name':payload.get('name'),'prompt':payload.get('description'),
-                    'model':payload.get('model'),'effort':payload.get('effort'),'permission':payload.get('permission')}
+                    'model':payload.get('model'),'effort':payload.get('effort'),'permission':payload.get('permission'),
+                    **({'budget_usd':payload['budget_usd']} if 'budget_usd' in payload else {})}
             if action=='edit' and (payload.get('model') or 'credential' in payload):
                 model=payload.get('model') or task.get('model','')
                 values.update(self.billing_choice(task['owner'],model,payload.get('credential',''),task=task.get('scheduler')=='computer'))
@@ -3499,7 +3502,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 choice=self.native_choice(task['owner'])
                 if not choice:raise ValueError('Connect this AI app in Adjust AI settings, then try again.')
                 return {'status':'chat','business_id':bid,'chat':self.schedule_chat(bid,action,payload,task,task['owner'],choice,root)}
-            computer.change(task['native_id'],action,{k:v for k,v in values.items() if v or k=='credential'})
+            computer.change(task['native_id'],action,{k:v for k,v in values.items() if v or k in {'credential','budget_usd'}})
             if links:self.sync_task_links(bid,workspace_schedules.inventory(workspaces=folders)['items'])
             if action=='remove':
                 with self.lock:self.preferences.setdefault('goal_tasks',{}).setdefault(bid,{}).pop(task['id'],None);self.save_preferences()
@@ -3568,7 +3571,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if kind=='claude' and billing.get('billing_access')=='signin':
                 billing['account_id']=workspace_accounts.load()['claude_default']
             made=computer.create(bid,kind,payload['name'],raw,payload['description'],payload.get('model',''),payload.get('effort',''),
-                                 permission=permission,workspace=root,model_name=payload.get('model_name',''),**billing)
+                                 permission=permission,workspace=root,model_name=payload.get('model_name',''),
+                                 budget_usd=payload.get('budget_usd') if billing.get('billing_access') in {'api','openrouter'} else None,**billing)
             items=workspace_schedules.inventory(workspaces=folders)['items']
             self.sync_task_links(bid,items)
             listed=next((t for t in items if t.get('native_id')==made['id']),None)

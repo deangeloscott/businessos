@@ -284,7 +284,16 @@ def follow():
     return moved
 
 
-def create(bid,app,name,when,prompt,model='',effort='',permission='',workspace=None,model_name='',credential='',billing_access='',account_id=''):
+def budget_value(value):
+    """An optional monthly budget in dollars: empty for none."""
+    if value in (None,''):return None
+    try:value=round(float(value),2)
+    except (TypeError,ValueError):raise ValueError('Enter the monthly budget as an amount, such as 10 or 25.50.') from None
+    if not 0<value<=100000:raise ValueError('Enter a monthly budget above $0.')
+    return value
+
+
+def create(bid,app,name,when,prompt,model='',effort='',permission='',workspace=None,model_name='',credential='',billing_access='',account_id='',budget_usd=None):
     """Add a task to the computer's scheduler. Nobody is there to approve anything while it runs, so it has full access
     unless the person chose a narrower setting for it."""
     import workspace_permissions
@@ -300,6 +309,7 @@ def create(bid,app,name,when,prompt,model='',effort='',permission='',workspace=N
     task={'id':new_id(9).replace('-','x'),'business_id':bid,'app':app,'name':name,'prompt':prompt,'when':parse_when(when),'model':model,'model_name':str(model_name or '')[:120],'effort':effort,
           'permission':permission,'workspace':str(root),'created':time.time(),'paused':False,'path':os.environ.get('PATH','')}
     task.update(credential=credential,billing_access=billing_access,account_id=account_id)
+    if budget_value(budget_usd) is not None:task['budget_usd']=budget_value(budget_usd)
     with scheduler_change():
         try:
             _place(task)
@@ -348,6 +358,10 @@ def _change(ident,action,values=None):
             if 'billing_access' not in values:task.pop('billing_access',None)
         elif task.get('model')!=previous.get('model'):
             for key in ('credential','billing_access','model_name','account_id'):task.pop(key,None)
+        if 'budget_usd' in values:
+            budget=budget_value(values['budget_usd'])
+            if budget is None:task.pop('budget_usd',None)
+            else:task['budget_usd']=budget
         if values.get('permission'):
             from workspace_permissions import validate
             mode=values['permission']
@@ -399,6 +413,33 @@ def runs(ident):
     except (OSError,ValueError):return []
 
 
+def paid(task):
+    """A task billed per use (an API key or route), which budgets apply to."""
+    return bool(task.get('credential')) or task.get('billing_access') in {'api','openrouter'}
+
+
+def spent_this_month(task_runs):
+    """What these runs cost this calendar month, from what each app reported (apps that don't report cost add nothing)."""
+    month=time.strftime('%Y-%m')
+    return round(sum(float(r['cost_usd']) for r in task_runs if str(r.get('at','')).startswith(month)
+                     and isinstance(r.get('cost_usd'),(int,float))),4)
+
+
+def business_spend(bid):
+    """This month's reported cost of every paid task for a business: chats are counted by AURA itself."""
+    return round(sum(spent_this_month(runs(t['id'])) for t in definitions() if t.get('business_id')==bid and paid(t)),4)
+
+
+def budget_status(preferences, bid):
+    """The business's monthly API budget from Usage & spend, against chats' and scheduled tasks' reported spend."""
+    import workspace_usage
+    budget=workspace_usage.number(((preferences or {}).get('usage_settings') or {}).get(bid,{}).get('budget_usd'))
+    if not budget:return {'budget':None,'spent':None,'reached':False}
+    chats=workspace_usage.summary(preferences,bid,'','month')['budget_costs'].get('cost_usd') or 0
+    spent=round(chats+business_spend(bid),2)
+    return {'budget':budget,'spent':spent,'reached':spent>=budget}
+
+
 def listed():
     """Each AURA task with what the scheduler reports (Windows) or knows (macOS, Linux)."""
     tasks=definitions()
@@ -408,12 +449,13 @@ def listed():
     except (ValueError,OSError,subprocess.SubprocessError):present=None
     rows=[]
     for task in tasks:
-        seen=(status or {}).get(task['id']);last=(runs(task['id']) or [{}])[-1]
+        history=runs(task['id']);seen=(status or {}).get(task['id']);last=(history or [{}])[-1]
         gone=(status is not None and not seen) or (present is not None and task['id'] not in present)
         available=status is not None if os.name=='nt' else present is not None
         state='unavailable' if not available else 'missing' if gone else 'paused' if task.get('paused') or (seen or {}).get('state')=='Disabled' else 'active'
         rows.append({**task,'schedule':describe_when(task['when']),'status':state,
-                     'next_run':(seen or {}).get('next',''),'last_run':last.get('at',''),'last_status':last.get('status',''),'last_error':last.get('error','')})
+                     'next_run':(seen or {}).get('next',''),'last_run':last.get('at',''),'last_status':last.get('status',''),'last_error':last.get('error',''),
+                     **({'month_spend_usd':spent_this_month(history)} if paid(task) else {})})
     return rows
 
 
@@ -426,6 +468,18 @@ def run(ident):
     lock=_lock(ident)
     try:
         if task.get('paused'):record.update(status='skipped',error='Paused');return
+        if paid(task):
+            # Paid runs keep to the budgets the person set: this task's own, and the business's monthly one.
+            own=task.get('budget_usd');spent=spent_this_month(runs(ident))
+            if isinstance(own,(int,float)) and spent>=own:
+                record.update(status='needs attention',error=f'Skipped: this task has used its ${own:.2f} budget for the month (${spent:.2f}). '
+                              'Raise it in the task’s settings, or it runs again next month.');return
+            try:preferences=json.loads(workspace_settings_path(Path(task['workspace']).resolve()).read_text(encoding='utf-8'))
+            except (OSError,ValueError):preferences={}
+            overall=budget_status(preferences,task['business_id'])
+            if overall['reached']:
+                record.update(status='needs attention',error=f"Skipped: this month's API budget of ${overall['budget']:.2f} in Usage & spend is reached "
+                              f"(${overall['spent']:.2f}). Raise it there, or this task runs again next month.");return
         if not lock:record.update(status='skipped',error='The previous run was still going.');return
         if not (Path(task['workspace'])/'instances'/task['business_id']).is_dir():
             raise ValueError('This business is no longer in its workspace. Remove the task, or move the business back.')
@@ -461,6 +515,9 @@ def run(ident):
         else:
             result=workspace_agents.run(command,task['app'],Path(task['workspace']),env,prompt,None,task.get('model',''),task.get('effort',''),lambda **v:None,execution)
         record.update(status='complete',reply=connections.redact(str(result.get('reply') or ''))[:4000])
+        usage=result.get('usage') or {}
+        cost=usage.get('session_cost_usd',usage.get('cost_usd'))  # what the app reported this run cost, when it does
+        if isinstance(cost,(int,float)):record['cost_usd']=round(float(cost),4)
         if result.get('blocked'):
             # It ran, but the app turned down actions that needed approval, so the work may be incomplete.
             names=', '.join(dict.fromkeys(result['blocked']))
@@ -501,17 +558,18 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('action',choices=['create','list','pause','resume','remove','remove-all','edit','run'])
     ap.add_argument('id',nargs='?');ap.add_argument('--business-id');ap.add_argument('--app');ap.add_argument('--name');ap.add_argument('--when')
-    ap.add_argument('--prompt-file');ap.add_argument('--model',default='');ap.add_argument('--effort',default='');ap.add_argument('--permission',default='');ap.add_argument('--credential',default=None);ap.add_argument('--state')
+    ap.add_argument('--prompt-file');ap.add_argument('--model',default='');ap.add_argument('--effort',default='');ap.add_argument('--permission',default='');ap.add_argument('--credential',default=None);ap.add_argument('--budget',default=None,help='Monthly budget in dollars for a task on an API key; empty removes it');ap.add_argument('--state')
     a=ap.parse_args()
     if a.state:os.environ['AURA_STATE_DIR']=a.state
     prompt=Path(a.prompt_file).read_text(encoding='utf-8') if a.prompt_file else None
     if a.action=='run':run(a.id);return
     if a.action=='list':result=listed()
     elif a.action=='remove-all':result=remove_all()
-    elif a.action=='create':result=create(a.business_id,a.app,a.name,a.when,prompt,a.model,a.effort,a.permission,credential=a.credential or '')
+    elif a.action=='create':result=create(a.business_id,a.app,a.name,a.when,prompt,a.model,a.effort,a.permission,credential=a.credential or '',budget_usd=a.budget)
     elif a.action=='edit':
         values={k:v for k,v in {'when':a.when,'prompt':prompt,'name':a.name,'model':a.model,'effort':a.effort,'permission':a.permission}.items() if v}
         if a.credential is not None:values['credential']=a.credential
+        if a.budget is not None:values['budget_usd']=a.budget
         result=change(a.id,'edit',values)
     else:result=change(a.id,a.action)
     # The saved search path and command are bookkeeping; leave them out of what the AI reads.
