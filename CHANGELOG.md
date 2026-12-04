@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 Alpha — 2026-12-04
 How each message is paid, money safety, scheduled tasks you can trust unattended, and search that reads inside documents.
 
 **Knowing what you pay with**
