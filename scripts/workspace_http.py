@@ -737,7 +737,11 @@ def handler_for(app):
                 if route == '/api/limit-action':
                     bid=selected(data.get('business'));chat_id=data.get('chat_id');action=data.get('action')
                     if action=='account':result=app.accounts_action(bid,{'action':'use','chat_id':chat_id,'account_id':data.get('account_id','')})
-                    elif action=='app':result=app.continue_elsewhere(bid,chat_id,str(data.get('text') or 'Continue where you left off.'),data.get('app'),plan_switch=True)
+                    elif action=='app':
+                        # The plan-limit bar continues with the saved choice, which says how it's paid.
+                        options=app.limit_options(bid,chat_id or None,data.get('from') or None)
+                        if data.get('app')!=options['backup_app']:raise ValueError('Choose how to continue in Accounts & plan limits first.')
+                        result=app.continue_elsewhere(bid,chat_id,str(data.get('text') or 'Continue where you left off.'),data.get('app'),credential=options['backup_credential'])
                     elif action=='resume':
                         options=app.limit_options(bid,chat_id)
                         if not options.get('resets_at'):raise ValueError('This app has not reported when its limit resets.')
@@ -1266,6 +1270,10 @@ def handler_for(app):
                                     raise ValueError('Choose models and providers from the picker.')
                             self_picker = {field: list(dict.fromkeys(picker[field])) for field in ('favorites', 'providers')}
                             self_picker['view'] = picker['view']
+                            # How it's paid: all models, or only subscription, API or local ones.
+                            if picker.get('paid', 'all') not in {'all', 'signin', 'api', 'local'}:
+                                raise ValueError('Choose how the models you see are paid.')
+                            self_picker['paid'] = picker.get('paid', 'all')
                             efforts = picker.get('efforts', app.preferences['model_picker'].get(picker['kind'], {}).get('efforts', {}))
                             if (not isinstance(efforts, dict) or len(efforts) > 2000 or
                                     any(not isinstance(key, str) or not key or len(key) > 300 or
@@ -1395,7 +1403,7 @@ def handler_for(app):
                         self.send(200,{'text':text.replace('\nUser request:\n',context['text']+'\nUser request:\n',1),'references':context['references']})
                     elif route == '/api/chat':
                         bid = selected(data.get('business'))
-                        self.send(202, app.start_chat(bid, data.get('text'), data.get('history'), data.get('welcome') is True, data.get('schedule_id'),data.get('organization_id'),chat_id=data.get('chat_id'),files=data.get('files'),connection=data.get('connection'),assistant_id=data.get('assistant_id'),references=data.get('references'),goal_id=data.get('goal_id'),permission_mode=data.get('permission_mode'),project=data.get('project'),api_fallback=data.get('api_fallback')))
+                        self.send(202, app.start_chat(bid, data.get('text'), data.get('history'), data.get('welcome') is True, data.get('schedule_id'),data.get('organization_id'),chat_id=data.get('chat_id'),files=data.get('files'),connection=data.get('connection'),assistant_id=data.get('assistant_id'),references=data.get('references'),goal_id=data.get('goal_id'),permission_mode=data.get('permission_mode'),project=data.get('project')))
                     else:
                         self.send(404, {'error': 'Not found.'})
             except PermissionError as exc:

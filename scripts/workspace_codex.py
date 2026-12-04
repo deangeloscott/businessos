@@ -81,8 +81,16 @@ def billing_access(identity):
 
 
 def confirm_billing(identity, expected, provider='openai'):
-    if provider!='openai' or billing_access(identity)!=expected:
-        raise ValueError('Codex’s sign-in or provider changed. Refresh Models and choose its current route.')
+    """Codex's sign-in is one setting for the whole app. If it changed since this chat's model was chosen, say how
+    this message would now be paid rather than sending it on a different bill."""
+    current=billing_access(identity) if provider=='openai' else 'provider'
+    if current==expected:return
+    if current=='api':
+        raise ValueError('Codex is now signed in with an API key, so this message would be billed to your OpenAI API account. '
+                         'Sign Codex back in to ChatGPT, or choose the model again to continue on the API.')
+    if current=='signin':
+        raise ValueError('Codex is now signed in to ChatGPT, so this message would use your subscription. Choose the model again to continue.')
+    raise ValueError('Codex now uses a different provider. Choose the model again to continue.')
 
 
 def options(command, cwd, env=None):

@@ -81,7 +81,9 @@ print('## Reply '+name+'\\n\\nWorkspace: '+str(root))
 ''',encoding='utf-8')
         app=Workspace(agent={'name':'Isolated process','argv':[sys.executable,'-u',str(agent)]},settings_file=base/'a.json')
         native_sessions=app.native_sessions
+        # Connecting saves the selection and the app's default together; a new chat starts on the app's default.
         app.preferences['connection']={'kind':'configured','model':'original-model','effort':''}
+        app.preferences['connected_apps']['configured']=dict(app.preferences['connection'])
         identities={r:(r/'instances'/bid/'context/business.json').read_bytes() for r in (a,b)}
         try:
             try:app.start_chat(bid,None,[],chat_id='');raise AssertionError('Empty request accepted')

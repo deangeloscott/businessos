@@ -23,6 +23,8 @@ const pickerStart=appSource.indexOf('let chatModelTicket=0;'),pickerEnd=appSourc
 Object.assign(context,{cachedApi:(...args)=>context.api(...args),openAnchoredSurface:dialog=>{dialog.showModal();return true;},pickerSave:Promise.resolve(),structuredClone,human:s=>s[0].toUpperCase()+s.slice(1),
   modelPicker:()=>({favorites:['catalog-model']}),chatScope:()=>JSON.stringify([context.state.data.workspace,context.state.business,context.state.chatMeta?.id]),
   composerConnection:()=>({kind:'codex',model:'',effort:''})});
+// The picker's shared helpers: model routes and how each is paid.
+vm.runInContext(appSource.slice(appSource.indexOf('const modelSource='),appSource.indexOf('function connectionChoice() {')).replace(/^const /gm,'var '),context);
 vm.runInContext(appSource.slice(pickerStart,pickerEnd),context);
 vm.runInContext(appSource.slice(appSource.indexOf('function renderComposerPermissions(){'),appSource.indexOf('function renderComposerConnection(){')),context);
 const originalPermissionChat=context.state.chatMeta;
@@ -79,6 +81,9 @@ context.state.data.harness_permissions={};context.state.chatMeta=originalPermiss
   node('#assistant-chat-search').value='Work 24';node('#assistant-chat-search').oninput();
   assert(node('#assistant-chat-list').innerHTML.includes('data-chat="chat-24"')&&!node('#assistant-chat-list').innerHTML.includes('data-chat="chat-0"'));
   vm.runInContext(appSource.slice(appSource.indexOf('function scheduleTimestamp('),appSource.indexOf('async function scheduleOperation(')),context);
+  // How a task row names its app, model, effort and how it's paid (shared with the task list).
+  for(const name of ['const paidKind=','const paidWord=','const taskModelLabel=']){const at=appSource.indexOf(name);vm.runInContext(appSource.slice(at,appSource.indexOf('\n',at)).replace(/^const /,'var '),context);}
+  context.modelDisplay??=id=>id;
   vm.runInContext(appSource.slice(appSource.indexOf('function taskSummary('),appSource.indexOf('function showScheduleExample(')),context);
   const due=Date.now()+86400000;
   const upcoming=context.taskSummary({app:'Hermes',next_run:due});

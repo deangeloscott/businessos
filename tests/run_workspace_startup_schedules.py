@@ -257,14 +257,13 @@ def main():
                 with patch.object(computer,'_place',side_effect=placed.append),patch.object(computer,'_win_status',return_value=None), \
                      patch.object(computer,'_call',return_value=''),patch.object(computer,'_cron_lines',return_value=[]),patch.object(computer,'_mac_unload'):
                     made=computer.create(bid,'claude','Weekly digest','weekly mon 9:00','Summarise the week.',model='haiku')
-                    assert made['permission']=='native' and placed[-1]['when']=={'every':'weekly','day':'mon','time':'09:00'},'new tasks use the host settings by default'
-                    from _common import write_json_atomic
-                    write_json_atomic(startup.workspace_settings_path(workspace),{'harness_permissions':{'claude':'bypassPermissions'}})
-                    inherited=computer.create(bid,'claude','Inherited mode','daily 09:00','Check notes.')
-                    assert inherited['permission']=='bypassPermissions'
-                    computer.change(inherited['id'],'edit',{'permission':'acceptEdits'})
-                    assert computer.load(inherited['id'])['permission']=='acceptEdits','a task can override its app default'
-                    computer.change(inherited['id'],'remove')
+                    # Nobody can approve anything while a task runs, so it has full access unless a narrower setting is chosen.
+                    assert made['permission']=='bypassPermissions' and placed[-1]['when']=={'every':'weekly','day':'mon','time':'09:00'},'new tasks run with full access'
+                    narrower=computer.create(bid,'claude','Narrower mode','daily 09:00','Check notes.',permission='acceptEdits')
+                    assert narrower['permission']=='acceptEdits'
+                    computer.change(narrower['id'],'edit',{'permission':'default'})
+                    assert computer.load(narrower['id'])['permission']=='default','a task keeps the setting chosen for it'
+                    computer.change(narrower['id'],'remove')
                     app.preferences.setdefault('harness_permissions',{})['claude']='bypassPermissions'
                     with patch.object(view,'installed_agents',return_value=[choice,{'id':'claude','name':'Claude Code','argv':['claude']}]):
                         post_task(dict(payload,app='claude',name='From the browser',when='daily 08:30',permission='acceptEdits'))
@@ -295,12 +294,21 @@ def main():
                         assert 'fixture-anthropic' not in computer.definition_path(paid['id']).read_text()
                         computer.run(paid['id'])
                         env=execute.call_args.args[3]
-                        assert env['ANTHROPIC_API_KEY']=='fixture-anthropic' and env['FAL_KEY']=='fixture-tool'
-                        assert env.get('OPENROUTER_API_KEY')!='fixture-openrouter'
+                        # Every saved key goes to the app for its tools; Claude Code gets the Anthropic key on its API route only.
+                        assert env['ANTHROPIC_API_KEY']=='fixture-anthropic' and env['FAL_KEY']=='fixture-tool' and env['OPENROUTER_API_KEY']=='fixture-openrouter'
+                        plan=computer.create(bid,'claude','Plan digest','daily 10:00','Check notes.',model='haiku')
+                        execute.return_value={'reply':'Test run','blocked':['Write','Write']}
+                        computer.run(plan['id'])
+                        env=execute.call_args.args[3]
+                        assert 'ANTHROPIC_API_KEY' not in env and env['OPENROUTER_API_KEY']=='fixture-openrouter'
+                        last=computer.runs(plan['id'])[-1]
+                        assert last['status']=='needs attention' and 'blocked 2 actions' in last['error'], 'a run whose actions were turned down says so'
+                        computer.change(plan['id'],'remove')
+                        execute.return_value={'reply':'Test run'}
                         credentials.pop('anthropic')
                         computer.run(paid['id'])
-                        assert execute.call_count==1 and computer.runs(paid['id'])[-1]['status']=='error'
-                        assert 'Add the Anthropic key' in computer.runs(paid['id'])[-1]['error']
+                        assert execute.call_count==2 and computer.runs(paid['id'])[-1]['status']=='error'
+                        assert 'Add your Anthropic key' in computer.runs(paid['id'])[-1]['error']
                         computer.change(paid['id'],'remove')
                     try:computer.create(bid,'claude','Bad','every monday morning','x');raise AssertionError('expected the timing format')
                     except ValueError as error:assert 'weekly mon 09:00' in str(error)

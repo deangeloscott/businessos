@@ -319,7 +319,7 @@ def handoff_brief(app,bid,chat_id,returning=False,after=None):
     def marker(row):
         return digest([row.get('request_id'),row.get('at'),row.get('role'),row.get('text')])
     if not messages:raise ValueError('This conversation has nothing to continue from yet.')
-    cursor=marker(messages[-1])
+    cursor=marker(messages[-1]);total=len(messages)
     matched=False
     if after:
         for i in range(len(messages)-1,-1,-1):
@@ -358,6 +358,10 @@ def handoff_brief(app,bid,chat_id,returning=False,after=None):
     if len(blocks)<len(exchanges):lines.append(f'{len(exchanges)-len(blocks)} older exchange(s) omitted for space.')
     lines.append('Latest exchanges, oldest first:')
     lines.extend(reversed(blocks))
+    import sys
+    helper=f'"{Path(sys.executable).as_posix()}" "{(PRODUCT_ROOT/"scripts/workspace_context.py").as_posix()}"'
+    lines.append(f'The whole earlier conversation stays in AURA ({total} messages, the first is 0). If you need a detail from it, read a message with: '
+                 f'{helper} message --business-id {bid} --chat {chat_id} --index <n>')
     lines.append('Before changing anything, check the current state yourself. Earlier replies may be out of date, and work they describe may not have taken effect.')
     return {'title':chat.get('title','Untitled'),'source':source,'cursor':cursor,'text':'\n\n'.join(lines)}
 

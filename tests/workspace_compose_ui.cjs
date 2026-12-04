@@ -139,6 +139,7 @@ function input(text){const el=node('#request');el.value=text;el.selectionStart=t
  // Usage/account choices belong to the workspace and chat that requested them.
  const reads=[],limitNodes={'#request':{value:'Original draft'}},openedChats=[];
  const limits={state:{business:'a',data:{workspace:'A',connection:{selected:'claude'}},chatMeta:{id:'chat-a'}},
+  composerConnection:()=>({kind:'claude',model:'',credential:''}),URLSearchParams,
   api:url=>new Promise(resolve=>reads.push({url,resolve})),appName:x=>x,paintLimitChoices(){},paintGlance(){},notice(){},
   $:id=>limitNodes[id],openShellChat:async id=>openedChats.push(id)};
  vm.createContext(limits);

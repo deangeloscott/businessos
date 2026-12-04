@@ -242,7 +242,6 @@ const catalogModels=()=>state.catalog?.models||[];
 const limitState={key:'',data:null,ticket:0};
 const limitScope=()=>{const c=composerConnection();return JSON.stringify([state.data?.workspace,state.business,state.chatMeta?.id||'',c.kind,c.model,c.credential||'']);};
 const limitAppName=kind=>appName(kind)||kind;
-const canUsePaidFallback=o=>!!(o?.api_fallback&&o.mode!=='off'&&!state.draftGoalId&&composerConnection().billing_access==='signin');
 async function loadLimitOptions(){
   const chat=state.chatMeta?.id||'',business=state.business,key=limitScope(),ticket=++limitState.ticket;if(!business)return;
   if(limitState.key!==key){limitState.data=null;limitState.key=key;paintLimitChoices();}
@@ -263,12 +262,17 @@ function paintLimitChoices(open=false){
   }
   const show=o&&(o.near||o.blocked||lastLimited)&&(open||o.blocked||lastLimited);
   host.hidden=!show;if(!show)return;
-  const buttons=[...(state.chatMeta?o.accounts:[]).slice(0,2).map(a=>`<button type="button" class="secondary" data-limit-action="account" data-account="${esc(a.id)}">Send with ${esc(a.nickname)}</button>`),
-    o.backup_app&&!o.backup_paid?(o.backup_import&&state.chatMeta?.id?`<button type="button" class="secondary" data-continue-chat="${esc(state.chatMeta.id)}" data-continue-app="${esc(o.backup_app)}">Continue in ${esc(limitAppName(o.backup_app))} with the full conversation</button>`:`<button type="button" class="secondary" data-limit-action="app" data-app="${esc(o.backup_app)}">Continue in ${esc(limitAppName(o.backup_app))}</button>`):'',
-    canUsePaidFallback(o)&&$('#request').value.trim()?`<button type="button" class="secondary" data-limit-action="paid">Send in a new chat with ${esc(modelDisplay(o.api_fallback))} · Anthropic API</button>`:'',
-    o.resets_at?`<button type="button" class="secondary" data-limit-action="resume">Continue at ${esc(glanceTime(o.resets_at))}</button>`:'',
-    o.blocked?'':`<button type="button" class="text-button" data-limit-action="anyway">Send anyway</button>`].filter(Boolean);
-  host.innerHTML=`<span>${esc(limitSummary(o))}</span><div class="inline-actions">${buttons.join('')||'<span class="small-note">Add another account or a backup app in Accounts &amp; backups.</span>'}</div>`;
+  // One suggested next step, from the person's settings; the rest one click away.
+  const button=(attrs,label)=>`<button type="button" ${attrs}>${esc(label)}</button>`;
+  const accounts=(state.chatMeta?o.accounts:[]).slice(0,2).map(a=>button(`data-limit-action="account" data-account="${esc(a.id)}"`,'Send with '+a.nickname));
+  const backup=!o.backup_app?[]:[o.backup_import&&state.chatMeta?.id
+    ?button(`data-continue-chat="${esc(state.chatMeta.id)}" data-continue-app="${esc(o.backup_app)}"`,`Continue in ${limitAppName(o.backup_app)} with the full conversation`)
+    :button(`data-limit-action="app" data-app="${esc(o.backup_app)}"`,'Continue in a new chat · '+o.backup_label)];
+  const resume=o.resets_at?[button('data-limit-action="resume"','Continue at '+glanceTime(o.resets_at))]:[];
+  const ordered=[...accounts,...(o.resume!=='off'?[...resume,...backup]:[...backup,...resume])];
+  const [first,...rest]=ordered,others=[...rest,...(o.blocked?[]:[button('data-limit-action="anyway"','Send anyway')])];
+  const note=o.backup_paid&&o.budget_reached?'<p class="small-note">Your monthly budget in Usage &amp; spend is reached, so AURA won’t continue on the API by itself.</p>':'';
+  host.innerHTML=`<span>${esc(limitSummary(o))}</span>${note}<div class="inline-actions">${first?first.replace('<button type="button"','<button type="button" class="secondary"'):'<span class="small-note">Add another account, or choose what to continue with, in Accounts &amp; plan limits.</span>'}${others.length?(first?`<details class="limit-more"><summary class="text-button">Other options</summary><div class="inline-actions">${others.map(b=>b.replace('<button type="button"','<button type="button" class="text-button"')).join('')}</div></details>`:others.map(b=>b.replace('<button type="button"','<button type="button" class="text-button"')).join('')):''}</div>`;
 }
 // Returns true when the limit flow handled this send.
 async function limitGate(text){
@@ -278,16 +282,16 @@ async function limitGate(text){
   if(o.mode==='auto'){
     const account=state.chatMeta&&o.accounts[0];
     if(account){await api('/api/limit-action',{business:state.business,chat_id:state.chatMeta?.id||'',action:'account',account_id:account.id});if(key!==limitScope())return true;notice('Sending with '+account.nickname+'.');await loadLimitOptions();return key!==limitScope();}
-    if(o.backup_app&&!o.backup_paid){await limitContinue('app',text,{app:o.backup_app});return true;}
-    return false;
+    if(o.backup_app&&!(o.backup_paid&&o.budget_reached)){await limitContinue('app',text,{app:o.backup_app});return true;}
+    if(!(o.backup_paid&&o.budget_reached))return false;  // nothing set up: send as usual
   }
   $('#request').value=text;paintLimitChoices(true);$('#limit-choices').scrollIntoView({block:'nearest'});return true;
 }
 async function limitContinue(action,text,extra={}){
   const chat=state.chatMeta?.id||'',key=limitScope(),draft=$('#request').value;
-  const result=await api('/api/limit-action',{business:state.business,chat_id:chat,action,text,...extra});
+  const result=await api('/api/limit-action',{business:state.business,chat_id:chat,from:composerConnection().kind,action,text,...extra});
   if(key!==limitScope())return;
-  if(action==='app'){if($('#request').value!==draft)return;$('#request').value='';notice('Continuing in '+limitAppName(extra.app)+' with this chat’s latest result.');if(result.chat_id&&typeof openShellChat==='function')await openShellChat(result.chat_id);}
+  if(action==='app'){if($('#request').value!==draft)return;$('#request').value='';notice('Continuing in a new chat · '+(limitState.data?.backup_label||limitAppName(extra.app))+'.');if(result.chat_id&&typeof openShellChat==='function')await openShellChat(result.chat_id);}
   if(action==='resume'){if($('#request').value===draft)$('#request').value='';notice('This chat will continue when the limit resets.'+(result.note?' '+result.note:''));}
   await loadLimitOptions();
 }
@@ -299,7 +303,6 @@ document.addEventListener('click',event=>{
     if(action==='anyway'){limitState.bypass=key;$('#limit-choices').hidden=true;$('#send').click();return;}
     if(action==='account'){await api('/api/limit-action',{business:state.business,chat_id:state.chatMeta?.id||'',action:'account',account_id:b.dataset.account});if(key!==limitScope()||$('#request').value!==draft)return;limitState.bypass=key;$('#limit-choices').hidden=true;if(!draft.trim())$('#request').value=text;$('#send').click();return;}
     if(action==='app')return limitContinue('app',text,{app:b.dataset.app});
-    if(action==='paid'&&draft.trim()&&canUsePaidFallback(limitState.data))return submitRequest(draft,null,null,{action:'confirmed',model:limitState.data.api_fallback});
     if(action==='resume')return limitContinue('resume',text);
     if(action==='cancel_resume')return limitContinue('cancel_resume','');
   });
@@ -341,10 +344,9 @@ async function showAccounts(app=''){
   // What adding an account just did (Claude's sign-in is saved by AURA as soon as it appears).
   state.claudeAddNote=data.note||null;
   if(data.note){notice(data.note.message,!data.note.ok);if(app==='claude')state.claudeAddFailed=!data.note.ok;}
-  const connected=Object.keys(state.data.connection.presets||{}),apps=(state.data.connection.choices||[]).filter(c=>connected.includes(c.id));
-  const paidModels=data.paid_fallback_available?await cachedApi('/api/model-catalog?kind=claude')
-    .then(c=>modelRoutes(c,'claude').filter(m=>m.credential==='anthropic')).catch(()=>[]):[];
   const option=(value,label,current)=>`<option value="${esc(value)}" ${value===current?'selected':''}>${esc(label)}</option>`;
+  // Where a chat continues when its plan runs out: another app, or the same app paid another way. Each says how it's paid.
+  const continueRows=(data.continue_options||[]).map(r=>({...r,value:r.app+'|'+r.credential})),continueNow=p.backup_app?p.backup_app+'|'+(p.backup_credential||''):'';
   const modes=current=>option('ask','Ask me',current)+option('auto','Automatically',current)+option('off','Don’t switch',current);
   const day=t=>new Date(t*1000).toLocaleDateString([],{month:'short',day:'numeric',year:'numeric'});
   const row=a=>`<div class="glance-row account-row"><span><strong>${esc(a.nickname)}</strong><br><small class="row-meta">${esc([a.active&&'In use',a.app==='claude'&&a.id===data.claude_default&&'Default',a.email!==a.nickname&&a.email,a.plan&&human(a.plan),a.renew&&a.expires_at&&'Sign-in ends '+day(a.expires_at)].filter(Boolean).join(' · '))}</small></span><span class="inline-actions">${a.renew?`<button type="button" class="text-button" data-terminal-run="claude-add-account">Sign in again</button>`:''}${a.app==='codex'&&!a.active?`<button type="button" class="text-button" data-account-switch="${esc(a.id)}">Use</button>`:''}${a.app==='claude'&&a.id!==data.claude_default?`<button type="button" class="text-button" data-claude-default="${esc(a.id)}">Use</button>`:''}<button type="button" class="text-button" data-account-rename="${esc(a.id)}">Rename</button><button type="button" class="text-button" data-account-remove="${esc(a.id)}">Remove</button></span></div>`;
@@ -368,8 +370,8 @@ async function showAccounts(app=''){
       <label>Continue on another account or app<select data-policy="mode">${modes(p.mode)}</select></label>
       <label>Chats<select data-policy="chats">${option('','Same as above',p.chats)}${modes(p.chats)}</select></label>
       <label>Goals<select data-policy="goals">${option('','Same as above',p.goals)}${modes(p.goals)}</select></label>
-      <label>Other app to switch to<select data-policy="backup_app">${option('','None',p.backup_app)}${apps.map(c=>option(c.id,c.name,p.backup_app)).join('')}</select></label>
-      ${paidModels.length||p.api_fallback_model?`<label>Paid fallback for new Claude messages<select data-policy="api_fallback_model">${option('','Off',p.api_fallback_model)}${p.api_fallback_model&&!paidModels.some(m=>m.id===p.api_fallback_model)?option(p.api_fallback_model,'Unavailable · '+p.api_fallback_model,p.api_fallback_model):''}${paidModels.map(m=>option(m.id,m.name+' · Anthropic API',p.api_fallback_model)).join('')}</select></label><p class="small-note">Uses your saved Anthropic key in a new chat when Claude Code confirms your subscription is already blocked before sending. Follows your Chats setting above.</p>`:''}
+      <label>Then continue with<select data-continue-with>${option('','Nothing else',continueNow)}${continueNow&&!continueRows.some(r=>r.value===continueNow)?option(continueNow,'No longer available',continueNow):''}${continueRows.map(r=>option(r.value,r.label+(r.paid?' (paid per use)':''),continueNow)).join('')}</select></label>
+      <p class="small-note" id="continue-paid-note" ${continueRows.find(r=>r.value===continueNow)?.paid?'':'hidden'}>Billed to that API account. Automatically stops at your monthly budget in Usage &amp; spend.</p>
       <label>Continue this chat when the limit resets<select data-policy="resume">${option('off','Off',p.resume)}${option('open','While AURA is open',p.resume)}${option('closed','Even when AURA is closed',p.resume)}</select></label>
       <p class="small-note">Switching to another app starts a new chat there, carrying where this chat stands and its latest exchanges. Scheduled tasks run inside each app and follow that app’s own behavior. You’re responsible for following each provider’s terms.</p>
     </section>
@@ -388,6 +390,13 @@ async function showAccounts(app=''){
       notice('Saved.');await loadLimitOptions();
     }));
   });
+  host.querySelector('[data-continue-with]')?.addEventListener('change',event=>attempt(async()=>{
+    const select=event.target,[backup_app='',backup_credential='']=select.value.split('|');select.disabled=true;
+    try{await api('/api/accounts',{business:state.business,action:'policy',changes:{backup_app,backup_credential}});notice('Saved.');}
+    catch(error){select.value=continueNow;throw error;}
+    finally{select.disabled=false;$('#continue-paid-note').hidden=!continueRows.find(r=>r.value===select.value)?.paid;}
+    await loadLimitOptions();
+  }));
   $('#claude-account-form')?.addEventListener('submit',event=>{event.preventDefault();attempt(async()=>{const f=new FormData(event.target);await api('/api/accounts',{business:state.business,action:'claude_add',token:f.get('token')});state.claudeAddFailed=false;notice('Claude account added.');await showAccounts();});});
   // Pi's accounts need its third-party extension: Add account sets it up (once, after asking), then opens Pi's /login.
   host.querySelector('[data-pi-add]')?.addEventListener('click',()=>attempt(async()=>{if(!(await askConfirm('Pi keeps several accounts with pi-multi-account, a third-party extension. Install it through Pi’s installer, then sign in?',{action:'Install and sign in'})))return;notice('Installing in Pi…');await api('/api/accounts',{business:state.business,action:'pi_install'});$('#detail').close();state.terminalReturn=showAccounts;await window.auraTerminal.open({command:'pi-add-account'});notice('');}));
@@ -485,12 +494,20 @@ const effortPick=(efforts,fallback,preferred)=>effortChoices(efforts,fallback).i
 const modelDisplay=id=>id&&(catalogModels().find(m=>m.routes?.some(r=>r.model===id))?.name||state.chatModelOptions?.models?.find(m=>m.id===id)?.name||(state.chatMeta?.model===id?state.chatMeta.model_name:'')||(state.data?.connection?.model===id?state.data.connection.model_name:''))||id;
 const chosenModel=()=>catalogModels().find(m=>m.id===$('#model-choice').value);
 const selectedRoute=()=>chosenModel()?.routes.find(r=>r.agent===$('#agent-choice').value);
-const modelSource=model=>{const route=model?.routes?.find(r=>r.agent===$('#agent-choice').value);return model?.billing_label||(route?[route.billing_label,route.credential?'Saved key':''].filter(Boolean).join(' · '):'')||'';};
+// How a model is paid: the full words ("Anthropic API") in the picker, one word in the message box, and a filter group.
+const modelSource=model=>model?.billing_label||model?.routes?.find(r=>r.agent===$('#agent-choice').value)?.billing_label||'';
+const paidKind=access=>access==='signin'?'signin':['api','openrouter'].includes(access)?'api':access==='local'?'local':'';
+const paidWord=access=>({signin:'Subscription',api:'API',local:'Local'})[paidKind(access)]||(access==='google-app'?'Google account':'');
+const paidKinds=models=>[...new Set(models.map(m=>paidKind(m.access)).filter(Boolean))];
+// A filter with one choice is noise, so it applies (and shows) only where models are paid in more than one way.
+const paidFilter=models=>{const want=modelPicker().paid||'all';return want==='all'||paidKinds(models).length<2?models:models.filter(m=>paidKind(m.access)===want);};
+const paidChips=(models,attr)=>{const kinds=paidKinds(models),want=modelPicker().paid||'all';if(kinds.length<2)return '';
+  return ['all',...['signin','api','local'].filter(k=>kinds.includes(k))].map(k=>`<button type="button" ${attr}="${k}" aria-pressed="${k===want}" class="${k===want?'active':''}">${{all:'All',signin:'Subscription',api:'API',local:'Local'}[k]}</button>`).join('');};
 const sameModelRoute=(model,choice)=>model.id===choice.model&&(model.credential||'')===(choice.credential||'');
 const modelRoutes=(catalog,kind)=>catalog.models.flatMap(m=>m.routes.filter(r=>r.agent===kind).map(r=>({...r,id:r.model,name:m.name,provider:m.provider,access:m.access,favorite_id:m.id})));
 const preferredRoute=(models,choice)=>models.find(m=>sameModelRoute(m,choice))||models.find(m=>m.current)||models.find(m=>m.access==='signin')||models.find(m=>!m.credential)||models[0];
 const modelOptionValue=m=>m.credential?'saved:'+m.favorite_id:m.id;
-const modelOption=m=>`<option value="${esc(modelOptionValue(m))}" data-model="${esc(m.id)}" data-model-key="${esc(m.credential||'')}" data-model-name="${esc(m.name)}">${esc([m.name,m.billing_label,m.credential?'Saved key':''].filter(Boolean).join(' · '))}</option>`;
+const modelOption=(m,showPaid)=>`<option value="${esc(modelOptionValue(m))}" data-model="${esc(m.id)}" data-model-key="${esc(m.credential||'')}" data-model-name="${esc(m.name)}">${esc([m.name,showPaid&&m.billing_label].filter(Boolean).join(' · '))}</option>`;
 function connectionChoice() {
   const choice=state.data.connection.choices.find(c=>c.id===$('#agent-choice').value), route=selectedRoute();
   const native=nativeConnection(choice?.id), models=catalogModels();
@@ -555,7 +572,7 @@ function filteredModels(){
   const picker=modelPicker(),query=$('#favorite-search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   // Like the chat box's picker: with no favorites among this app's models, Favorites shows them all rather than nothing.
   const starred=catalogModels().some(m=>picker.favorites.includes(m.id));
-  return catalogModels().filter(m=>(picker.view!=='favorites'||!starred||picker.favorites.includes(m.id))&&picker.providers.includes(providerKey(m))&&query.every(term=>`${m.name} ${providerLabel(m.provider)} ${providerLabel(modelProvider(m))} ${modelSource(m)} ${m.routes.map(r=>r.model).join(' ')}`.toLowerCase().includes(term)));
+  return paidFilter(catalogModels()).filter(m=>(picker.view!=='favorites'||!starred||picker.favorites.includes(m.id))&&picker.providers.includes(providerKey(m))&&query.every(term=>`${m.name} ${providerLabel(m.provider)} ${providerLabel(modelProvider(m))} ${modelSource(m)} ${m.routes.map(r=>r.model).join(' ')}`.toLowerCase().includes(term)));
 }
 function groupLabel(model){return providerLabel(modelProvider(model));}
 function renderModelChoices(current=$('#model-choice').value){
@@ -568,13 +585,14 @@ function renderModelChoices(current=$('#model-choice').value){
   $('#model-list-note').textContent=`${visible.length} ${picker.view==='favorites'?'favorite':'matching'} model${visible.length===1?'':'s'}`;
   // A filter with one choice is noise: the providers row shows only when an app offers models from several.
   $('#model-providers').hidden=new Set(models.map(providerKey)).size<2;
+  $('#model-paid').innerHTML=paidChips(models,'data-model-paid');$('#model-paid').hidden=!$('#model-paid').innerHTML;
   $('#provider-checkboxes').innerHTML=[...new Set(models.map(providerKey))].sort().map(id=>`<label class="check-label"><input type="checkbox" data-model-provider="${esc(id)}" ${picker.providers.includes(id)?'checked':''}>${esc(providerLabel(id.slice('connection:'.length)))}</label>`).join('');
   favoriteButton();renderFavoriteList();
 }
 function favoriteButton(){const model=chosenModel(),yes=modelPicker().favorites.includes(model?.id);$('#favorite-model').textContent=yes?'★':'☆';$('#favorite-model').setAttribute('aria-pressed',String(yes));$('#favorite-model').setAttribute('aria-label',(yes?'Unfavorite':'Favorite')+' selected model');$('#selected-model-name').textContent=model?.name||'Use my app’s settings';$('#selected-model-source').textContent=modelSource(model);}
 function renderFavoriteList(){
-  const found=filteredModels(),picker=modelPicker(),shown=[...found].sort((a,b)=>modelProvider(a).localeCompare(modelProvider(b))||a.name.localeCompare(b.name));let group='';
-  $('#favorite-model-list').innerHTML=shown.map(m=>{const title=groupLabel(m),heading=title!==group?`<h3 class="model-group-title">${esc(title)}</h3>`:'';group=title;const yes=picker.favorites.includes(m.id),source=modelSource(m);return heading+`<div class="model-result"><button type="button" data-pick-model="${esc(m.id)}" aria-pressed="${m.id===$('#model-choice').value}">${esc(m.name)}<small>${esc(source)}</small></button><button type="button" data-favorite="${esc(m.id)}" aria-label="${yes?'Unfavorite':'Favorite'} ${esc(m.name)} · ${esc(source)}" aria-pressed="${yes}">${yes?'★':'☆'}</button></div>`;}).join('');
+  const found=filteredModels(),picker=modelPicker(),showPaid=paidKinds(catalogModels()).length>1,shown=[...found].sort((a,b)=>modelProvider(a).localeCompare(modelProvider(b))||a.name.localeCompare(b.name));let group='';
+  $('#favorite-model-list').innerHTML=shown.map(m=>{const title=groupLabel(m),heading=title!==group?`<h3 class="model-group-title">${esc(title)}</h3>`:'';group=title;const yes=picker.favorites.includes(m.id),source=modelSource(m);return heading+`<div class="model-result"><button type="button" data-pick-model="${esc(m.id)}" aria-pressed="${m.id===$('#model-choice').value}">${esc(m.name)}${showPaid?`<small>${esc(source)}</small>`:''}</button><button type="button" data-favorite="${esc(m.id)}" aria-label="${yes?'Unfavorite':'Favorite'} ${esc(m.name)} · ${esc(source)}" aria-pressed="${yes}">${yes?'★':'☆'}</button></div>`;}).join('');
   $('#favorite-results-note').textContent=found.length?'':picker.view==='favorites'?'No matching favorites. Choose All models to get started.':'No matching models. Change your filters or connect another provider.';
 }
 let pickerSave=Promise.resolve();
@@ -1639,8 +1657,7 @@ async function startScheduleChat(chat){
   const model=chat.model||state.data.connection.presets?.[chat.kind]?.model||'';
   const preset=state.data.connection.presets?.[chat.kind]||{};
   await newShellChat();state.newChatConnection={kind:chat.kind,model,effort:chat.model?chat.effort:preset.effort||'',
-    credential:chat.credential??(model===preset.model?preset.credential||'':''),
-    billing_label:chat.billing_label??(model===preset.model?preset.billing_label||'':'')};
+    credential:chat.credential??(model===preset.model?preset.credential||'':'')};
   chatControls();renderComposerConnection();await submitRequest(chat.text);
   if(state.chatMeta?.id&&chat.title)await api('/api/chats/rename',{business:state.business,id:state.chatMeta.id,title:chat.title}).then(()=>refresh(true)).catch(()=>{});
 }
@@ -1701,10 +1718,12 @@ const scheduleCreateLabel=app=>scheduleDirect(app)?'Create task':'Create with '+
 function schedulePermissionField(app,mode='',current='') {
   const choices=state.data.connection.schedule_permissions?.[app]||[];
   if(choices.length<2)return '';
-  const inherited=current||state.data.harness_permissions?.[app]||'native';
+  // Nobody is there to approve anything while a task runs, so a new task has full access unless a narrower setting is chosen.
+  const full=choices.find(choice=>choice.unrestricted)?.id||'full',inherited=current||full;
   const label=choices.find(choice=>choice.id===inherited)?.name||human(inherited);
   const selected=id=>id===mode?' selected':'';
-  return `<label>Permissions<select name="permission"><option value=""${selected('')}>${esc((current?'Current · ':'App default · ')+label)}</option>${choices.map(c=>`<option value="${esc(c.id)}"${selected(c.id)}>${esc(c.name)}</option>`).join('')}</select></label>`;
+  const narrower=id=>!!id&&!choices.find(c=>c.id===id)?.unrestricted;
+  return `<label>Permissions<select name="permission" data-task-permission data-current="${esc(inherited)}"><option value=""${selected('')}>${esc((current?'Current · ':'')+label)}</option>${choices.filter(c=>c.id!==inherited).map(c=>`<option value="${esc(c.id)}"${selected(c.id)}>${esc(c.name)}</option>`).join('')}</select></label><p class="small-note" data-permission-note ${narrower(mode||current)?'':'hidden'}>Nobody can approve anything while a task runs, so actions that need approval will be turned down.</p>`;
 }
 function scheduleForm() {
   const current=state.data.connection,apps=current.choices.filter(c=>c.available&&nativeConnection(c.id));
@@ -1723,7 +1742,7 @@ async function loadScheduleModels(refresh=false) {
     const models=modelRoutes(catalog,app).filter(m=>onComputer||!m.credential);
     state.scheduleModels=models;$('#schedule-add').dataset.loaded=app;
     if(!models.length)throw Error('No models found. Check this app’s connection or choose another app.');
-    select.innerHTML=models.map(modelOption).join('');
+    select.innerHTML=models.map(m=>modelOption(m,paidKinds(models).length>1)).join('');
     const preset=state.data.connection.presets?.[app]||{},selected=preferredRoute(models,draft.model?draft:preset);
     select.value=modelOptionValue(selected);select.disabled=false;
     await loadScheduleEfforts();
@@ -1761,7 +1780,7 @@ function scheduleRow(task,preview=false) {
   const info=scheduleInfo(task),[health,healthLabel]=scheduleHealth(task,info),next=info.paused?'Paused':info.next?'Next · '+new Date(info.next).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Next run not reported';
   return `<button class="row schedule-row" data-health="${health}" ${preview?'data-example-task':'data-schedule'}="${esc(task.id)}"><span class="row-text"><span class="schedule-name"><span class="row-title">${esc(task.name)}</span><span class="source-chip schedule-health ${health==='attention'?'challenged':health==='ok'?'':'unverified'}">${esc(healthLabel)}</span><span class="schedule-timing"><span class="frequency-label">${esc(info.label)}</span><span>${esc(info.summary)}</span></span></span><span class="schedule-meta"><span>${esc(taskModelLabel(task))}${!info.paused&&task.status&&!['active','enabled','scheduled'].includes(String(task.status).toLowerCase())?' · '+esc(human(task.status)):''}</span><span class="schedule-next">${esc(next)}</span>${taskLastRun(task)?`<span>${esc(taskLastRun(task))}${task.has_result?' · Result saved':''}</span>`:''}</span></span><span class="arrow">→</span></button>`;
 }
-const taskModelLabel=task=>[task.app,task.model_name||(task.model?modelDisplay(task.model):'App default'),task.billing_label,task.effort&&human(task.effort)].filter(Boolean).join(' · ');
+const taskModelLabel=task=>[task.app,task.model_name||(task.model?modelDisplay(task.model):'App default'),task.effort&&human(task.effort),paidWord(task.credential?'api':task.billing_access)].filter(Boolean).join(' · ');
 function scheduleMarkup(items,query,filter,limit=Infinity,preview=false) {
   const visible=items.filter(t=>(preview?state.exampleShowPaused:state.showPaused)||!scheduleInfo(t).paused),ordered=orderedSchedules(visible,query,filter);
   if(!ordered.length)return items.length?'<p class="small-note">'+(query||filter!=='all'||(preview?state.exampleShowPaused:state.showPaused)?'No matching scheduled tasks.':'No active scheduled tasks.')+'</p>':empty('No scheduled tasks yet','Scheduled tasks repeat useful work for you, like a weekly check on your local search results or a monthly report.','Help me set up one useful scheduled task for this business. Suggest a few options based on our goals, then create the one I choose.','Suggest a scheduled task');
@@ -2035,7 +2054,7 @@ async function taskModels(app) {
     const canUseKey=task.scheduler==='computer'&&app===task.owner;
     const models=modelRoutes(catalog,app).filter(m=>canUseKey||!m.credential);
     const selected=app===task.owner&&models.find(m=>sameModelRoute(m,{model:current,credential:task.credential}));
-    select.innerHTML=(task.scheduler==='computer'?'':'<option value="">App default</option>')+(current&&!selected?retained:'')+models.map(modelOption).join('');
+    select.innerHTML=(task.scheduler==='computer'?'':'<option value="">App default</option>')+(current&&!selected?retained:'')+models.map(m=>modelOption(m,paidKinds(models).length>1)).join('');
     select.value=selected?modelOptionValue(selected):current;
     $('#task-model-note').textContent='';
   }catch{if(select.isConnected)$('#task-model-note').textContent='Couldn’t load other models. The current setting is unchanged.';}
@@ -2323,9 +2342,12 @@ async function openToolsGuide(){
   const guide=$('#tools-guide');
   try{
     const {markdown}=await api('/api/tools-guide');
-    const body=markdown.replace(/^# [^\n]+\n+/,'')
+    // The guide is written for AI apps too. People see its sections, up to where it turns to how the AI should work.
+    const [forPeople]=markdown.split('<!-- For AI apps -->');
+    const body=forPeople.slice(Math.max(0,forPeople.indexOf('\n## ')))
       .replace(/\]\(([\w-]+\.md(?:#[\w-]+)?)\)/g,(_,path)=>']('+new URL(path,toolsGuideUrl).href+')');
-    guide.innerHTML=chatMarkdown(body);
+    guide.innerHTML='<p>Optional apps, models and services that can help with your work. None are required: your AI uses what it already has and suggests something only when it clearly helps.</p>'+chatMarkdown(body)+
+      `<p class="small-note">The rest of the guide tells your AI how to choose and set up tools. <a href="${toolsGuideUrl}" target="_blank" rel="noopener noreferrer">Read the whole guide</a></p>`;
   }catch{
     guide.innerHTML=`<p>The bundled guide couldn’t open. <a href="${toolsGuideUrl}" target="_blank" rel="noopener noreferrer">Open the guide on GitHub</a>.</p>`;
   }
@@ -3325,16 +3347,12 @@ function showMessages(latest=false) {
   renderChatRecovery();
   window.auraHQ?.sync();
 }
-async function submitRequest(text, scheduleId=null, organizationId=state.pendingOrganizationId||null,apiFallback=null) {
+async function submitRequest(text, scheduleId=null, organizationId=state.pendingOrganizationId||null) {
   if(!state.business||!state.hydrated||state.navigating||state.organizationWorking||state.starting||state.goalSetting||state.stopping||state.settling||state.needsCheck||state.connectionInterrupted)return;
   if(state.chatMeta?.workspace&&!sameWorkspace(state.chatMeta.workspace,state.data?.workspace)){chatControls();$('#chat-location-note')?.scrollIntoView({block:'nearest'});return;}
   if(state.busy){await stopRequest();return;}
   if(!text.trim()){if(!state.data.connection.connected&&state.data.connection.mode!=='copy'){openConnection(true,'connect');return;}$('#request').focus();return;}  // Connect AI always connects
-  if(!scheduleId&&!organizationId&&!apiFallback){
-    if(await limitGate(text))return;
-    const options=limitState.key===limitScope()?limitState.data:null;
-    if(options?.mode==='auto'&&canUsePaidFallback(options)&&!(state.chatMeta&&options.accounts.length)&&(!options.backup_app||options.backup_paid))apiFallback={action:'auto',model:options.api_fallback};
-  }
+  if(!scheduleId&&!organizationId&&await limitGate(text))return;
   const connection=composerConnection();
   if(!state.data.connection.connected&&state.data.connection.mode!=='copy'){$('#request').value=text;openConnection(true,'connect');return;}  // straight to connecting, not the welcome again
   if(nativeConnection(connection.kind)&&!connection.model){openConnection(true);return;}
@@ -3346,12 +3364,11 @@ async function submitRequest(text, scheduleId=null, organizationId=state.pending
   const sentReferences=[...(state.contextReferences||[])],sentGoal=state.chatMeta?.goal_id||state.draftGoalId||'',sentPermission=!state.chatMeta&&state.newChatPermission?.kind===connection.kind?{...state.newChatPermission}:null;
   const focus=chatScope(),navigation=state.navigationTicket,chatId=state.chatMeta?.id||'',files=[...(state.selectedFiles||[])],submitTicket=state.submitTicket=(state.submitTicket||0)+1;state.starting=true;chatControls();
   try {
-    const job=await api('/api/chat',{business:state.business,chat_id:chatId,connection,text,history:nativeConnection(connection.kind)?[]:state.chat,files,references:sentReferences,goal_id:sentGoal,schedule_id:scheduleId,organization_id:organizationId,assistant_id:state.newAssistantId||null,project:state.newChatProject||'',...(apiFallback?{api_fallback:apiFallback}:{}),...(sentPermission?{permission_mode:sentPermission.mode}:{})});
+    const job=await api('/api/chat',{business:state.business,chat_id:chatId,connection,text,history:nativeConnection(connection.kind)?[]:state.chat,files,references:sentReferences,goal_id:sentGoal,schedule_id:scheduleId,organization_id:organizationId,assistant_id:state.newAssistantId||null,project:state.newChatProject||'',...(sentPermission?{permission_mode:sentPermission.mode}:{})});
     if(focus!==chatScope()||navigation!==state.navigationTicket)return;
     state.pendingOrganizationId=null;if(JSON.stringify(state.selectedFiles||[])===JSON.stringify(files))state.selectedFiles=[];if(JSON.stringify(state.contextReferences||[])===JSON.stringify(sentReferences))state.contextReferences=[];
     const currentGoal=state.chatMeta?state.chatMeta.goal_id:state.draftGoalId;
     const running=job.connection?.kind?job.connection:connection;
-    if(apiFallback&&job.chat_id!==chatId){state.chat=[];state.chatMeta=null;}
     state.chatMeta={project:state.newChatProject||'',...(state.chatMeta||{}),...(sentPermission?{permission_mode:sentPermission.mode}:{}),goal_id:currentGoal===sentGoal?sentGoal:currentGoal||'',id:job.chat_id,business_id:state.business,workspace:state.data.workspace,agent:running.kind,model:running.model,effort:running.effort,connection:running,status:'working',assistant_id:state.chatMeta?.assistant_id||state.newAssistantId,assistant_name:state.chatMeta?.assistant_name||state.newAssistantName};
     state.chat.push({role:'user',text,at:new Date().toISOString(),files,references:job.references||sentReferences,goal_id:sentGoal,request_id:job.id});if($('#request').value===text)$('#request').value='';rememberChatDraft();notice('');showMessages(true);recordShellRoute();renderShell();
     state.starting=false;await pollJob(job);
@@ -3717,6 +3734,7 @@ $('#agent-choice').addEventListener('change',()=>{$('#app-check-status').textCon
 $('#model-choice').addEventListener('change',()=>attempt(async()=>{favoriteButton();renderFavoriteList();try{await selectModel();}catch(error){modelFailure(error);}}));
 $('#effort-choice').addEventListener('change',()=>attempt(async()=>{const picker=modelPicker();picker.efforts??={};picker.efforts[selectedRoute().key]=$('#effort-choice').value;await saveModelPicker();}));
 $('#model-list-view').addEventListener('click',event=>{const b=event.target.closest('[data-model-list-view]');if(!b)return;attempt(async()=>{modelPicker().view=b.dataset.modelListView;renderModelChoices();await saveModelPicker();});});
+$('#model-paid').addEventListener('click',event=>attempt(async()=>{const b=event.target.closest('[data-model-paid]');if(!b)return;modelPicker().paid=b.dataset.modelPaid;renderModelChoices();await saveModelPicker();}));
 $('#provider-checkboxes').addEventListener('change',event=>attempt(async()=>{const id=event.target.dataset.modelProvider;if(!id)return;const picker=modelPicker();picker.providers=event.target.checked?[...new Set([...picker.providers,id])]:picker.providers.filter(v=>v!==id);renderModelChoices();await saveModelPicker();}));
 $('#favorite-search').addEventListener('input',()=>renderModelChoices());
 $('#favorite-search').addEventListener('keydown',event=>{if(event.key==='Enter')event.preventDefault();});
@@ -3735,6 +3753,10 @@ document.addEventListener('change',event=>{
 document.addEventListener('paste',event=>{const box=event.target;if(box?.id!=='request'||!box.maxLength||box.maxLength<0)return;
   const incoming=(event.clipboardData?.getData('text')||'').length,kept=box.value.length-(box.selectionEnd-box.selectionStart);
   if(kept+incoming>box.maxLength)notice('That is longer than one message can hold, so the end was left out. Attach it as a file instead, or send it in parts.',true);});
+document.addEventListener('change',event=>{const select=event.target.closest?.('[data-task-permission]');if(!select)return;
+  const choice=select.selectedOptions[0],note=select.closest('label')?.nextElementSibling;
+  const id=choice.value||select.dataset.current,app=select.closest('form')?.querySelector('[name=app]')?.value;
+  if(note?.matches('[data-permission-note]'))note.hidden=(state.data.connection.schedule_permissions?.[app]||[]).find(c=>c.id===id)?.unrestricted!==false;});
 document.addEventListener('input',event=>{if(event.target.closest('#schedule-form')&&event.target.id!=='schedule-model')state.scheduleDraft[event.target.name]=event.target.value;});
 document.addEventListener('change',event=>{if(['task-cadence','task-day','task-time','task-every','task-unit','task-custom'].includes(event.target.id))updateTaskTiming();if(event.target.id==='api-provider')apiProviderHelp();if(event.target.name==='app'&&event.target.closest('#task-edit-form')){taskModels(event.target.value).catch(()=>{});const moved=event.target.value!==state.editingTask.owner;$('#task-edit-form button[type=submit],#task-edit-form .primary').textContent=moved?'Ask AI to move':state.editingTask.editable?'Save changes':'Ask AI to adjust';$('#task-edit-note').textContent=moved?'Your AI must confirm the new schedule before pausing the old one.':state.editingTask.editable?'Changes are saved in your AI app.':'Your AI confirms schedule changes in the app.';}});
 $('#detail').addEventListener('close',()=>{if(!$('#detail').open){state.detailBack=null;if(state.searchReturn)shellReturnFocus=$('#search-open');state.searchReturn=null;}state.libraryDetailTicket=(state.libraryDetailTicket||0)+1;const field=$('#api-secret');if(field)field.value='';const changed=state.apiChanged,reload=state.apiReturn==='models'&&changed;state.apiReturn='';state.apiChanged=false;if(reload)loadAgentOptions(true).catch(modelFailure);if(changed)attempt(async()=>{state.library=await cachedApi('/api/library');quickMethods();if(state.view==='work')renderWork();});});
@@ -4364,7 +4386,7 @@ function paintShellSearch(){
         ?'<button type="button" id="search-file-contents">Search file contents</button>'
         :contents?.next_offset!=null&&!contents.pending?'<button type="button" id="search-more-file-contents">Search more files</button>':'');
   }
-  $('#shell-search-results').innerHTML=filtered.slice(0,shellSearchLimit).map(i=>`<li><button class="search-result" ${i.attr}="${esc(i.id)}"${i.hit?` data-search-line="${i.hit.line}" data-search-excerpt="${esc(i.hit.excerpt)}"`:''}><span class="search-result-copy"><strong>${esc(i.title)}</strong>${i.description?`<small>${esc(i.description)}</small>`:''}${i.hit?`<small>Line ${i.hit.line} · ${esc(i.hit.excerpt)}</small>`:''}</span><span class="search-result-meta"><span class="search-result-type">${i.label}</span>${i.at?`<time datetime="${new Date(i.at*1000).toISOString()}" title="${esc(new Date(i.at*1000).toLocaleString())}">${esc(searchDate(i.at))}</time>`:''}</span></button>${replacementButtons(i)}</li>`).join('')||`<li>${libraryPending?'':empty(q?'No matching '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+'.':'No '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+' here yet.',q?'Try another word or choose a different filter.':'')}${['all','files'].includes(shellSearchFilter)?'<button type="button" class="text-button" id="search-browse-files">Browse for a file or folder…</button>':''}</li>`;
+  $('#shell-search-results').innerHTML=filtered.slice(0,shellSearchLimit).map(i=>`<li><button class="search-result" ${i.attr}="${esc(i.id)}"${i.hit?` data-search-line="${i.hit.line}" data-search-excerpt="${esc(i.hit.excerpt)}"`:''}><span class="search-result-copy"><strong>${esc(i.title)}</strong>${i.description?`<small>${esc(i.description)}</small>`:''}${i.hit?`<small>${i.hit.line?`Line ${i.hit.line} · `:''}${esc(i.hit.excerpt)}</small>`:''}</span><span class="search-result-meta"><span class="search-result-type">${i.label}</span>${i.at?`<time datetime="${new Date(i.at*1000).toISOString()}" title="${esc(new Date(i.at*1000).toLocaleString())}">${esc(searchDate(i.at))}</time>`:''}</span></button>${replacementButtons(i)}</li>`).join('')||`<li>${libraryPending?'':empty(q?'No matching '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+'.':'No '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+' here yet.',q?'Try another word or choose a different filter.':'')}${['all','files'].includes(shellSearchFilter)?'<button type="button" class="text-button" id="search-browse-files">Browse for a file or folder…</button>':''}</li>`;
   if(typeof paintShellCommands==='function')paintShellCommands(q);
   const shown=Math.min(filtered.length,shellSearchLimit);
   $('#shell-search-more').hidden=shown===filtered.length;$('#shell-search-more').textContent='Show more results';
@@ -4379,7 +4401,7 @@ function paintShellSearch(){
 function chatMarkdown(value){
   const code=[];let text=String(value||'').replace(/```([^\n`]*)\n([\s\S]*?)```/g,(_,lang,body)=>{const i=code.push(`<pre><code>${esc(body.replace(/\n$/,''))}</code></pre>`)-1;return '\n\nAURACODEBLOCK'+i+'\n\n';});
   function inline(input){let s=esc(input);s=s.replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\*([^*\n]+)\*/g,'<em>$1</em>');return s.replace(/\[([^\]]+)\]\(([^\s)]+)\)/g,(_,label,url)=>{if(/^https?:\/\//i.test(url))return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;if(/^(javascript|data|vbscript):/i.test(url))return label;return `<button class="text-button" data-reply-file="${url}">${label}</button>`;});}
-  return text.split(/\n\s*\n/).map(block=>{if(/^AURACODEBLOCK\d+$/.test(block.trim()))return code[Number(block.trim().replace('AURACODEBLOCK',''))]||'';const lines=block.split('\n');if(lines.length>1&&lines.every(l=>/^\s*\|.*\|\s*$/.test(l))&&/^\s*\|(\s*:?-{3,}:?\s*\|)+\s*$/.test(lines[1])){const cells=l=>l.trim().slice(1,-1).split('|').map(c=>c.trim());return '<div class="table-scroll"><table><thead><tr>'+cells(lines[0]).map(c=>'<th>'+inline(c)+'</th>').join('')+'</tr></thead><tbody>'+lines.slice(2).map(l=>'<tr>'+cells(l).map(c=>'<td>'+inline(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';}if(lines.every(l=>/^[-*] /.test(l)))return '<ul>'+lines.map(l=>'<li>'+inline(l.slice(2))+'</li>').join('')+'</ul>';if(lines.every(l=>/^\d+\. /.test(l)))return '<ol>'+lines.map(l=>'<li>'+inline(l.replace(/^\d+\. /,''))+'</li>').join('')+'</ol>';return lines.map(l=>{const h=l.match(/^(#{1,4}) (.*)/);return h?`<h${Math.min(3,h[1].length+1)}>${inline(h[2])}</h${Math.min(3,h[1].length+1)}>`:inline(l);}).join('<br>');}).map(b=>/^<(pre|ul|ol|h[23]|div)/.test(b)?b:'<p>'+b+'</p>').join('');
+  return text.split(/\n\s*\n/).map(block=>{if(/^AURACODEBLOCK\d+$/.test(block.trim()))return code[Number(block.trim().replace('AURACODEBLOCK',''))]||'';const lines=block.split('\n');if(lines.length>1&&lines.every(l=>/^\s*\|.*\|\s*$/.test(l))&&/^\s*\|(\s*:?-{3,}:?\s*\|)+\s*$/.test(lines[1])){const cells=l=>l.trim().slice(1,-1).split('|').map(c=>c.trim());return '<div class="table-scroll"><table><thead><tr>'+cells(lines[0]).map(c=>'<th>'+inline(c)+'</th>').join('')+'</tr></thead><tbody>'+lines.slice(2).map(l=>'<tr>'+cells(l).map(c=>'<td>'+inline(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';}if(lines.every(l=>/^>\s?/.test(l)))return '<blockquote>'+lines.map(l=>inline(l.replace(/^>\s?/,''))).join('<br>')+'</blockquote>';if(lines.every(l=>/^[-*] /.test(l)))return '<ul>'+lines.map(l=>'<li>'+inline(l.slice(2))+'</li>').join('')+'</ul>';if(lines.every(l=>/^\d+\. /.test(l)))return '<ol>'+lines.map(l=>'<li>'+inline(l.replace(/^\d+\. /,''))+'</li>').join('')+'</ol>';return lines.map(l=>{const h=l.match(/^(#{1,4}) (.*)/);return h?`<h${Math.min(3,h[1].length+1)}>${inline(h[2])}</h${Math.min(3,h[1].length+1)}>`:inline(l);}).join('<br>');}).map(b=>/^<(pre|ul|ol|h[23]|div|blockquote)/.test(b)?b:'<p>'+b+'</p>').join('');
 }
 document.addEventListener('click',event=>{
   const b=event.target.closest('button');if(!b)return;
@@ -4460,9 +4482,19 @@ async function restoreInitialRoute(){
 attempt(restoreInitialRoute);
 
 // Chat-specific choices never rewrite another chat or the saved app defaults.
+// How a model is paid when AURA hasn't loaded that app's model list yet: look it up once, then show it.
+const paidLookups=new Map();
+function paidLookup(kind,model){
+  const key=kind+'|'+model;if(paidLookups.has(key))return paidLookups.get(key);paidLookups.set(key,'');
+  cachedApi('/api/model-catalog?kind='+encodeURIComponent(kind)).then(catalog=>{
+    const access=modelRoutes(catalog,kind).find(m=>m.id===model&&!m.credential)?.access||'';
+    paidLookups.set(key,access);if(access)renderComposerConnection();
+  }).catch(()=>{});
+  return '';
+}
 function composerConnection(){
   const c=state.chatMeta,d=state.data?.connection,kind=d?.selected||'';
-  return c?{kind:c.agent,model:c.model||'',effort:c.effort||'',credential:c.connection?.credential||'',billing_access:c.connection?.billing_access||'',billing_label:c.connection?.billing_label||'',...(c.native_profile?{native_profile:c.native_profile}:{})}
+  return c?{kind:c.agent,model:c.model||'',effort:c.effort||'',credential:c.connection?.credential||'',billing_access:c.connection?.billing_access||'',...(c.native_profile?{native_profile:c.native_profile}:{})}
     :state.newChatConnection||{kind,model:d?.model||'',effort:d?.effort||'',...d?.presets?.[kind]};
 }
 function renderComposerPermissions(){
@@ -4475,13 +4507,17 @@ function renderComposerConnection(){
   renderProjectTrigger();
   if(!state.data)return;const c=composerConnection(),native=nativeConnection(c.kind);
   limitNotice();loadGlance();
-  const source=c.model&&(c.billing_label||'Managed by '+appName(c.kind));
-  $('#model-settings').textContent=native?appName(c.kind)+' · '+(modelDisplay(c.model)||'Choose model')+(source?' · '+source:''):(state.data.connection.connected?appName(c.kind)||state.data.connection.name:'Choose AI');
+  // App · model · effort · how it's paid. A chat saved before payment routes were shown uses its app's default for the same model.
+  const preset=state.data.connection.presets?.[c.kind]||{},access=c.credential?'api':c.billing_access||(preset.model===c.model?preset.billing_access:'')||(native&&c.model?paidLookup(c.kind,c.model):'');
+  const paid=c.model?paidWord(access):'';
+  // On a phone the app name gives way, so the model, effort and how it's paid stay readable.
+  if(native)$('#model-settings').innerHTML=`<span class="model-app">${esc(appName(c.kind))} · </span>`+esc([modelDisplay(c.model)||'Choose model',c.model&&c.effort&&human(c.effort),paid].filter(Boolean).join(' · '));
+  else $('#model-settings').textContent=state.data.connection.connected?appName(c.kind)||state.data.connection.name:'Choose AI';
   window.auraWork?.composer();
   renderComposerPermissions();
   const conn=state.data.connection,chip=$('.ai-chip');if(chip)chip.hidden=!conn.connected&&conn.mode!=='copy';
   const using=$('#composer-using');if(using){const name=state.business?rows('Business')[0]?.title||'':'';using.textContent=name?'Using '+name:'';using.hidden=!name;}
-  $('#model-settings').title=$('#model-settings').textContent+(c.effort?' · '+effortLabel(c.effort):'');
+  $('#model-settings').title=native?'Change the model, effort or how it’s paid':'Choose AI';
 }
 function workspaceLocation(){
   const source=state.view==='sharing'&&sharing?.tab==='share';
@@ -4555,7 +4591,7 @@ async function loadChatModelOptions(refresh=false){
     const nativeRows=!draft.target&&state.chatMeta?(state.chatMeta.native_config||[]).filter(r=>r.type==='select'&&!['model','mode','thought_level'].includes(r.category)):[];
     const nativeOptions=rows=>rows.flatMap(r=>r.options?nativeOptions(r.options):[r]);
     const moreSettings=nativeRows.length?`<details class="native-settings"><summary>More settings</summary>${nativeRows.map(r=>`<label>${esc(r.name||r.id)}<select aria-label="${esc(r.name||r.id)}" data-native-setting="${esc(r.id)}">${nativeOptions(r.options||[]).map(o=>`<option value="${esc(o.value)}" ${o.value===(state.chatMeta.native_settings?.[r.id]??r.currentValue)?'selected':''}>${esc(o.name||o.value)}</option>`).join('')}</select></label>`).join('')}</details>`:'';
-    $('#chat-model-options').innerHTML=`<label class="sr-only" for="chat-model-search">Find a model</label><input id="chat-model-search" type="search" placeholder="Search all models…">${providerSignIn(kind,models)}<p id="chat-model-list-label" class="small-note" role="status"></p><div id="chat-model-list" role="list" aria-label="Available models"></div><button class="text-button" id="chat-model-more" hidden>Show more models</button><p id="chat-model-selection" class="chat-model-selection"></p>${moreSettings}<div class="chat-model-bottom"><div id="chat-model-effort"></div><div class="inline-actions"><button class="text-button" data-close="chat-model-dialog">Cancel</button><button class="primary" id="save-chat-model">${draft.target?'Use model':'Use for this chat'}</button></div></div>`;
+    $('#chat-model-options').innerHTML=`<label class="sr-only" for="chat-model-search">Find a model</label><input id="chat-model-search" type="search" placeholder="Search all models…"><div id="chat-model-paid" class="filters compact-filters" role="group" aria-label="How it’s paid" hidden></div>${providerSignIn(kind,models)}<p id="chat-model-list-label" class="small-note" role="status"></p><div id="chat-model-list" role="list" aria-label="Available models"></div><button class="text-button" id="chat-model-more" hidden>Show more models</button><p id="chat-model-selection" class="chat-model-selection"></p>${moreSettings}<div class="chat-model-bottom"><div id="chat-model-effort"></div><div class="inline-actions"><button class="text-button" data-close="chat-model-dialog">Cancel</button><button class="primary" id="save-chat-model">${draft.target?'Use model':'Use for this chat'}</button></div></div>`;
     attempt(()=>paintPlanSignins($('#chat-model-options [data-plan-signin]'),kind,models));
     paintChatModels();if(options.models.some(m=>sameModelRoute(m,draft)))await loadChatModelEfforts();else{$('#chat-model-effort').innerHTML='<p class="small-note">'+(draft.target?'Choose an available model here, or keep the native model or role entered in the form.':'This model route is unavailable. Choose a route for your next message.')+'</p>';$('#save-chat-model').disabled=true;}
   }catch(e){if(request!==state.chatModelRequest||kind!==draft.kind||ticket!==chatModelTicket||draft!==state.chatModelDraft||!$('#chat-model-dialog').open||draft.scope!==chatScope()||(draft.target?.current&&!draft.target.current()))return;if($('#chat-model-options'))$('#chat-model-options').innerHTML=`<p class="error">${esc(humanError(e))}</p><button class="secondary" id="chat-model-retry">Try again</button>`;}
@@ -4608,9 +4644,11 @@ function paintChatModels(){
   const draft=state.chatModelDraft,q=($('#chat-model-search')?.value||'').trim().toLowerCase(),terms=q.split(/\s+/).filter(Boolean),favorites=new Set(modelPicker().favorites);
   // With no favorites yet, show what the app offers rather than an empty list.
   const starred=state.chatModelOptions.models.some(m=>favorites.has(m.favorite_id));
-  const models=state.chatModelOptions.models.filter(m=>q?terms.every(term=>(m.name+' '+m.id+' '+m.provider+' '+modelSource(m)).toLowerCase().includes(term)):!starred||favorites.has(m.favorite_id));
+  const all=state.chatModelOptions.models,showPaid=paidKinds(all).length>1;
+  $('#chat-model-paid').innerHTML=paidChips(all,'data-chat-model-paid');$('#chat-model-paid').hidden=!showPaid;
+  const models=paidFilter(all).filter(m=>q?terms.every(term=>(m.name+' '+m.id+' '+m.provider+' '+modelSource(m)).toLowerCase().includes(term)):!starred||favorites.has(m.favorite_id));
   $('#chat-model-list-label').textContent=q?`${models.length} matching model${models.length===1?'':'s'} · All models`:starred?`Favorites · ${models.length} available in ${appName(draft.kind)}`:`${models.length} model${models.length===1?'':'s'} in ${appName(draft.kind)} · star the ones you use`;
-  $('#chat-model-list').innerHTML=models.slice(0,state.chatModelLimit||60).map(m=>{const favorite=favorites.has(m.favorite_id),selected=sameModelRoute(m,draft),source=modelSource(m)+(m.credential?' · Saved key':'');return `<div class="chat-model-result"><button type="button" class="chat-model-row" data-chat-model="${esc(m.id)}" data-model-key="${esc(m.credential||'')}" aria-pressed="${selected}"><span title="${esc(m.id)}"><strong>${esc(m.name||m.id)}</strong><small>${esc(source)}</small></span><span aria-hidden="true">${selected?'✓':''}</span></button><button type="button" class="chat-model-star" data-favorite="${esc(m.favorite_id)}" aria-label="${favorite?'Unfavorite':'Favorite'} ${esc(m.name||m.id)}" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}).join('')||`<p class="small-note chat-model-empty">${q?'No matching models. Try another name.':'Search all models and star the ones you use. Favorites are shared with AI settings and your other chats.'}</p>`;
+  $('#chat-model-list').innerHTML=models.slice(0,state.chatModelLimit||60).map(m=>{const favorite=favorites.has(m.favorite_id),selected=sameModelRoute(m,draft),source=showPaid?modelSource(m):'';return `<div class="chat-model-result"><button type="button" class="chat-model-row" data-chat-model="${esc(m.id)}" data-model-key="${esc(m.credential||'')}" aria-pressed="${selected}"><span title="${esc(m.id)}"><strong>${esc(m.name||m.id)}</strong>${source?`<small>${esc(source)}</small>`:''}</span><span aria-hidden="true">${selected?'✓':''}</span></button><button type="button" class="chat-model-star" data-favorite="${esc(m.favorite_id)}" aria-label="${favorite?'Unfavorite':'Favorite'} ${esc(m.name||m.id)}" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}).join('')||`<p class="small-note chat-model-empty">${q?'No matching models. Try another name.':'Search all models and star the ones you use. Favorites are shared with AI settings and your other chats.'}</p>`;
   $('#chat-model-more').hidden=models.length<=(state.chatModelLimit||60);
   const chosen=state.chatModelOptions.models.find(m=>sameModelRoute(m,draft));
   $('#chat-model-selection').textContent=draft.model?[chosen?.name||draft.model,modelSource(chosen)].filter(Boolean).join(' · '):'';
@@ -4628,7 +4666,7 @@ async function loadChatModelEfforts(){
 async function saveChatModel(){
   const draft=state.chatModelDraft;if(draft.scope!==chatScope())throw new Error('The chat changed. Reopen its model settings.');
   const selected=state.chatModelOptions?.models.find(m=>sameModelRoute(m,draft));
-  const choice={kind:draft.kind,model:draft.model,effort:$('#chat-effort-choice')?.value||draft.effort||'',credential:draft.credential||'',billing_label:modelSource(selected),billing_access:selected?.access||''};
+  const choice={kind:draft.kind,model:draft.model,effort:$('#chat-effort-choice')?.value||draft.effort||'',credential:draft.credential||'',billing_access:selected?.access||''};
   if(draft.target){if(draft.target.current&&!draft.target.current())throw new Error('Assistant settings changed. Reopen the model picker.');await draft.target.onSelect(choice);$('#chat-model-dialog').close();return;}
   if(state.chatMeta){const native_settings=Object.fromEntries([...document.querySelectorAll('#chat-model-options [data-native-setting]')].map(s=>[s.dataset.nativeSetting,s.value]));const r=await api('/api/chats/model',{business:state.business,id:state.chatMeta.id,...choice,...(Object.keys(native_settings).length?{native_settings}:{})});if(draft.scope!==chatScope())return;state.chatMeta=r.chat;}
   else{state.newChatConnection=choice;rememberChatDraft();}
@@ -4639,6 +4677,7 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(b.id==='model-settings')await openChatModels();if(b.id==='save-chat-model')await saveChatModel();
   if(b.id==='model-new-chat'){$('#chat-model-dialog').close();await newShellChat();await openChatModels();}
   if(b.id==='model-manage-connections'){$('#chat-model-dialog').close();$('#detail').close();openConnection(true,'connect');}
+  if(b.dataset.chatModelPaid){modelPicker().paid=b.dataset.chatModelPaid;state.chatModelLimit=60;paintChatModels();await saveModelPicker();}
   if(b.dataset.chatModel){Object.assign(state.chatModelDraft,{model:b.dataset.chatModel,credential:b.dataset.modelKey||''});paintChatModels();await loadChatModelEfforts();}
   if(b.id==='chat-model-more'){state.chatModelLimit+=60;paintChatModels();}if(b.id==='chat-model-retry'){$('#chat-model-options').innerHTML='<p role="status">Loading this app’s models…</p>';await loadChatModelOptions(true);}
   if(b.id==='page-refresh'){b.disabled=true;b.textContent='Refreshing…';try{if(state.view==='work')await refreshLibrary();else if(state.view==='tools')await syncSchedules(true);else await refresh();}finally{b.disabled=false;b.textContent='Refresh';}}

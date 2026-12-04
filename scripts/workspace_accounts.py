@@ -9,7 +9,6 @@ Secrets stay in OS-protected storage on this computer: never in business files, 
 What happens when a plan limit is reached is the user's choice; "Ask" is the default.
 """
 import base64
-import hashlib
 import json
 import os
 import re
@@ -23,7 +22,7 @@ from workspace_startup import state_dir
 
 MODES = ('ask', 'auto', 'off')
 RESUME = ('off', 'open', 'closed')
-POLICY = {'mode': 'ask', 'chats': '', 'goals': '', 'backup_app': '', 'resume': 'off', 'api_fallback_model': ''}
+POLICY = {'mode': 'ask', 'chats': '', 'goals': '', 'backup_app': '', 'backup_credential': '', 'resume': 'off'}
 SWITCHABLE = {'claude', 'codex'}
 NATIVE = {'omp': 'OMP keeps every account you sign in to and spreads work across them.',
           'hermes': 'Hermes keeps every account you sign in to and moves to the next when one reaches a limit.',
@@ -126,7 +125,8 @@ def set_policy(changes):
         if key not in POLICY:
             raise ValueError('Choose a supported setting.')
         if key in {'mode'} and value not in MODES or key in {'chats', 'goals'} and value not in ('', *MODES) or \
-                key == 'resume' and value not in RESUME or key in {'backup_app','api_fallback_model'} and (not isinstance(value,str) or len(value)>300):
+                key == 'resume' and value not in RESUME or key == 'backup_app' and (not isinstance(value,str) or len(value)>300) or \
+                key == 'backup_credential' and value not in ('', 'anthropic'):
             raise ValueError('Choose one of the offered options.')
         data['policy'][key] = value
     _save(data)
@@ -203,18 +203,6 @@ def claude_own(command):
     status = claude_identity(command, env)
     return {'signed_in': status.get('loggedIn') is True, 'email': status.get('email') or '',
             'plan': status.get('subscriptionType') or ''} if status else None
-
-
-def claude_plan_signer(status, env):
-    """Bind a limit report to a confirmed native sign-in without keeping the credential."""
-    if not status.get('loggedIn') or status.get('apiProvider')!='firstParty':return ''
-    method=status.get('authMethod')
-    if method=='oauth_token':
-        identity=env.get('CLAUDE_CODE_OAUTH_TOKEN')
-    elif method=='claude.ai' and status.get('subscriptionType') and status.get('email'):
-        identity='|'.join((status['email'].casefold(),str(status.get('orgId') or status.get('organizationId') or '')))
-    else:return ''
-    return hashlib.sha256((method+'|'+identity).encode()).hexdigest() if identity else ''
 
 
 def add_claude(command, token, nickname=''):

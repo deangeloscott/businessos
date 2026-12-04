@@ -109,7 +109,6 @@ class ChatRun:
                             'at':time.time(),'read':False,'delivered':False})
                     elif item and request['status']!='pending':item.update(read=True,delivered=True)
             # Plan limits reported during a request (Claude events, Codex notifications).
-            quota_signer=values.pop('quota_signer','')
             if values.get('quota_windows') or values.get('limit_windows'):
                 kind=self.kind;provider=__import__('workspace_apps').APPS.get(kind,{}).get('plan_provider',kind)
                 windows=values.pop('limit_windows',None) or values['quota_windows']
@@ -128,7 +127,6 @@ class ChatRun:
                     row=workspace_usage.account(provider,via=app.agent['name'])
                     row.update(windows=windows,checked_at=time.time())
                     app.usage_accounts[kind+'-events']=[row]
-                if quota_signer:row['signer']=quota_signer
             if values.get('native_commands'):
                 app.observe_app(self.kind,'commands',['/'+str(c.get('name','')).lstrip('/') for c in values['native_commands'] if isinstance(c,dict) and c.get('name')])
             if chat and values.get('native_id'):

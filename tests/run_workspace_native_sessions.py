@@ -115,7 +115,7 @@ def main():
                 assert sessions.release_idle(key) and second.process.poll() is not None and key not in sessions.items
                 if kind=='codex':
                     wrong,result3,worker3=request(3,access='api');worker3.join(8)
-                    assert not worker3.is_alive() and 'sign-in or provider changed' in str(result3.get('error'))
+                    assert not worker3.is_alive() and 'Codex is now signed in to ChatGPT' in str(result3.get('error'))
                     assert not wrong.requests.snapshot(), 'Codex started work on a different billing route'
             finally:sessions.close()
     print('Native sessions passed: two messages, one process/initialization, retained native grants, scoped stale Stop and clean shutdown across Codex/Claude/Pi/OMP.')

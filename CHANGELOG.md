@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+- **See how each message is paid.** The model button in the message box reads app · model · effort · how it's paid: Subscription, API or Local. The model picker gives the full name (Anthropic API, OpenRouter API) and can show only subscription, API or local models, beside the existing company filter. Effort is back in the message box.
+- **Saved keys reach the apps that use them.** Every saved key goes to the AI apps AURA starts, for the AI and its tools. Claude Code, the one app that would bill its own requests to a key instead of your subscription, gets the Anthropic key only when you choose Anthropic API for a chat, its default or a scheduled task. Picking an API model in Pi, OMP or Hermes uses its key again, as before; each model is listed once. Codex and Antigravity keep their own sign-in.
+- **No surprise bills, without extra checks.** Claude Code reports which credential it uses as a request starts; if a subscription chat would be billed to an API key set in Claude Code itself, AURA stops it and says so. If Codex's sign-in changed since a model was chosen, AURA says how the message would now be paid instead of sending it.
+- **One place to choose what happens when a plan runs out.** Accounts & plan limits has **Then continue with**: another connected app, or Claude Code on your Anthropic API key, each labelled with how it's paid. The plan-limit bar suggests one next step from your settings and keeps the rest under Other options. With Automatically, a paid choice stops at your monthly budget in Usage & spend. A continued chat can read any earlier message of the original conversation.
+- **Scheduled tasks run with full access by default.** Nobody is there to approve anything while a task runs, so new tasks use the app's full access unless you choose a narrower setting. If Claude Code turns down actions that needed approval, the run shows as needing attention instead of finished.
+- **A model changed inside the app shows in AURA,** while the chat keeps how it's paid.
+- **Search inside Word, Excel and PowerPoint files,** and older Windows text files. Searching file contents works through large linked folders in fewer, longer steps: about 3 seconds for 20,000 notes once they've been opened before.
+- **Faster Files, Library and Search.** The file list reuses records it has already read, Library keeps its list while refreshing, and Search shows chats and files without waiting for the Library.
+- **Recommended tools & services in Settings.** Settings → AURA opens the parts of the tools guide meant for people, with a link to the whole guide. Quoted lines show as quotes in replies and guides.
+
 ## 0.7.10 Alpha — 2026-12-02
 - **Search inside saved files.** Search and Files can find words in readable workspace text documents and linked folders, show the matching line, and open the original. The same lookup is available to AI apps through the workspace CLI.
 - **Find what replaced a finding.** Older results link to the current finding and show its status. Competing replacements stay visible.

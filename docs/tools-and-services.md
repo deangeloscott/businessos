@@ -37,7 +37,7 @@ Every app adds one the same way: **Settings → Accounts & plan limits → Add a
 | Pi | The third-party [pi-multi-account](https://pi.dev/packages/pi-multi-account) extension switches to the next signed-in account at a limit. The first **Add account** installs it (after asking), then opens Pi at `/login`. Review third-party code before installing. |
 | Antigravity | One Google account at a time. Google's [Antigravity FAQ](https://antigravity.google/docs/faq) says automating account rotation isn't supported on consumer plans, so AURA doesn't switch it. To change accounts, type `/logout` in Antigravity and sign in with the other one. |
 
-**When a limit is reached** (Settings → Accounts & plan limits): *Ask me* (default), *Automatically*, or *Don't switch*, with separate choices for chats and goals. AURA can also continue in a **backup app** (a new chat carrying where this chat stands and its latest exchanges; see **Continue in another app** in the [visual workspace guide](visual-workspace.md)) or **continue the same chat when the limit resets**, while AURA is open or, using your system's scheduler, even when it's closed. Scheduled tasks run inside each app and follow that app's own behavior.
+**When a limit is reached** (Settings → Accounts & plan limits): *Ask me* (default), *Automatically*, or *Don't switch*, with separate choices for chats and goals. **Then continue with** picks where work goes next: another connected app, or Claude Code on your Anthropic API key (paid per use; *Automatically* stops at your monthly budget in Usage & spend). It's a new chat carrying where this chat stands and its latest exchanges, and it can read the earlier conversation; see **Continue in another app** in the [visual workspace guide](visual-workspace.md). AURA can also **continue the same chat when the limit resets**, while AURA is open or, using your system's scheduler, even when it's closed. Scheduled tasks run inside each app and follow that app's own behavior.
 
 The first message on another account costs more, because the provider's prompt cache belongs to each account. Sign-ins stay in protected storage on this computer, never in business files or exports. You're responsible for following each provider's terms.
 
@@ -108,6 +108,7 @@ Choose for the business goal and existing setup. One suitable platform may cover
 
 For outreach, use the user's actual authorization, audience constraints, and existing suppression/opt-out rules. Preparing a draft or reviewing an existing record can advance the work without an unsolicited test message. Measurement setup confirms collection only; it does not establish customer impact.
 
+<!-- For AI apps -->
 ## Recognize outcomes and compose capabilities
 
 Start with the requested deliverable, inputs, and quality. Discover relevant native capabilities and consider a suitable combination before concluding that execution is unavailable. These examples illustrate possibilities, not fixed recipes:

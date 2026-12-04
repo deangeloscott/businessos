@@ -604,6 +604,8 @@ body.terminal-open #main{overflow-y:auto}
 
 .limit-choices{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 4px 8px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-lg);font-size:var(--text-sm)}
 .limit-choices .inline-actions{display:flex;flex-wrap:wrap;gap:6px}.limit-choices .small-note{flex-basis:100%;margin:0}
+.limit-choices .limit-more{margin:0}.limit-choices .limit-more>.inline-actions{margin-top:var(--space-1)}
+@media(max-width:600px){#model-settings .model-app{display:none}}
 .accounts-section{margin:18px 0;padding-top:12px;border-top:1px solid var(--line)}.accounts-section h3{font-size:var(--text-md);margin:0 0 8px}
 .accounts-section label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:8px 0;font-size:var(--text-sm)}
 .account-row{align-items:center;padding:6px 0}

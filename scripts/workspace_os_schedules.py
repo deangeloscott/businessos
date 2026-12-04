@@ -284,27 +284,22 @@ def follow():
     return moved
 
 
-def create(bid,app,name,when,prompt,model='',effort='',permission='',workspace=None,model_name='',credential='',billing_label='',billing_access='',account_id=''):
-    """Add a task to the computer's scheduler using the chosen app or task permission setting."""
+def create(bid,app,name,when,prompt,model='',effort='',permission='',workspace=None,model_name='',credential='',billing_access='',account_id=''):
+    """Add a task to the computer's scheduler. Nobody is there to approve anything while it runs, so it has full access
+    unless the person chose a narrower setting for it."""
     import workspace_permissions
-    from workspace_connections import Connections,billing_label as label
+    from workspace_connections import Connections
     if app not in APPS:raise ValueError('This app keeps its own scheduler; set the task up there.')
-    Connections(state_dir()).require_scheduled_key(app,model,credential)
-    if credential:
-        billing_label=billing_label or label('api',credential)
-        billing_access=billing_access or 'api'
+    Connections(state_dir()).require_scheduled_key(app,credential)
+    if credential:billing_access='api'
     name=str(name or '').strip()[:120];prompt=str(prompt or '').strip()
     if not name or not prompt or len(prompt)>20000:raise ValueError('Give the task a name and instructions of up to 20,000 characters.')
     root=Path(workspace or workspace_root()).resolve()
-    if not permission:
-        try:settings=json.loads(workspace_settings_path(root).read_text(encoding='utf-8'))
-        except FileNotFoundError:settings={}
-        permission=workspace_permissions.app_default(settings,app)
-    permission=workspace_permissions.validate(app,FULL[app] if permission=='full' else permission)
+    permission=workspace_permissions.validate(app,FULL[app] if permission in {'','full'} else permission)
     if not (root/'instances'/bid).is_dir():raise ValueError('Choose a business in this workspace.')
     task={'id':new_id(9).replace('-','x'),'business_id':bid,'app':app,'name':name,'prompt':prompt,'when':parse_when(when),'model':model,'model_name':str(model_name or '')[:120],'effort':effort,
           'permission':permission,'workspace':str(root),'created':time.time(),'paused':False,'path':os.environ.get('PATH','')}
-    task.update(credential=credential,billing_label=billing_label,billing_access=billing_access,account_id=account_id)
+    task.update(credential=credential,billing_access=billing_access,account_id=account_id)
     with scheduler_change():
         try:
             _place(task)
@@ -344,22 +339,22 @@ def _change(ident,action,values=None):
     elif action=='edit':
         values=dict(values or {})
         if 'when' in values:task['when']=parse_when(values['when'])
-        for key in ('name','prompt','model','model_name','effort','billing_label','billing_access'):
+        for key in ('name','prompt','model','model_name','effort','billing_access'):
             if key in values and str(values[key]).strip():task[key]=str(values[key]).strip()
+        task.pop('billing_label',None)  # worked out when listed
         if 'credential' in values:
             task['credential']=values['credential']
             task['account_id']=values.get('account_id','')
-            if 'billing_label' not in values:task.pop('billing_label',None)
             if 'billing_access' not in values:task.pop('billing_access',None)
         elif task.get('model')!=previous.get('model'):
-            for key in ('credential','billing_label','billing_access','model_name','account_id'):task.pop(key,None)
+            for key in ('credential','billing_access','model_name','account_id'):task.pop(key,None)
         if values.get('permission'):
             from workspace_permissions import validate
             mode=values['permission']
             task['permission']=validate(task['app'],FULL[task['app']] if mode=='full' else mode)
         if 'credential' in values:
             from workspace_connections import Connections
-            Connections(state_dir()).require_scheduled_key(task['app'],task.get('model',''),task['credential'])
+            Connections(state_dir()).require_scheduled_key(task['app'],task['credential'])
     elif action=='remove':
         _remove_native(ident)
         definition_path(ident).unlink(missing_ok=True);definition_path(ident).with_suffix('.runs.json').unlink(missing_ok=True)
@@ -440,9 +435,10 @@ def run(ident):
         choice=next((a for a in workspace_ui.installed_agents() if a['id']==task['app'] and a.get('argv')),None)
         if not choice:raise ValueError(f"{NAMES.get(task['app'],task['app'])} isn't installed on this computer anymore, or isn't where it was when this task was set up.")
         command=list(choice['argv'])
-        credential=task.get('credential','')
+        from workspace_connections import API_ROUTE
+        credential=task.get('credential','') if task.get('credential')==API_ROUTE.get(task['app']) else ''
         connections=Connections(state_dir())
-        env={**os.environ,**connections.request_environment(task['app'],task.get('model',''),credential),
+        env={**os.environ,**connections.request_environment(task['app'],credential),
              'BUSINESSOS_WORKSPACE':task['workspace'],'PYTHONUTF8':'1'}
         if task['app']=='claude':
             claude_environment(env,credential,subscription=task.get('billing_access')=='signin')
@@ -463,6 +459,12 @@ def run(ident):
         else:
             result=workspace_agents.run(command,task['app'],Path(task['workspace']),env,prompt,None,task.get('model',''),task.get('effort',''),lambda **v:None,execution)
         record.update(status='complete',reply=connections.redact(str(result.get('reply') or ''))[:4000])
+        if result.get('blocked'):
+            # It ran, but the app turned down actions that needed approval, so the work may be incomplete.
+            names=', '.join(dict.fromkeys(result['blocked']))
+            record.update(status='needs attention',error=f"{NAMES.get(task['app'],task['app'])} blocked {len(result['blocked'])} action"
+                          f"{'' if len(result['blocked'])==1 else 's'} that needed approval ({names}), so this run may be incomplete. "
+                          "Nobody can approve while a task runs: choose Full access in this task's settings.")
     except Exception as error:  # the run's own record says what happened; nothing else is waiting on it
         record['error']=Connections(state_dir()).redact(str(error))[:600]
     finally:

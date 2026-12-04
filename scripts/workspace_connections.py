@@ -23,19 +23,11 @@ WINDOWS = os.name == 'nt'
 MODEL_PROVIDERS = {'openai', 'anthropic', 'google', 'xai', 'openrouter'}
 MODEL_ENV = {ident: env for ident, _, env, _ in PRESETS if ident in MODEL_PROVIDERS}
 MODEL_NAMES = {ident: name for ident, name, _, _ in PRESETS if ident in MODEL_PROVIDERS}
-MODEL_AUTH_ENV = {*MODEL_ENV.values(), 'GOOGLE_API_KEY', 'ANTHROPIC_AUTH_TOKEN'}
-
-
-def model_key(app, model):
-    """The saved credential this app can receive for the selected native provider."""
-    if app == 'claude':
-        return 'anthropic'
-    if app in {'pi', 'omp'}:
-        return model.split('/', 1)[0] if '/' in model else ''
-    if app=='hermes':
-        provider,_,_=model.partition(':')
-        return {'openrouter':'openrouter','openai-api':'openai','anthropic':'anthropic','gemini':'google','xai':'xai'}.get(provider,'')
-    return ''
+# Saved keys go to every AI app AURA starts, for the AI and its tools. Claude Code is the one app that bills its own
+# requests to a key in its environment instead of the person's subscription, so it gets that key only on its API route.
+# (Codex and Antigravity keep their own sign-in when given a key; Pi, OMP and Hermes name the provider in each model.)
+API_ROUTE = {'claude': 'anthropic'}
+OWN_KEY_ENV = {'claude': {'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'}}
 
 
 def claude_environment(env, credential='', subscription=False):
@@ -52,16 +44,19 @@ def claude_environment(env, credential='', subscription=False):
     return env
 
 
-def billing_label(access, provider='', app='Your AI app'):
+def billing_label(access, provider='', app='your AI app'):
+    """How a model is paid for, in the person's words."""
     if access == 'signin':
         return 'Subscription'
     if access == 'local':
         return 'Local'
     if access == 'openrouter':
         return 'OpenRouter API'
-    if access == 'api' and provider in MODEL_NAMES:
-        return MODEL_NAMES[provider] + ' API'
-    return 'Managed by ' + app
+    if access == 'api':
+        return MODEL_NAMES[provider] + ' API' if provider in MODEL_NAMES else 'API'
+    if access == 'google-app':
+        return 'Google account'
+    return 'Set in ' + app
 
 
 def catalog_source(app, model):
@@ -84,12 +79,6 @@ def catalog_source(app, model):
         access='api'
     access=access or ('google-app' if app=='antigravity' else 'provider' if raw in MODEL_PROVIDERS else 'app-'+app)
     return raw,bare,family,access
-
-
-def saved_key_label(app, provider):
-    if provider=='anthropic' and app!='claude':
-        return 'Anthropic key · Native auth'
-    return billing_label('api',provider)
 
 
 def protect(data, decrypt=False):
@@ -223,32 +212,28 @@ class Connections:
             self.write(rows)
         self.session.pop(ident, None)
 
-    @staticmethod
-    def is_model(ident, record):
-        return ident in MODEL_PROVIDERS or record.get('category') == 'models' or record['env'] in MODEL_AUTH_ENV
+    def environment(self, app='', credential=''):
+        """Every saved key, except the one this app would bill its own requests to, unless its API route was chosen."""
+        held = set() if credential else OWN_KEY_ENV.get(app, set())
+        return {r['env']: r['key'] for r in self.all().values() if r['env'] not in held}
 
-    def environment(self, *, model_key='', discover=False):
-        return {r['env']: r['key'] for ident, r in self.all().items()
-                if (not self.is_model(ident, r) or discover or model_key and ident == model_key)}
-
-    def request_environment(self, app, model, credential):
-        provider = model_key(app, model)
-        if credential and (credential != provider or credential not in MODEL_PROVIDERS):
-            raise ValueError('Choose an API route supported by this model and AI app.')
-        env = self.environment(model_key=credential)
+    def request_environment(self, app, credential=''):
+        if credential and credential != API_ROUTE.get(app):
+            raise ValueError('This AI app can’t use an API key for one chat. Choose another model.')
+        env = self.environment(app, credential)
         if credential and not env.get(MODEL_ENV[credential]):
-            raise ValueError(f'Add the {MODEL_NAMES[credential]} key in Settings → API keys, or choose another model route.')
+            raise ValueError(f'Add your {MODEL_NAMES[credential]} key in Settings → API keys, or switch back to your subscription.')
         return env
 
-    def require_scheduled_key(self, app, model, credential):
+    def require_scheduled_key(self, app, credential):
         if credential:
-            self.request_environment(app,model,credential)
+            self.request_environment(app, credential)
             if credential not in self.stored() or credential in self.session:
                 raise ValueError('Save this key on this computer in Settings → API keys so the task can use it when AURA is closed.')
 
-    def guidance(self, credential=''):
-        rows = [r for r in self.rows()['items'] if r['status'] != 'Not added'
-                and (r['category'] != 'models' or r['id'] == credential or not r['saved'])]
+    def guidance(self, app='', credential=''):
+        held = set() if credential else OWN_KEY_ENV.get(app, set())
+        rows = [r for r in self.rows()['items'] if r['status'] != 'Not added' and r['env'] not in held]
         if not rows:
             return ''
         return ('\nAPI credentials available to tools in this process (not verified accounts): ' +
@@ -260,7 +245,7 @@ class Connections:
     def redact(self, text):
         text = redact(text)
         try:
-            values = self.environment(discover=True).values()
+            values = self.environment().values()
         except ValueError:
             values = [r['key'] for r in self.session.values()]
         for value in values:

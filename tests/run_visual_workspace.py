@@ -717,7 +717,9 @@ elif live or 'rpc' in sys.argv or 'acp' in sys.argv or '--no-session-persistence
    reply=respond(text)
    if kind in ('pi','omp'):
     emit({'type':'message_end','message':{'role':'assistant','content':[{'type':'text','text':reply}]}});emit({'type':'agent_settled'})
-   else:emit({'type':'result','session_id':ident,'result':reply})
+   else:
+    if kind=='claude':emit({'type':'system','subtype':'init','session_id':ident,'apiKeySource':'apiKeyHelper' if Path(__file__).with_suffix('.native-api').exists() else 'ANTHROPIC_API_KEY' if os.environ.get('ANTHROPIC_API_KEY') else 'none'})
+    emit({'type':'result','session_id':ident,'result':reply})
    continue
   if 'method' in req:
    method=req['method'];params=req.get('params') or {}
@@ -791,68 +793,63 @@ else:
                     assert result['status']=='complete' and all(result['setup'].values()), (kind,result)
                     assert 'AURA_SETUP' not in result['reply'], 'verify the raw native reply before hiding its marker from the user'
                     assert not call('/api/chats?business=other-business')['items']
-                # Saving keys keeps the app default and existing chats on the subscription. An explicit same-model
-                # route change restarts the native process with exactly the selected credential.
-                import workspace_accounts
-                def send_claude(text, **fields):
-                    job=call('/api/chat',{'business':bid,'text':text,**fields},expect=202)
+                # Saved keys reach the apps that use them, for the AI and its tools. Claude Code gets the Anthropic key
+                # only on its API route, and Claude Code's own report stops a subscription chat it would bill to a key.
+                import workspace_accounts, workspace_usage
+                def wait(job):
                     for _ in range(100):
                         result=call(f'/api/chat?business={bid}&id={job["id"]}')
                         if result['status']!='working':break
                         time.sleep(.05)
+                    return result
+                def send_claude(text, **fields):
+                    job=call('/api/chat',{'business':bid,'text':text,**fields},expect=202)
+                    result=wait(job)
                     assert result['status']=='complete', result
                     return job,json.loads(result['reply'])
-                with patch.object(workspace_accounts,'load',return_value={
-                    'accounts':[],'claude_default':'','policy':{**workspace_accounts.POLICY,'api_fallback_model':'claude-fixture'}}):
+                with patch.object(workspace_accounts,'load',return_value={'accounts':[],'claude_default':'','policy':dict(workspace_accounts.POLICY)}):
                     change={'kind':'claude','model':'claude-fixture','effort':'high'}
                     call('/api/connect',change)
                     for provider in ('anthropic','openrouter'):
                         call('/api/connections/save',{'provider':provider,'key':'aura-test-'+provider})
                     routes=[r for m in call('/api/model-catalog?kind=claude')['models'] for r in m['routes']]
                     assert {(r['credential'],r['billing_label']) for r in routes}=={('','Subscription'),('anthropic','Anthropic API')}
-                    call('/api/connect',{**change,'credential':'openrouter'},expect=400)
-                    assert call('/api/state?business='+bid)['connection']['presets']['claude']['credential']==''
+                    # Only Claude Code's own key is a per-chat choice; naming another key changes nothing.
+                    call('/api/connect',{**change,'credential':'openrouter'})
+                    preset=call('/api/state?business='+bid)['connection']['presets']['claude']
+                    assert preset['credential']=='' and preset['billing_access']=='signin'
                     native,payload=send_claude('Use my subscription',chat_id='',connection=change)
-                    assert payload['key_available'] and not payload['anthropic_key'] and not payload['openrouter_key']
+                    assert payload['key_available'] and payload['openrouter_key'] and not payload['anthropic_key']
                     chat_id=native['chat_id']
-                    # A native billing change can leave the process environment identical. Reopen the session
-                    # so the app confirms its changed route before sending a prompt.
-                    mode_file=fixture2.with_suffix('.native-api')
-                    initial_pid=app.executions[native['id']].process.pid
-                    mode_file.touch()
-                    app.option_cache.clear()
-                    call('/api/chats/model',{**change,'business':bid,'id':chat_id,'credential':''})
-                    native_api,payload=send_claude('Use the app’s native API route',chat_id=chat_id)
-                    assert native_api['connection']['billing_access']=='api' and not payload['anthropic_key']
-                    assert app.executions[native_api['id']].process.pid!=initial_pid
-                    mode_file.unlink()
-                    app.option_cache.clear()
                     call('/api/chats/model',{**change,'business':bid,'id':chat_id,'credential':'anthropic'})
                     paid,payload=send_claude('Use this API route',chat_id=chat_id)
-                    assert paid['connection']['billing_label']=='Anthropic API'
-                    assert payload['key_available'] and payload['anthropic_key'] and not payload['openrouter_key']
+                    assert paid['connection']['credential']=='anthropic' and paid['connection']['billing_access']=='api'
+                    assert payload['anthropic_key'] and payload['openrouter_key']
                     call('/api/chats/model',{**change,'business':bid,'id':chat_id,'credential':''})
-                    fallback={'model':'claude-fixture','action':'confirmed'}
-                    pending={'business':bid,'text':'A new message','chat_id':chat_id,'connection':change,'api_fallback':fallback}
-                    call('/api/chat',pending,expect=400)
-                    signer=workspace_accounts.claude_plan_signer({'loggedIn':True,'apiProvider':'firstParty',
-                        'authMethod':'claude.ai','subscriptionType':'pro','email':'fixture@example.invalid'}, {})
-                    record={'provider':'anthropic','mode':'subscription','checked_at':time.time(),'signer':signer,
-                            'windows':[{'name':'5-hour limit','status':'rejected','resets_at':time.time()+300}]}
-                    app.usage_accounts['claude-events']=[{**record,'signer':'a-different-account'}]
-                    call('/api/chat',pending,expect=400)
-                    app.usage_accounts['claude-events']=[record]
-                    call('/api/chat',{**pending,'api_fallback':{**fallback,'action':'auto'}},expect=400)
-                    source=app.source_chat(bid,chat_id)
-                    source['status']='error'
-                    call('/api/chat',{**pending,'text':'Use this API route'},expect=400)
-                    source['status']='complete'
-                    fork,payload=send_claude('A new message',chat_id=chat_id,connection=change,api_fallback=fallback)
-                    assert fork['chat_id']!=chat_id and fork['connection']['credential']=='anthropic' and payload['anthropic_key']
+                    # Claude Code set up (outside AURA) to use an API key: the subscription chat stops instead.
+                    mode_file=fixture2.with_suffix('.native-api')
+                    mode_file.touch()
+                    try:
+                        stopped=wait(call('/api/chat',{'business':bid,'text':'Use my subscription again','chat_id':chat_id},expect=202))
+                        assert stopped['status']=='error' and 'would be billed to your Anthropic API' in json.dumps(stopped), stopped
+                    finally:mode_file.unlink()
+                    # When the plan runs out: continue with Claude Code on the API, in a new chat that can read this one.
+                    policy={**workspace_accounts.POLICY,'backup_app':'claude','backup_credential':'anthropic'}
+                    with patch.object(workspace_accounts,'load',return_value={'accounts':[],'claude_default':'','policy':policy}):
+                        options=call(f'/api/limit-options?business={bid}&chat_id={chat_id}')
+                        assert options['backup_app']=='claude' and options['backup_paid'] and options['backup_label'].endswith('Anthropic API'), options
+                        app.preferences.setdefault('usage_settings',{})[bid]={'alerts':False,'budget_usd':5}
+                        with patch.object(workspace_usage,'summary',return_value={'budget_costs':{'cost_usd':6}}):
+                            assert call(f'/api/limit-options?business={bid}&chat_id={chat_id}')['budget_reached']
+                        app.preferences['usage_settings'].pop(bid)
+                        moved=call('/api/limit-action',{'business':bid,'chat_id':chat_id,'action':'app','app':'claude','text':'Carry on'})
+                        result=wait(moved)
+                        assert result['status']=='complete' and moved['chat_id']!=chat_id and json.loads(result['reply'])['anthropic_key'], result
+                        assert f'message --business-id {bid} --chat {chat_id} --index' in fixture2.with_suffix('.claude.json').read_text(), 'the new chat can read the earlier one'
+                        call('/api/limit-action',{'business':bid,'chat_id':chat_id,'action':'app','app':'pi','text':'Carry on'},expect=400)
                     call('/api/connections/remove',{'provider':'anthropic'})
-                    call('/api/chat',{'business':bid,'text':'API key removed','chat_id':fork['chat_id']},expect=400)
+                    call('/api/chat',{'business':bid,'text':'API key removed','chat_id':moved['chat_id']},expect=400)
                     call('/api/connections/remove',{'provider':'openrouter'})
-                    app.usage_accounts.pop('claude-events',None)
                 picker={'kind':'pi','view':'favorites','favorites':['fixture/model'],'providers':['fixture'],
                         'efforts':{'fixture/model':'high','fixture/another-model':'low'}}
                 call('/api/preferences',{'model_picker':picker})

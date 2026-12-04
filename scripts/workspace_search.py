@@ -10,7 +10,16 @@ from workspace_goals import discoverable
 
 TEXT_TYPES = {'.txt', '.md', '.markdown', '.rst', '.csv', '.tsv', '.json', '.yaml',
               '.yml', '.toml', '.html', '.htm', '.xml', '.log'}
+# Word, Excel and PowerPoint files (and their OpenDocument cousins) are zipped XML: their text is read with the standard
+# library, paragraph by paragraph (cells and slide lines count as paragraphs). Older binary formats stay name-only.
+OFFICE_PARTS = {'.docx': r'word/(document|header\d*|footer\d*)\.xml', '.xlsx': r'xl/(sharedStrings|worksheets/sheet\d+)\.xml',
+                '.pptx': r'ppt/slides/slide\d+\.xml', '.odt': r'content\.xml', '.ods': r'content\.xml', '.odp': r'content\.xml'}
 MAX_FILE = 512 * 1024
+MAX_OFFICE = 20 * 1024 * 1024      # the file on disk, pictures included
+MAX_OFFICE_TEXT = 8 * 1024 * 1024  # the XML read out of it
+PARAGRAPH_END = re.compile(r'</(?:w:p|a:p|text:p|text:h|si|row|c)>')
+TAG = re.compile(r'<[^>]+>')
+SHEET_SKIP = re.compile(r'<c\b[^>]*\bt="s"[^>]*>.*?</c>|<f\b[^>]*>.*?</f>', re.S)
 
 
 def replacement_refs(objects, refs):
@@ -69,36 +78,78 @@ def excerpt(line, number, at):
     return {'line': number, 'excerpt': ('…' if start else '') + line[start:end] + ('…' if end < len(line) else '')}
 
 
+def decode_text(raw):
+    """Plain text as saved on any computer: UTF-8, UTF-16 with its marker, or (older Windows files) Windows-1252."""
+    if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
+        return raw.decode('utf-16')
+    if b'\0' in raw:
+        raise UnicodeError('binary')
+    try:
+        return raw.decode('utf-8-sig')
+    except UnicodeError:
+        return raw.decode('cp1252', errors='replace')
+
+
+def office_text(path, suffix):
+    """The words in a Word, Excel or PowerPoint file, one paragraph, cell or slide line per line."""
+    import zipfile
+    from html import unescape
+    with zipfile.ZipFile(path) as archive:
+        parts = sorted((info for info in archive.infolist() if re.fullmatch(OFFICE_PARTS[suffix], info.filename)),
+                       key=lambda info: [int(n) if n.isdigit() else n for n in re.split(r'(\d+)', info.filename)])
+        if sum(info.file_size for info in parts) > MAX_OFFICE_TEXT:
+            raise UnicodeError('too large')
+        lines = []
+        for info in parts:
+            xml = archive.read(info).decode('utf-8', errors='replace')
+            if info.filename.startswith('xl/worksheets/'):
+                # A sheet's text cells point into sharedStrings (read separately); formulas aren't words people wrote.
+                xml = SHEET_SKIP.sub('', xml)
+            lines.extend(' '.join(unescape(TAG.sub(' ', piece)).split()) for piece in PARAGRAPH_END.split(xml))
+    return '\n'.join(line for line in lines if line)
+
+
+def content_rows(app, bid, project, location, fresh):
+    """The files one search looks through, listed once per search rather than once per page."""
+    def build():
+        inventory = app.file_inventory(bid, {'project': project, 'refresh': '1' if fresh else '0'})
+        rows = [row for row in inventory['items'] if (not location or row.get('location') == location)
+                and (row.get('asset') or row.get('location')
+                     or row['path'].startswith((f'attachments/{bid}/', f'knowledge/{bid}/notes/', 'project/')))]
+        # A stable order across pages, independent of content edits.
+        rows.sort(key=lambda row: row['path'])
+        missing = sum(bool(item.get('missing')) for item in inventory.get('locations', []) if not location or item['id'] == location)
+        return {'rows': rows, 'workspace': inventory['workspace'], 'limited': bool(inventory.get('limited')), 'missing': missing}
+    return app.cached_read(('content-search', str(app.workspace_path), bid, project, location), build, seconds=600, force=fresh)
+
+
 def file_contents(app, bid, query, offset=0, project='', location=''):
     """Search one bounded page of eligible originals, without storing their text."""
-    from workspace_ui import local_file
+    from workspace_ui import local_file, asset_records
 
     query = ' '.join(str(query).casefold().split())[:300]
     offset = max(0, int(offset))
     result = {'items': [], 'next_offset': None, 'name_only': 0, 'unavailable': 0, 'limited': False}
     if len(query) < 2:
         return result
-    inventory = app.file_inventory(bid, {'project': project, 'refresh': '1' if not offset else '0'})
-    result['limited'] = bool(inventory.get('limited'))
+    listed = content_rows(app, bid, project, location, fresh=not offset)
+    rows = listed['rows']
+    result['limited'] = listed['limited']
     if not offset:
-        result['unavailable'] = sum(bool(item.get('missing')) for item in inventory.get('locations', [])
-                                    if not location or item['id'] == location)
+        result['unavailable'] = listed['missing']
     root = workspace_root().resolve()
     with app.lock:
-        if Path(inventory['workspace']).resolve() != root or Path(app.workspace_path).resolve() != root:
+        if Path(listed['workspace']).resolve() != root or Path(app.workspace_path).resolve() != root:
             raise ValueError('The workspace changed. Search again.')
         locations = [dict(item) for item in app.preferences['file_locations'].get(bid, ())]
-    rows = [row for row in inventory['items'] if (not location or row.get('location') == location)
-            and (row.get('asset') or row.get('location')
-                 or row['path'].startswith((f'attachments/{bid}/', f'knowledge/{bid}/notes/', 'project/')))]
-    # Use the stable reference order across pages, independent of content edits.
-    rows.sort(key=lambda row: row['path'])
     terms = query.split()
     scanned_bytes = 0
-    deadline = time.monotonic() + 0.7
+    assets = None  # saved-file records, read once per page when a saved file comes up
+    # A few seconds per page keeps results arriving steadily without many round trips.
+    deadline = time.monotonic() + 2.5
     with workspace_scope(root):
         for index in range(offset, len(rows)):
-            if index > offset and (index - offset >= 600 or scanned_bytes >= 8 * 1024 * 1024
+            if index > offset and (index - offset >= 4000 or scanned_bytes >= 48 * 1024 * 1024
                                    or len(result['items']) >= 40 or time.monotonic() >= deadline):
                 result['next_offset'] = index
                 break
@@ -107,24 +158,39 @@ def file_contents(app, bid, query, offset=0, project='', location=''):
             if not row.get('asset') and (ref.endswith('.source.txt') or
                     re.search(r'/imports/[^/]+/(?:instances|runtime|\.businessos)/', ref)):
                 continue
-            if Path(row['name']).suffix.casefold() not in TEXT_TYPES:
+            suffix = Path(row['name']).suffix.casefold()
+            if suffix not in TEXT_TYPES and suffix not in OFFICE_PARTS:
                 result['name_only'] += 1
                 continue
             try:
-                path = local_file(bid, ref, locations)
-                if any(path.is_relative_to(root / folder) for folder in ('runtime', 'instances', '.businessos')):
+                # Files in linked and project folders were found by walking those folders without following links,
+                # so their path is already checked. Saved files and workspace files are checked as they open.
+                if row.get('local_path') and not row.get('asset'):
+                    path = Path(row['local_path'])
+                else:
+                    if assets is None and ref.startswith('asset/'):
+                        assets = asset_records(bid)
+                    path = local_file(bid, ref, locations, assets=assets)
+                if path.is_symlink() or any(path.is_relative_to(root / folder) for folder in ('runtime', 'instances', '.businessos')):
                     continue
-                if path.stat().st_size > MAX_FILE:
+                size = path.stat().st_size
+                if size > (MAX_OFFICE if suffix in OFFICE_PARTS else MAX_FILE):
                     result['name_only'] += 1
                     continue
-                with path.open('rb') as stream:
-                    raw = stream.read(MAX_FILE + 1)
-                scanned_bytes += len(raw)
-                if len(raw) > MAX_FILE or b'\0' in raw:
-                    result['name_only'] += 1
-                    continue
-                match = matching_line(raw.decode('utf-8-sig'), query, terms)
-            except UnicodeError:
+                if suffix in OFFICE_PARTS:
+                    scanned_bytes += size
+                    match = matching_line(office_text(path, suffix), query, terms)
+                    if match:
+                        match['line'] = 0  # paragraphs, not lines: the excerpt shows where
+                else:
+                    with path.open('rb') as stream:
+                        raw = stream.read(MAX_FILE + 1)
+                    scanned_bytes += len(raw)
+                    if len(raw) > MAX_FILE:
+                        result['name_only'] += 1
+                        continue
+                    match = matching_line(decode_text(raw), query, terms)
+            except (UnicodeError, __import__('zipfile').BadZipFile, KeyError):
                 result['name_only'] += 1
                 continue
             except (OSError, ValueError):

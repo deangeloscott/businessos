@@ -502,7 +502,7 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
     from workspace_delegation import Tracker
     delegation = Tracker(update)
     argv=base_command(command)
-    signer=''
+    blocked=[]
     interactive=bool(execution and execution.interactive and kind in {'pi','omp','claude'})
     if kind in {'pi','omp'}:
         argv += ['--mode','rpc'] if interactive else ['--print','--mode','json']
@@ -511,16 +511,6 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
         if kind=='omp':argv+=['--cwd',str(cwd)]
         argv=execution_command(argv,kind,model,effort)
     elif kind=='claude':
-        connection=getattr(execution,'connection',{})
-        access,credential=connection.get('billing_access'),connection.get('credential')
-        if access in {'signin','api'} or credential:
-            from workspace_accounts import claude_identity,claude_plan_signer
-            identity=claude_identity(argv,env,cwd)
-            signer=claude_plan_signer(identity,env) if access=='signin' else ''
-            if access=='signin' and not signer:
-                raise ValueError('Claude Code did not confirm its subscription. Check its sign-in or choose a different model route.')
-            if (access=='api' or credential) and (identity.get('apiProvider'),identity.get('authMethod'))!=('firstParty','api_key'):
-                raise ValueError('Claude Code did not confirm Anthropic API access. Check its native provider settings or choose another route.')
         argv += ['-p','--output-format','stream-json','--verbose']
         if getattr(execution,'native_agent',''):argv+=['--agent',execution.native_agent]
         if interactive:argv += ['--input-format','stream-json','--permission-prompt-tool','stdio']
@@ -607,6 +597,16 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
                         error='The app returned a different chat ID. Check the native app before continuing.'
                     else:
                         ident=new_id;update(native_id=ident)
+                if kind=='claude' and event_type=='system' and event.get('subtype')=='init':
+                    # Claude Code says which credential it will use. A subscription chat that would bill an API key
+                    # (one set in Claude Code itself, which AURA doesn't control) stops here instead.
+                    source=event.get('apiKeySource')
+                    if (getattr(execution,'connection',None) or {}).get('billing_access')=='signin' and source not in (None,'none'):
+                        error=(f'Claude Code is set to use an API key ({source}), so this message would be billed to your Anthropic API '
+                               'account, not your subscription. AURA stopped it. Remove that key from Claude Code, or choose the Anthropic API for this chat.')
+                        process.kill()
+                        if lines is not process.stdout:lines.close()
+                        break
                 if event_type=='aura_notice':
                     from workspace_native_requests import notice
                     notice(execution,update,event.get('text',''),event.get('url'),event.get('key'));continue
@@ -667,6 +667,7 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
                             windows=[m.get('contextWindow') for m in (result.get('modelUsage') or {}).values() if isinstance(m,dict)]
                             used=sum(workspace_usage.number(last_call.get(k)) or 0 for k in ('input_tokens','cache_read_input_tokens','cache_creation_input_tokens','output_tokens'))
                             if used and windows and workspace_usage.number(max(windows)):context_seen={'tokens':used,'window':max(windows)}
+                    if kind=='claude':blocked=[str(d.get('tool_name') or 'An action') for d in result.get('permission_denials') or [] if isinstance(d,dict)]
                     session_cost=workspace_usage.number(result.get('total_cost_usd'))
                     if session_cost is not None:
                         update(usage={**workspace_usage.combine(measures),'last':measures[-1] if measures else {},**({'context':context_seen} if context_seen else {}),
@@ -685,9 +686,7 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
                     update(progress='Tool finished. Continuing the request')
                 elif event_type=='rate_limit_event' and kind=='claude':
                     rate_limit=event.get('rate_limit_info') or {}
-                    if isinstance(rate_limit,dict):
-                        update(quota_windows=workspace_usage.claude_limits(rate_limit),
-                               quota_signer=signer if not rate_limit.get('isUsingOverage') else '')
+                    if isinstance(rate_limit,dict):update(quota_windows=workspace_usage.claude_limits(rate_limit))
             code=process.wait()
         except BaseException:
             # End the app before the with-block closes its output: on Windows that close waits on the reader
@@ -704,4 +703,4 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
             update(permission_warning='Antigravity blocked an action that needs approval. Review Chat permissions before continuing.',permission_detail=diagnostic)
     usage={**workspace_usage.combine(measures),'last':measures[-1],**({'context':context_seen} if context_seen else {})} if measures else {}
     if session_cost is not None:usage.update(session_cost_usd=session_cost,cost_kind='est')
-    return {'reply':final,'native_id':ident,'usage':usage}
+    return {'reply':final,'native_id':ident,'usage':usage,**({'blocked':blocked} if blocked else {})}
