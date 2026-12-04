@@ -249,11 +249,15 @@ class Connections:
         rows = [r for r in self.rows()['items'] if r['status'] != 'Not added' and r['env'] not in held]
         if not rows:
             return ''
+        # Each service's account page goes with it: when one runs out of credits or reaches a spending limit, the AI can say
+        # which service and where the person fixes it (AURA only sees failures of the chat itself, not of tools).
         return ('\nAPI credentials available to tools in this process (not verified accounts): ' +
-                ', '.join(r['name'] + ' via ' + r['env'] for r in rows) + '. '
+                ', '.join(r['name'] + ' via ' + r['env'] + (f" (account: {r['url']})" if r.get('url') else '') for r in rows) + '. '
                 'Use these when helpful through documented provider APIs and your actual tools. '
                 'Read secrets from environment variables; never print, echo, quote, persist, or include them in tool arguments or replies. '
-                'A saved key does not prove balance, permissions, available models or successful generation.\n')
+                'A saved key does not prove balance, permissions, available models or successful generation. '
+                'If a service says it is out of credits or at a spending limit, tell the person which service and link its account page, '
+                'where they can add credits or raise the limit.\n')
 
     def redact(self, text):
         text = redact(text)
