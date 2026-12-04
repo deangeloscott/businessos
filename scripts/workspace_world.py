@@ -318,11 +318,16 @@ def _day_end(at):
     return datetime(at.year, at.month, at.day, tzinfo=timezone.utc).timestamp() + 86400
 
 
+def _usage(app, bid):
+    """Every usage record for the business: chats and scheduled runs, from the app's one source."""
+    return app.usage_rows(bid) if hasattr(app, 'usage_rows') else app.preferences.get('usage_receipts', [])
+
+
 def _work(bid, app, at, weeks=26):
     """AI requests per week for the last half year, from the usage each AI app reported."""
     if app is None:return None
     end = _day_end(at);start = end - weeks * 7 * 86400;rows = [0] * weeks;tokens = [0] * weeks
-    for r in app.preferences.get('usage_receipts', []):
+    for r in _usage(app, bid):
         if r.get('business_id') != bid or not isinstance(r.get('at'), (int, float)) or not start <= r['at'] <= end:continue
         slot = min(weeks - 1, int((r['at'] - start) // (7 * 86400)));rows[slot] += 1;tokens[slot] += int(r.get('input_tokens') or 0) + int(r.get('output_tokens') or 0)
     return [{'start': datetime.fromtimestamp(start + n * 7 * 86400, timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z'), 'requests': rows[n], 'tokens': tokens[n]} for n in range(weeks)] if any(rows) else []
@@ -331,12 +336,12 @@ def _work(bid, app, at, weeks=26):
 def _apps(bid, app, bound, known):
     """Each AI app that reported requests here, and the collections its chats were tied to."""
     if app is None:return []
-    chats = {b['id']: b for b in bound if b.get('kind') == 'chat'};out = {}
-    for r in app.preferences.get('usage_receipts', []):
+    chats = {b['id']: b for b in bound if b.get('kind') in {'chat', 'task'}};out = {}
+    for r in _usage(app, bid):
         name = str(r.get('agent') or '')[:80]
         if r.get('business_id') != bid or not name:continue
         row = out.setdefault(name, {'name': name, 'requests': 0, 'lands': set()});row['requests'] += 1
-        land = chats.get(r.get('chat_id'), {}).get('collection_id')
+        land = chats.get(r.get('chat_id') or r.get('task_id'), {}).get('collection_id')
         if land in known:row['lands'].add(land)
     return [{**a, 'lands': sorted(a['lands'])} for a in sorted(out.values(), key=lambda a: -a['requests'])][:12]
 
@@ -344,10 +349,10 @@ def _apps(bid, app, bound, known):
 def _work_by(bid, app, bound, known, at, weeks=26):
     """The same weekly requests, split by the project or collection each chat is tied to."""
     if app is None:return None
-    end = _day_end(at);start = end - weeks * 7 * 86400;chats = {b['id']: b for b in bound if b.get('kind') == 'chat'};rows = {}
-    for r in app.preferences.get('usage_receipts', []):
+    end = _day_end(at);start = end - weeks * 7 * 86400;chats = {b['id']: b for b in bound if b.get('kind') in {'chat', 'task'}};rows = {}
+    for r in _usage(app, bid):
         if r.get('business_id') != bid or not isinstance(r.get('at'), (int, float)) or not start <= r['at'] <= end:continue
-        link = chats.get(r.get('chat_id'), {})
+        link = chats.get(r.get('chat_id') or r.get('task_id'), {})
         key = ('project', link['project_refs'][0]) if link.get('project_refs') else ('land', link['collection_id']) if link.get('collection_id') in known else ('other', '')
         rows.setdefault(key, [0] * weeks)[min(weeks - 1, int((r['at'] - start) // (7 * 86400)))] += 1
     return [{'kind': k[0], 'id': k[1], 'weeks': v} for k, v in sorted(rows.items(), key=lambda kv: -sum(kv[1]))][:12]
@@ -359,19 +364,19 @@ def _effort(bid, app, bound, known, at, previous=False, span=None):
     if app is None:return None
     month = at.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     start, end = span or (((month - timedelta(days=1)).replace(day=1).timestamp(), month.timestamp() - 1e-6) if previous else (month.timestamp(), at.timestamp()))
-    chats = {b['id']: b for b in bound if b.get('kind') == 'chat'}
+    chats = {b['id']: b for b in bound if b.get('kind') in {'chat', 'task'}}  # a scheduled run counts where its task is tied
     groups = {}
     import workspace_prices
     prices = workspace_prices.load() if app.preferences.get('api_estimates') is True else None
     titles = {c['id']: c.get('title') or 'Untitled chat' for c in app.preferences.get('chats', [])
               if c.get('business_id') == bid and c.get('id')}
-    for receipt in app.preferences.get('usage_receipts', []):
+    for receipt in _usage(app, bid):
         if receipt.get('business_id') != bid or not isinstance(receipt.get('at'), (int, float)):
             continue
         if not start <= receipt['at'] <= end:
             continue
         chat_id = receipt.get('chat_id') or ''
-        link = chats.get(chat_id, {})
+        link = chats.get(chat_id or receipt.get('task_id'), {})
         if link.get('collection_id') in known:
             key = ('land', link['collection_id'])
         elif link.get('project_refs'):
@@ -383,7 +388,7 @@ def _effort(bid, app, bound, known, at, previous=False, span=None):
         agent = receipt.get('agent') or ''
         model = str(receipt.get('model') or 'Model unreported')
         chat = group['chats'].setdefault((chat_id,agent,model), {'id': chat_id if chat_id in titles else '',
-            'title': titles.get(chat_id, 'Unlinked request'), 'agent': agent, 'model': model, 'requests': 0,
+            'title': titles.get(chat_id) or (f"Scheduled · {receipt['task']}" if receipt.get('task') else 'Unlinked request'), 'agent': agent, 'model': model, 'requests': 0,
             'tokens': 0, 'cost_usd': 0.0, 'missing_costs': 0, 'missing_tokens': 0, 'app_estimates': 0, 'api_usd': 0.0, 'api_count': 0})
         guess = None
         if prices is not None and not isinstance(receipt.get('cost_usd'), (int, float)):
@@ -437,13 +442,14 @@ def _plans(bid, app):
         plans.append({'app': name, 'window': shown['name'], 'used_percent': shown['used_percent'], 'resets_at': shown['resets_at'],
                       'share_window': w['name']})  # the limit conversations' shares are measured against
         start = w['resets_at'] - seconds
-        rows = [r for r in app.preferences.get('usage_receipts', []) if r.get('business_id') == bid and r.get('agent') == name
-                and isinstance(r.get('at'), (int, float)) and start <= r['at'] <= now]
+        # Scheduled runs on the plan use it too, so they take their share alongside chats (paid runs don't touch the plan).
+        rows = [r for r in _usage(app, bid) if r.get('business_id') == bid and r.get('agent') in (name, name + ' · scheduled')
+                and r.get('billing') != 'api' and isinstance(r.get('at'), (int, float)) and start <= r['at'] <= now]
         total = sum((r.get('input_tokens') or 0) + (r.get('output_tokens') or 0) for r in rows)
         for r in rows:
             measured = next((p['used'] for p in r.get('plan') or [] if p.get('window') == w['name']), None) if r.get('plan_measured') else None
             share = measured if measured is not None else (w['used_percent'] * ((r.get('input_tokens') or 0) + (r.get('output_tokens') or 0)) / total if total else 0)
-            row = by_chat.setdefault(r.get('chat_id') or '', {'used': 0.0, 'approx': False, 'window': w['name'], 'app': name})
+            row = by_chat.setdefault(r.get('chat_id') or r.get('task_id') or '', {'used': 0.0, 'approx': False, 'window': w['name'], 'app': name})
             row['used'] += share;row['approx'] = row['approx'] or measured is None
     return plans, {k: {**v, 'used': round(v['used'], 2)} for k, v in by_chat.items()}
 

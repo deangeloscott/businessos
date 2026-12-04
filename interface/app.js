@@ -4406,6 +4406,8 @@ function paintShellSearch(){
         :contents?.next_offset!=null&&!contents.pending?'<button type="button" id="search-more-file-contents">Search more files</button>':'');
   }
   $('#shell-search-results').innerHTML=filtered.slice(0,shellSearchLimit).map(i=>`<li><button class="search-result" ${i.attr}="${esc(i.id)}"${i.hit?` data-search-line="${i.hit.line}" data-search-excerpt="${esc(i.hit.excerpt)}"`:''}><span class="search-result-copy"><strong>${esc(i.title)}</strong>${i.description?`<small>${esc(i.description)}</small>`:''}${i.hit?`<small>${i.hit.line?`Line ${i.hit.line} · `:i.hit.page?`Page ${i.hit.page} · `:''}${esc(i.hit.excerpt)}</small>`:''}</span><span class="search-result-meta"><span class="search-result-type">${i.label}</span>${i.at?`<time datetime="${new Date(i.at*1000).toISOString()}" title="${esc(new Date(i.at*1000).toLocaleString())}">${esc(searchDate(i.at))}</time>`:''}</span></button>${replacementButtons(i)}</li>`).join('')||`<li>${libraryPending?'':empty(q?'No matching '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+'.':'No '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+' here yet.',q?'Try another word or choose a different filter.':'')}${['all','files'].includes(shellSearchFilter)?'<button type="button" class="text-button" id="search-browse-files">Browse for a file or folder…</button>':''}</li>`;
+  // Search matches words; your AI also understands what you mean. Offer it the same words, in a new chat, without sending.
+  if(q.length>=2&&!libraryPending)$('#shell-search-results').insertAdjacentHTML?.('beforeend',`<li class="search-ask-ai"><button type="button" class="text-button" id="search-ask-ai">${filtered.length?'Not what you meant? Ask your AI to find it':'Ask your AI to find this'}</button></li>`);
   if(typeof paintShellCommands==='function')paintShellCommands(q);
   const shown=Math.min(filtered.length,shellSearchLimit);
   $('#shell-search-more').hidden=shown===filtered.length;$('#shell-search-more').textContent='Show more results';
@@ -4435,6 +4437,10 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(b.id==='reconnect-chat-workspace'){const scope=chatScope();b.disabled=true;try{const r=await api('/api/chats/reconnect',{business:state.business,id:state.chatMeta.id});if(scope!==chatScope())return;state.chatMeta=r.chat;rememberChatDraft();chatControls();await renderShell();}finally{if(b.isConnected)b.disabled=false;}}
   if(b.id==='search-open')await openShellSearch();
   if(b.id==='search-browse-files'){$('#search-dialog').close();addLocation();}
+  if(b.id==='search-ask-ai'){
+    const words=$('#shell-search').value.trim();$('#search-dialog').close();await newShellChat();
+    prompt(`Find “${words}” in this workspace by meaning, not only these exact words. Look through chats, saved knowledge and files, including what's inside documents, and show me the best matches and where each one is.`);
+  }
   if(b.id==='sidebar-more-chats'){state.chatLimit=(state.chatLimit||20)+30;await renderShell();}
   if(b.dataset.shellAction==='sharing'){await openSharing();closeMobileSidebar();}
   if(b.id==='background-work'){
@@ -4530,8 +4536,8 @@ function renderComposerConnection(){
   const preset=state.data.connection.presets?.[c.kind]||{},access=c.credential?'api':c.billing_access||(preset.model===c.model?preset.billing_access:'')||(native&&c.model?paidLookup(c.kind,c.model):'');
   const paid=c.model?paidWord(access):'',over=paidKind(access)==='api'&&state.data.api_budget_reached;
   // How it's paid never gets cut off: the model name shortens first, and on a phone the app name gives way.
-  if(native)$('#model-settings').innerHTML=`<span class="model-main"><span class="model-app">${esc(appName(c.kind))} · </span>${esc([modelDisplay(c.model)||'Choose model',c.model&&c.effort&&human(c.effort)].filter(Boolean).join(' · '))}</span>`+
-    (paid?`<span class="model-paid${over?' over':''}">&nbsp;· ${esc(paid)}${over?'<span class="budget-reached"> · budget reached</span>':''}</span>`:'');
+  if(native)$('#model-settings').innerHTML=`<span class="model-main"><span class="model-app">${esc(appName(c.kind))} · </span>${resolvedDefault(c.model)?`<span class="paid-long">${esc(modelDisplay(c.model))}</span><span class="paid-short">${esc(resolvedDefault(c.model))}</span>`:esc(modelDisplay(c.model)||'Choose model')}${c.model&&c.effort?`<span class="model-effort">${esc(' · '+human(c.effort))}</span>`:''}</span>`+
+    (paid?`<span class="model-paid${over?' over':''}">&nbsp;· ${paid==='Subscription'?'<span class="paid-long">Subscription</span><span class="paid-short">Plan</span>':esc(paid)}${over?'<span class="budget-reached"> · budget reached</span>':''}</span>`:'');
   else $('#model-settings').textContent=state.data.connection.connected?appName(c.kind)||state.data.connection.name:'Choose AI';
   window.auraWork?.composer();
   renderComposerPermissions();

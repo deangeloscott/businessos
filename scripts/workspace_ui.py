@@ -1229,6 +1229,12 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             return {'credential':credential,'billing_access':'api'}
         return {'credential':'','billing_access':catalog_source(kind,match)[3]}
 
+    def usage_rows(self, bid, workspace=None):
+        """Every usage record for a business, from one place: each chat request, and each scheduled run on this computer's
+        scheduler (recorded with its task, so nothing is counted twice). Usage & spend, budgets and Your aura read this."""
+        return [*self.preferences.get('usage_receipts',[]),
+                *__import__('workspace_os_schedules').receipts(bid,workspace or self.workspace_path)]
+
     def paying_provider(self, kind, model, connection=None):
         """The API account that pays for this model, when it's pay-per-use and AURA can name it."""
         credential=(connection or {}).get('credential','')
@@ -1521,7 +1527,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             # Blend reported in-flight usage into a temporary display, never receipts.
             # Scheduled runs on this computer's scheduler are recorded with their task; they join the totals here, once.
             shown={**self.preferences,'usage_chats':dict(self.preferences.get('usage_chats',{})),
-                   'usage_receipts':[*self.preferences.get('usage_receipts',[]),*__import__('workspace_os_schedules').receipts(bid,root)]}
+                   'usage_receipts':self.usage_rows(bid,root)}
             live=set()
             for job in self.running_jobs(root):
                 if job['business_id']==bid and job.get('usage'):
@@ -1589,8 +1595,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 candidates.append((f"key-low-{account['id']}-{time.strftime('%Y-%m-%d')}",account['name'],f"Key limit almost used · ${left:.2f} left"))
         budget=workspace_usage.number(settings.get('budget_usd'))
         # Scheduled runs count too, once: they are recorded with their task, not as chats.
-        counted={**self.preferences,'usage_receipts':[*self.preferences.get('usage_receipts',[]),
-                                                      *__import__('workspace_os_schedules').receipts(bid,self.workspace_path)]}
+        counted={**self.preferences,'usage_receipts':self.usage_rows(bid)}
         month=workspace_usage.summary(counted,bid,'','month',offset=int(offset),since=month_start)
         spent=month['budget_costs'].get('cost_usd')
         if budget and spent is not None and spent>=budget*.8:
@@ -2198,7 +2203,9 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             ran=workspace_usage.timestamp(task.get('last_run'))
             if ran and time.time()-ran>7*86400:continue  # an old failure, already visible on the task
             limit=status!='needs attention' and setup_error(task.get('last_error') or '')==SETUP_ERRORS['limit']
-            key=f"{task['id']}:{task.get('last_run','')}"
+            # A run skipped for its budget says so on every run; the bell rings for the first one in a month.
+            budget_skip=str(task.get('last_error') or '').startswith('Skipped:')
+            key=f"{task['id']}:budget:{str(task.get('last_run',''))[:7]}" if budget_skip else f"{task['id']}:{task.get('last_run','')}"
             destination=self.task_destination(task)
             if not destination:continue  # Unknown ownership belongs in scheduled tasks, not an unrelated business's bell.
             owner=self.recovery_workspace(destination['workspace']);bid=destination['business']

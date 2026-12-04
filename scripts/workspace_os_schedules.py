@@ -23,7 +23,7 @@ computer gains systemd, its tasks move with it the next time AURA starts.
 
 When: "hourly", "daily HH:MM", "weekly mon HH:MM" (mon..sun) or "monthly D HH:MM" (D 1-28), local time.
 """
-import argparse,json,os,plistlib,re,subprocess,sys,time
+import argparse,hashlib,json,os,plistlib,re,subprocess,sys,time
 from contextlib import contextmanager
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -65,7 +65,7 @@ def save(task):
 def definitions():
     rows=[]
     for path in sorted(store().glob('*.json')) if store().is_dir() else []:
-        if path.name.endswith('.runs.json'):continue
+        if path.name.endswith(('.runs.json','.usage.json')):continue  # a task's run history and usage, not tasks
         try:rows.append(json.loads(path.read_text(encoding='utf-8')))
         except (OSError,ValueError):continue
     return rows
@@ -374,6 +374,7 @@ def _change(ident,action,values=None):
         try:_keep_usage(task)
         except OSError:pass  # its usage history is a convenience; removing the task matters more
         definition_path(ident).unlink(missing_ok=True);definition_path(ident).with_suffix('.runs.json').unlink(missing_ok=True)
+        definition_path(ident).with_suffix('.usage.json').unlink(missing_ok=True)
         definition_path(ident).with_suffix('.lock').unlink(missing_ok=True)
         return {**task,'status':'removed'}
     else:raise ValueError('Choose pause, resume, edit or remove.')
@@ -420,6 +421,21 @@ def paid(task):
     return bool(task.get('credential')) or task.get('billing_access') in {'api','openrouter'}
 
 
+def ledger(ident):
+    """What each run of a task used (date, cost, tokens), kept for two months: budgets and Usage & spend count from it,
+    while the run history itself keeps only the last 20 runs."""
+    try:rows=json.loads(definition_path(ident).with_suffix('.usage.json').read_text(encoding='utf-8'))
+    except (OSError,ValueError):return []
+    return rows if isinstance(rows,list) else []
+
+
+def _note_usage(ident, entry):
+    cutoff=time.strftime('%Y-%m-%dT%H:%M:%S',time.localtime(time.time()-62*86400))
+    rows=[r for r in ledger(ident) if isinstance(r,dict) and str(r.get('at',''))>=cutoff]+[entry]
+    path=definition_path(ident).with_suffix('.usage.json');tmp=path.with_suffix('.tmp-usage')
+    tmp.write_text(json.dumps(rows[-5000:]),encoding='utf-8');tmp.replace(path)
+
+
 def spent_this_month(task_runs):
     """What these runs cost this calendar month, from what each app reported (apps that don't report cost add nothing)."""
     month=time.strftime('%Y-%m')
@@ -439,7 +455,9 @@ def _usage_row(task, run):
     if isinstance(run.get('cost_usd'),(int,float)):row.update(cost_usd=run['cost_usd'],cost_kind='est')
     return {**row,'id':f"task-{task['id']}-{run.get('at')}",'chat_id':'','business_id':task.get('business_id',''),'at':at,
             'agent':NAMES.get(task.get('app'),task.get('app',''))+' · scheduled','model':task.get('model',''),
-            'billing':'api' if paid(task) else 'subscription','task':task.get('name','')}
+            'billing':'api' if paid(task) else 'subscription','task':task.get('name',''),
+            # The task's ID in the task list, which links it to its project or collection as a chat's ID does.
+            'task_id':hashlib.sha256(f"{task.get('app')}:computer:{task['id']}".encode()).hexdigest()[:24]}
 
 
 def _archive():return store().parent/'removed-task-usage.json'  # beside the task folder, not one of its tasks
@@ -451,7 +469,7 @@ def receipts(bid, workspace):
     rows=[]
     for task in definitions():
         if task.get('business_id')==bid and str(Path(task.get('workspace','')).resolve()).casefold()==root:
-            rows.extend(r for r in (_usage_row(task,run) for run in runs(task['id'])) if r)
+            rows.extend(r for r in (_usage_row(task,run) for run in ledger(task['id'])) if r)
     try:kept=json.loads(_archive().read_text(encoding='utf-8'))
     except (OSError,ValueError):kept=[]
     rows.extend(r for r in kept if isinstance(r,dict) and r.get('business_id')==bid and str(r.get('workspace','')).casefold()==root)
@@ -460,7 +478,7 @@ def receipts(bid, workspace):
 
 def _keep_usage(task):
     """A removed task's instructions and replies go; what its runs used stays in Usage & spend."""
-    rows=[dict(r,workspace=str(Path(task.get('workspace','')).resolve())) for r in (_usage_row(task,run) for run in runs(task['id'])) if r]
+    rows=[dict(r,workspace=str(Path(task.get('workspace','')).resolve())) for r in (_usage_row(task,run) for run in ledger(task['id'])) if r]
     if not rows:return
     try:kept=json.loads(_archive().read_text(encoding='utf-8'))
     except (OSError,ValueError):kept=[]
@@ -492,7 +510,7 @@ def listed():
         state='unavailable' if not available else 'missing' if gone else 'paused' if task.get('paused') or (seen or {}).get('state')=='Disabled' else 'active'
         rows.append({**task,'schedule':describe_when(task['when']),'status':state,
                      'next_run':(seen or {}).get('next',''),'last_run':last.get('at',''),'last_status':last.get('status',''),'last_error':last.get('error',''),
-                     **({'month_spend_usd':spent_this_month(history)} if paid(task) else {})})
+                     **({'month_spend_usd':spent_this_month(ledger(task['id']))} if paid(task) else {})})
     return rows
 
 
@@ -507,7 +525,7 @@ def run(ident):
         if task.get('paused'):record.update(status='skipped',error='Paused');return
         if paid(task):
             # Paid runs keep to the budgets the person set: this task's own, and the business's monthly one.
-            own=task.get('budget_usd');spent=spent_this_month(runs(ident))
+            own=task.get('budget_usd');spent=spent_this_month(ledger(ident))
             if isinstance(own,(int,float)) and spent>=own:
                 record.update(status='needs attention',error=f'Skipped: this task has used its ${own:.2f} budget for the month (${spent:.2f}). '
                               'Raise it in the task’s settings, or it runs again next month.');return
@@ -558,6 +576,9 @@ def run(ident):
         import workspace_usage  # and its tokens, for Usage & spend
         tokens={k:usage[k] for k in workspace_usage.FIELDS if workspace_usage.number(usage.get(k)) is not None}
         if tokens:record['usage']=tokens
+        if tokens or 'cost_usd' in record:
+            try:_note_usage(ident,{'at':started,**({'cost_usd':record['cost_usd']} if 'cost_usd' in record else {}),**({'usage':tokens} if tokens else {})})
+            except OSError:pass  # the run itself is recorded either way
         if result.get('blocked'):
             # It ran, but the app turned down actions that needed approval, so the work may be incomplete.
             names=', '.join(dict.fromkeys(result['blocked']))
