@@ -648,6 +648,7 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
                     error=str(detail.get('message',detail) if isinstance(detail,dict) else detail)
                 elif event_type=='assistant':
                     observe(event.get('message') or {})
+                    if kind=='claude' and (event.get('message') or {}).get('model'):update(native_model=event['message']['model'])
                     content=(event.get('message') or {}).get('content',[])
                     text=message_text(content)
                     if text:final=text;update(reply=final,progress='Preparing a reply')

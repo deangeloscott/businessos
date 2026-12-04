@@ -60,9 +60,9 @@ def validate(archive, app_archive=None):
         (base/'organization').mkdir()
         # -I deliberately ignores any caller Python environment. Verify native
         # dependencies and Tcl resources without creating a desktop window.
-        probe = '''import json,sys,tkinter,yaml,jsonschema,attrs,rpds,certifi,urllib.request
+        probe = '''import json,sys,tkinter,yaml,jsonschema,attrs,rpds,certifi,pypdf,urllib.request
 from pathlib import Path
-assert all(Path(m.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()) for m in (yaml,jsonschema,attrs,rpds,certifi))
+assert all(Path(m.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()) for m in (yaml,jsonschema,attrs,rpds,certifi,pypdf))
 with urllib.request.urlopen('https://pypi.org/pypi/jsonschema/json',timeout=25) as response: assert response.status==200
 print(json.dumps({'python':sys.version.split()[0], 'tcl':tkinter.Tcl().eval('info patchlevel')}))'''
         native = json.loads(subprocess.check_output([str(interpreter),'-I','-B','-c',probe],

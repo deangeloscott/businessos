@@ -93,6 +93,38 @@ def decode_text(raw):
         return raw.decode('cp1252', errors='replace')
 
 
+_PDF_TEXT = {}  # what this process has read from each PDF, by path, size and date: a PDF is slow to read, a repeat is free
+MAX_PDF_PAGES = 300
+MAX_PDF_CACHE = 64 * 1024 * 1024  # characters kept across PDFs before the oldest are let go
+
+
+def pdf_text(path):
+    """A PDF's text with the page each line is on, read with pypdf (bundled with AURA). Scanned pages have no text."""
+    stat = path.stat()
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    if key in _PDF_TEXT:
+        return _PDF_TEXT[key]
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(str(path))
+        if reader.is_encrypted and not reader.decrypt(''):
+            raise UnicodeError('locked')
+        lines, pages = [], []
+        for number, page in enumerate(reader.pages[:MAX_PDF_PAGES], 1):
+            for line in (page.extract_text() or '').splitlines():
+                lines.append(line)
+                pages.append(number)
+    except UnicodeError:
+        raise
+    except Exception as error:  # pypdf missing (a source copy without it), or a damaged or unusual PDF: searchable by name
+        raise UnicodeError('unreadable') from error
+    found = ('\n'.join(lines), pages)
+    _PDF_TEXT[key] = found
+    while sum(len(text) for text, _ in _PDF_TEXT.values()) > MAX_PDF_CACHE and len(_PDF_TEXT) > 1:
+        _PDF_TEXT.pop(next(iter(_PDF_TEXT)))
+    return found
+
+
 def office_text(path, suffix):
     """The words in a Word, Excel or PowerPoint file, one paragraph, cell or slide line per line."""
     import zipfile
@@ -163,7 +195,7 @@ def file_contents(app, bid, query, offset=0, project='', location=''):
                     re.search(r'/imports/[^/]+/(?:instances|runtime|\.businessos)/', ref)):
                 continue
             suffix = Path(row['name']).suffix.casefold()
-            if suffix not in TEXT_TYPES and suffix not in OFFICE_PARTS:
+            if suffix not in TEXT_TYPES and suffix not in OFFICE_PARTS and suffix != '.pdf':
                 result['name_only'] += 1
                 continue
             try:
@@ -178,10 +210,17 @@ def file_contents(app, bid, query, offset=0, project='', location=''):
                 if path.is_symlink() or any(path.is_relative_to(root / folder) for folder in ('runtime', 'instances', '.businessos')):
                     continue
                 size = path.stat().st_size
-                if size > (MAX_OFFICE if suffix in OFFICE_PARTS else MAX_FILE):
+                if size > (MAX_OFFICE if suffix in OFFICE_PARTS or suffix == '.pdf' else MAX_FILE):
                     result['name_only'] += 1
                     continue
-                if suffix in OFFICE_PARTS:
+                if suffix == '.pdf':
+                    scanned_bytes += size
+                    text, pages = pdf_text(path)
+                    match = matching_line(text, query, terms)
+                    if match:
+                        match['page'] = pages[match['line'] - 1]
+                        match['line'] = 0  # pages, not lines: the page and excerpt show where
+                elif suffix in OFFICE_PARTS:
                     scanned_bytes += size
                     match = matching_line(office_text(path, suffix), query, terms)
                     if match:

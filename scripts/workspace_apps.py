@@ -54,6 +54,13 @@ def name(kind, fallback=None):
     return app['name'] if app else (fallback if fallback is not None else str(kind or 'another app'))
 
 
+def claude_model_name(model_id):
+    """Claude's own model ID as people say it: claude-sonnet-4-6 → Sonnet 4.6."""
+    import re
+    found = re.fullmatch(r'claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[[^\]]*\])?', str(model_id or ''))
+    return f"{found.group(1).capitalize()} {found.group(2)}{'.' + found.group(3) if found.group(3) else ''}" if found else ''
+
+
 def short(kind):
     app = APPS.get(kind) or {}
     return app.get('short') or name(kind)

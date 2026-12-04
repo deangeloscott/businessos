@@ -127,6 +127,13 @@ class ChatRun:
                     row=workspace_usage.account(provider,via=app.agent['name'])
                     row.update(windows=windows,checked_at=time.time())
                     app.usage_accounts[kind+'-events']=[row]
+            if values.get('native_model') and chat and chat.get('model')=='default':
+                # "Default (recommended)" is whatever Claude Code picks for the plan; name the model it actually used.
+                name=__import__('workspace_apps').claude_model_name(values['native_model'])
+                if name and chat.get('resolved_model')!=name:
+                    chat['resolved_model']=name
+                    preset=app.preferences['connected_apps'].get(self.kind) or {}
+                    if preset.get('model')=='default':preset['resolved_model']=name
             if values.get('native_commands'):
                 app.observe_app(self.kind,'commands',['/'+str(c.get('name','')).lstrip('/') for c in values['native_commands'] if isinstance(c,dict) and c.get('name')])
             if chat and values.get('native_id'):

@@ -371,6 +371,8 @@ def _change(ident,action,values=None):
             Connections(state_dir()).require_scheduled_key(task['app'],task['credential'])
     elif action=='remove':
         _remove_native(ident)
+        try:_keep_usage(task)
+        except OSError:pass  # its usage history is a convenience; removing the task matters more
         definition_path(ident).unlink(missing_ok=True);definition_path(ident).with_suffix('.runs.json').unlink(missing_ok=True)
         definition_path(ident).with_suffix('.lock').unlink(missing_ok=True)
         return {**task,'status':'removed'}
@@ -425,18 +427,53 @@ def spent_this_month(task_runs):
                      and isinstance(r.get('cost_usd'),(int,float))),4)
 
 
-def business_spend(bid):
-    """This month's reported cost of every paid task for a business: chats are counted by AURA itself."""
-    return round(sum(spent_this_month(runs(t['id'])) for t in definitions() if t.get('business_id')==bid and paid(t)),4)
+def _usage_row(task, run):
+    """One scheduled run as a usage record, in the same shape as a chat request's. Runs aren't chats, so nothing is
+    counted twice; a run done as a chat instead (Run now) is counted as that chat."""
+    import workspace_usage
+    usage=run.get('usage') or {}
+    if not usage and not isinstance(run.get('cost_usd'),(int,float)):return None
+    try:at=time.mktime(time.strptime(str(run.get('at','')),'%Y-%m-%dT%H:%M:%S'))
+    except ValueError:return None
+    row={k:usage[k] for k in workspace_usage.FIELDS if workspace_usage.number(usage.get(k)) is not None}
+    if isinstance(run.get('cost_usd'),(int,float)):row.update(cost_usd=run['cost_usd'],cost_kind='est')
+    return {**row,'id':f"task-{task['id']}-{run.get('at')}",'chat_id':'','business_id':task.get('business_id',''),'at':at,
+            'agent':NAMES.get(task.get('app'),task.get('app',''))+' · scheduled','model':task.get('model',''),
+            'billing':'api' if paid(task) else 'subscription','task':task.get('name','')}
 
 
-def budget_status(preferences, bid):
-    """The business's monthly API budget from Usage & spend, against chats' and scheduled tasks' reported spend."""
+def _archive():return store().parent/'removed-task-usage.json'  # beside the task folder, not one of its tasks
+
+
+def receipts(bid, workspace):
+    """Usage of this business's scheduled runs on this computer's scheduler, including tasks since removed."""
+    root=str(Path(workspace).resolve()).casefold()
+    rows=[]
+    for task in definitions():
+        if task.get('business_id')==bid and str(Path(task.get('workspace','')).resolve()).casefold()==root:
+            rows.extend(r for r in (_usage_row(task,run) for run in runs(task['id'])) if r)
+    try:kept=json.loads(_archive().read_text(encoding='utf-8'))
+    except (OSError,ValueError):kept=[]
+    rows.extend(r for r in kept if isinstance(r,dict) and r.get('business_id')==bid and str(r.get('workspace','')).casefold()==root)
+    return rows
+
+
+def _keep_usage(task):
+    """A removed task's instructions and replies go; what its runs used stays in Usage & spend."""
+    rows=[dict(r,workspace=str(Path(task.get('workspace','')).resolve())) for r in (_usage_row(task,run) for run in runs(task['id'])) if r]
+    if not rows:return
+    try:kept=json.loads(_archive().read_text(encoding='utf-8'))
+    except (OSError,ValueError):kept=[]
+    tmp=_archive().with_suffix('.tmp');tmp.write_text(json.dumps((kept+rows)[-10000:]),encoding='utf-8');tmp.replace(_archive())
+
+
+def budget_status(preferences, bid, workspace=None):
+    """The business's monthly API budget from Usage & spend, against what its chats and scheduled tasks reported."""
     import workspace_usage
     budget=workspace_usage.number(((preferences or {}).get('usage_settings') or {}).get(bid,{}).get('budget_usd'))
     if not budget:return {'budget':None,'spent':None,'reached':False}
-    chats=workspace_usage.summary(preferences,bid,'','month')['budget_costs'].get('cost_usd') or 0
-    spent=round(chats+business_spend(bid),2)
+    shown={**(preferences or {}),'usage_receipts':[*(preferences or {}).get('usage_receipts',[]),*(receipts(bid,workspace) if workspace else [])]}
+    spent=round(workspace_usage.summary(shown,bid,'','month')['budget_costs'].get('cost_usd') or 0,2)
     return {'budget':budget,'spent':spent,'reached':spent>=budget}
 
 
@@ -476,7 +513,7 @@ def run(ident):
                               'Raise it in the task’s settings, or it runs again next month.');return
             try:preferences=json.loads(workspace_settings_path(Path(task['workspace']).resolve()).read_text(encoding='utf-8'))
             except (OSError,ValueError):preferences={}
-            overall=budget_status(preferences,task['business_id'])
+            overall=budget_status(preferences,task['business_id'],task['workspace'])
             if overall['reached']:
                 record.update(status='needs attention',error=f"Skipped: this month's API budget of ${overall['budget']:.2f} in Usage & spend is reached "
                               f"(${overall['spent']:.2f}). Raise it there, or this task runs again next month.");return
@@ -518,6 +555,9 @@ def run(ident):
         usage=result.get('usage') or {}
         cost=usage.get('session_cost_usd',usage.get('cost_usd'))  # what the app reported this run cost, when it does
         if isinstance(cost,(int,float)):record['cost_usd']=round(float(cost),4)
+        import workspace_usage  # and its tokens, for Usage & spend
+        tokens={k:usage[k] for k in workspace_usage.FIELDS if workspace_usage.number(usage.get(k)) is not None}
+        if tokens:record['usage']=tokens
         if result.get('blocked'):
             # It ran, but the app turned down actions that needed approval, so the work may be incomplete.
             names=', '.join(dict.fromkeys(result['blocked']))
