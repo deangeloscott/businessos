@@ -4525,15 +4525,16 @@ function renderComposerConnection(){
   limitNotice();loadGlance();
   // App · model · effort · how it's paid. A chat saved before payment routes were shown uses its app's default for the same model.
   const preset=state.data.connection.presets?.[c.kind]||{},access=c.credential?'api':c.billing_access||(preset.model===c.model?preset.billing_access:'')||(native&&c.model?paidLookup(c.kind,c.model):'');
-  const paid=c.model?paidWord(access)+(paidKind(access)==='api'&&state.data.api_budget_reached?' · budget reached':''):'';
-  // On a phone the app name gives way, so the model, effort and how it's paid stay readable.
-  if(native)$('#model-settings').innerHTML=`<span class="model-app">${esc(appName(c.kind))} · </span>`+esc([modelDisplay(c.model)||'Choose model',c.model&&c.effort&&human(c.effort),paid].filter(Boolean).join(' · '));
+  const paid=c.model?paidWord(access):'',over=paidKind(access)==='api'&&state.data.api_budget_reached;
+  // How it's paid never gets cut off: the model name shortens first, and on a phone the app name gives way.
+  if(native)$('#model-settings').innerHTML=`<span class="model-main"><span class="model-app">${esc(appName(c.kind))} · </span>${esc([modelDisplay(c.model)||'Choose model',c.model&&c.effort&&human(c.effort)].filter(Boolean).join(' · '))}</span>`+
+    (paid?`<span class="model-paid${over?' over':''}">&nbsp;· ${esc(paid)}${over?'<span class="budget-reached"> · budget reached</span>':''}</span>`:'');
   else $('#model-settings').textContent=state.data.connection.connected?appName(c.kind)||state.data.connection.name:'Choose AI';
   window.auraWork?.composer();
   renderComposerPermissions();
   const conn=state.data.connection,chip=$('.ai-chip');if(chip)chip.hidden=!conn.connected&&conn.mode!=='copy';
   const using=$('#composer-using');if(using){const name=state.business?rows('Business')[0]?.title||'':'';using.textContent=name?'Using '+name:'';using.hidden=!name;}
-  $('#model-settings').title=native?'Change the model, effort or how it’s paid':'Choose AI';
+  $('#model-settings').title=native?(over?'This month’s API budget in Usage & spend is reached. ':'')+'Change the model, effort or how it’s paid':'Choose AI';
 }
 function workspaceLocation(){
   const source=state.view==='sharing'&&sharing?.tab==='share';

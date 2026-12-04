@@ -605,7 +605,8 @@ body.terminal-open #main{overflow-y:auto}
 .limit-choices{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 4px 8px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-lg);font-size:var(--text-sm)}
 .limit-choices .inline-actions{display:flex;flex-wrap:wrap;gap:6px}.limit-choices .small-note{flex-basis:100%;margin:0}
 .limit-choices .limit-more{margin:0}.limit-choices .limit-more>.inline-actions{margin-top:var(--space-1)}
-@media(max-width:600px){#model-settings .model-app{display:none}}
+#model-settings:has(.model-main){display:flex;align-items:center;min-width:0}#model-settings .model-main{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#model-settings .model-paid{flex:none;white-space:nowrap}#model-settings .budget-reached{color:var(--warning)}
+@media(max-width:600px){#model-settings .model-app,#model-settings .budget-reached{display:none}#model-settings .model-paid.over{color:var(--warning)}}
 .accounts-section{margin:18px 0;padding-top:12px;border-top:1px solid var(--line)}.accounts-section h3{font-size:var(--text-md);margin:0 0 8px}
 .accounts-section label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:8px 0;font-size:var(--text-sm)}
 .account-row{align-items:center;padding:6px 0}
@@ -939,7 +940,7 @@ body.sidebar-collapsed .aura-status{justify-content:center;padding:4px}
 .composer-bottom{flex-wrap:nowrap;justify-content:flex-start;gap:8px;padding:8px 10px 10px 12px}
 .ai-chip{display:inline-flex;align-items:center;margin-left:auto;min-width:0;border-radius:var(--radius-full);background:color-mix(in srgb,var(--hover) 70%,transparent)}
 .ai-chip[hidden]{display:none}
-.composer-bottom .ai-chip #model-settings{margin:0;flex:0 1 auto;max-width:260px;min-height:32px;padding:4px 4px 4px 12px;font-size:var(--text-sm);color:var(--muted);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer-bottom .ai-chip #model-settings{margin:0;flex:0 1 auto;max-width:min(420px,100%);min-height:32px;padding:4px 4px 4px 12px;font-size:var(--text-sm);color:var(--muted);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ai-chip #model-settings:hover{color:var(--ink)}
 .ai-chip #chat-permissions{width:32px;height:32px;padding:7px;border-radius:var(--radius-full)}
 .ai-chip:not(:has(#model-settings:not([hidden]))) {background:none}
