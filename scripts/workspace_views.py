@@ -236,6 +236,9 @@ def _health(task):
     if status == 'unavailable':return 'unavailable', 'The computer’s scheduler could not be checked.'
     if status == 'missing':return 'missing', 'This task is missing from the computer’s scheduler.'
     if status in {'paused', 'disabled', 'stopped', 'cancelled', 'archived'}:return 'paused', 'Paused.'
+    if str(task.get('last_status') or '').lower() == 'needs attention':
+        # It ran, but its app turned down actions that needed approval: the reason says which and what to change.
+        return 'failed', f'Last run{" " + last if last else ""} needs attention. {task.get("last_error") or ""}'.strip()
     if str(task.get('last_status') or '').lower() in {'error', 'failed', 'failure'}:
         # An app's own error text can be machine output; show AURA's plain classification instead.
         from workspace_ui import setup_error, SETUP_ERRORS

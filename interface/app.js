@@ -1839,7 +1839,7 @@ function scheduleHealth(task,info){
   if(task.status==='unavailable')return ['waiting','Scheduler status unavailable'];
   if(task.status==='missing')return ['attention','Missing from scheduler'];
   if(info.paused)return ['paused','Paused'];
-  if(['error','failed','failure','delivery_failed','interrupted','blocked_config'].includes(last))return ['attention',last==='blocked_config'?'Needs setup':'Needs attention'];
+  if(['error','failed','failure','delivery_failed','interrupted','blocked_config','needs attention'].includes(last))return ['attention',last==='blocked_config'?'Needs setup':'Needs attention'];
   if(last==='ok'||Number.isFinite(scheduleTimestamp(task.last_run)))return ['ok','Running fine'];
   return ['waiting','Waiting for first run'];
 }

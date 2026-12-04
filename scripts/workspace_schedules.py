@@ -227,7 +227,7 @@ def history(ident, workspaces=()):
     note='Results are kept by '+task['app']+'. This app has not exposed a result here.'
     if task.get('scheduler')=='computer':
         import workspace_os_schedules as computer
-        labels={'complete':'Finished','error':'Failed','skipped':'Skipped'}
+        labels={'complete':'Finished','error':'Failed','skipped':'Skipped','needs attention':'Needs attention'}
         for row in reversed(computer.runs(task['native_id'])):
             runs.append({'id':row.get('at',''),'name':row.get('at','').replace('T',' ')[:16],
                          'status':labels.get(row.get('status'),row.get('status','')),'summary':(row.get('reply') or row.get('error') or '')[:300]})
