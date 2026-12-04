@@ -75,6 +75,16 @@ def rpc(command, calls, cwd, env=None, experimental=False):
                 process.wait(timeout=5)
 
 
+def billing_access(identity):
+    account=identity.get('account') or {}
+    return {'chatgpt':'signin','chatgptAuthTokens':'signin','apiKey':'api'}.get(account.get('type'),'codex')
+
+
+def confirm_billing(identity, expected, provider='openai'):
+    if provider!='openai' or billing_access(identity)!=expected:
+        raise ValueError('Codex’s sign-in or provider changed. Refresh Models and choose its current route.')
+
+
 def options(command, cwd, env=None):
     models, settings = rpc(command, [('model/list', {'limit': 100}), ('config/read', {'includeLayers': False})], cwd, env)
     config = settings.get('config', {})
@@ -82,8 +92,7 @@ def options(command, cwd, env=None):
     try:
         # Retain only the access type, never account identifiers or credentials.
         identity = rpc(command, [('account/read', {'refreshToken': False})], cwd, env)[0]
-        account = identity.get('account') or {}
-        access = {'chatgpt': 'signin', 'chatgptAuthTokens': 'signin', 'apiKey': 'api'}.get(account.get('type'), 'codex')
+        access = billing_access(identity)
         if (config.get('model_provider') or 'openai') == 'openai':
             if access in {'signin', 'api'}:
                 signin = True
@@ -160,6 +169,10 @@ def run(command, cwd, prompt, native_id, model, effort, update, env=None, execut
     if execution and execution.interactive:
         from workspace_native_io import codex_run
         return codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,child_model)
+    access=getattr(execution,'connection',{}).get('billing_access')
+    if access in {'signin','api'}:
+        identity,settings=rpc(command,[('account/read',{'refreshToken':False}),('config/read',{'includeLayers':False})],cwd,env)
+        confirm_billing(identity,access,settings.get('config',{}).get('model_provider') or 'openai')
     from workspace_delegation import Tracker
     delegation = Tracker(update)
     argv = [*base_command(command), '-C', str(cwd), 'exec']

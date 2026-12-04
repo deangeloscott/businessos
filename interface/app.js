@@ -55,9 +55,10 @@ if(window.PerformanceObserver&&PerformanceObserver.supportedEntryTypes?.includes
   const observer=new PerformanceObserver(list=>{for(const entry of list.getEntries()){clientPerformance.long_tasks++;clientPerformance.long_task_ms+=entry.duration;clientPerformance.max_long_task_ms=Math.max(clientPerformance.max_long_task_ms,entry.duration);}});observer.observe({type:'longtask',buffered:false});
 }
 const readResponses=new Map();
+const readResponseKey=path=>JSON.stringify([state.data?.workspace,state.business,path]);
 function invalidateReads(){readResponses.clear();state.freshReads=new Set(['/api/files','/api/library']);}
 async function cachedApi(path){
-  const key=JSON.stringify([state.data?.workspace,state.business,path]),now=performance.now(),prior=readResponses.get(key);
+  const key=readResponseKey(path),now=performance.now(),prior=readResponses.get(key);
   if(prior&&now-prior.at<5000)return prior.promise;
   const route=path.split('?')[0],force=state.freshReads?.delete(route);
   const url=force?path+(path.includes('?')?'&':'?')+'refresh=1':path;
@@ -97,7 +98,9 @@ async function api(path, data, options={}) {
     const response=await fetch(path,{method:data?'POST':'GET',headers:{'X-Aura-Token':token,...(data&&state.data?.workspace?{'X-Aura-Workspace':state.data.workspace}:{}),...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{}),...options});
     const body=await response.json();
     if(!response.ok){const error=new Error(body.error||'Something could not be completed. Refresh and try again.');error.status=response.status;error.readable=true;error.detailId=body.error_id;technicalError(error);throw error;}
-    if(data&&!path.startsWith('/api/support/'))invalidateReads();return body;
+    const libraryPreference=path==='/api/preferences'&&data?.library&&Object.keys(data).every(key=>key==='business'||key==='library');
+    if(data&&!libraryPreference&&path!=='/api/presence'&&!path.startsWith('/api/support/'))invalidateReads();
+    return body;
   }catch(error){failed=true;if(!error.readable){const readable=new Error(humanError(error));readable.readable=true;throw readable;}throw error;}
   finally{idle();const elapsed=performance.now()-started;clientPerformance.requests++;clientPerformance.errors+=Number(failed);clientPerformance.total_ms+=elapsed;clientPerformance.max_ms=Math.max(clientPerformance.max_ms,elapsed);}
 }
@@ -172,7 +175,9 @@ async function refresh(light=false,preserveDetails=light) {
   try {
     const data=await api('/api/state'+(state.business?'?business='+encodeURIComponent(state.business):'')+(light&&state.business&&state.data?.records_revision?'&revision='+encodeURIComponent(state.data.records_revision):''));
     if(data.records_unchanged&&state.data?.workspace===data.workspace&&state.business===data.business_id)data.records=state.data.records;
-    if(ticket!==state.refreshTicket)return;state.data=data;
+    if(ticket!==state.refreshTicket)return;
+    if(priorWorkspace&&priorWorkspace!==data.workspace){state.library=[];state.libraryRefreshed='';state.libraryNotes=[];state.libraryRefreshing=null;}
+    state.data=data;
     state.business=state.data.business_id || '';state.scheduleJob=state.data.schedule_operation;
     const scope=state.data.workspace+'|'+state.business;if(state.searchScope&&state.searchScope!==scope){state.memoryQuery='';state.memoryGoalStatus='current';state.memoryGoalScope='all';state.chatProjectFilter='';state.fileQuery='';state.scheduleQuery='';state.scheduleFilter='all';state.scheduleDraft=null;state.showPaused=false;fileFilter='all';fileLocation='';state.fileProject='';state.fileFavoritesOnly=false;workFilter='methods';workCategory='';libraryView='all';libraryQueryText='';libraryLimit=24;}state.searchScope=scope;
     $('.composer').hidden=!state.business;
@@ -235,12 +240,13 @@ const catalogModels=()=>state.catalog?.models||[];
 // Plan limits: choose how to continue before a request is cut off, not after.
 // Ask (default) shows the choices; Automatic uses another account or the backup app; Off sends as usual.
 const limitState={key:'',data:null,ticket:0};
-const limitScope=()=>JSON.stringify([state.data?.workspace,state.business,state.chatMeta?.id||'',state.data?.connection?.selected]);
+const limitScope=()=>{const c=composerConnection();return JSON.stringify([state.data?.workspace,state.business,state.chatMeta?.id||'',c.kind,c.model,c.credential||'']);};
 const limitAppName=kind=>appName(kind)||kind;
+const canUsePaidFallback=o=>!!(o?.api_fallback&&o.mode!=='off'&&!state.draftGoalId&&composerConnection().billing_access==='signin');
 async function loadLimitOptions(){
   const chat=state.chatMeta?.id||'',business=state.business,key=limitScope(),ticket=++limitState.ticket;if(!business)return;
   if(limitState.key!==key){limitState.data=null;limitState.key=key;paintLimitChoices();}
-  try{const data=await api('/api/limit-options?business='+encodeURIComponent(business)+(chat?'&chat_id='+encodeURIComponent(chat):''));if(key!==limitScope()||ticket!==limitState.ticket)return;limitState.data=data;}
+  try{const data=await api('/api/limit-options?'+new URLSearchParams({business,chat_id:chat,app:composerConnection().kind}));if(key!==limitScope()||ticket!==limitState.ticket)return;limitState.data=data;}
   catch(error){if(key!==limitScope()||ticket!==limitState.ticket)return;limitState.data=null;}
   paintLimitChoices();
 }
@@ -250,14 +256,16 @@ function limitSummary(o){
 }
 function paintLimitChoices(open=false){
   const host=$('#limit-choices'),o=limitState.key===limitScope()?limitState.data:null;if(!host)return;
+  if(['api','openrouter','local'].includes(composerConnection().billing_access)){host.hidden=true;return;}
   const lastLimited=state.chat?.at(-1)?.role==='assistant'&&/usage limit/i.test(state.chat.at(-1).text||'')&&state.chatMeta?.status==='error';
   if(o?.pending){
     host.hidden=false;host.innerHTML=`<span>${o.pending.status==='needs_review'?esc(o.pending.reason||'Review this chat before continuing.'):o.pending.reason?esc(o.pending.reason):'Will continue this chat at '+esc(glanceTime(o.pending.at))+'.'}</span><button type="button" class="text-button" data-limit-action="cancel_resume">${o.pending.status==='needs_review'?'Dismiss':'Cancel'}</button>`;return;
   }
   const show=o&&(o.near||o.blocked||lastLimited)&&(open||o.blocked||lastLimited);
   host.hidden=!show;if(!show)return;
-  const buttons=[...o.accounts.slice(0,2).map(a=>`<button type="button" class="secondary" data-limit-action="account" data-account="${esc(a.id)}">Send with ${esc(a.nickname)}</button>`),
-    o.backup_app?(o.backup_import&&state.chatMeta?.id?`<button type="button" class="secondary" data-continue-chat="${esc(state.chatMeta.id)}" data-continue-app="${esc(o.backup_app)}">Continue in ${esc(limitAppName(o.backup_app))} with the full conversation</button>`:`<button type="button" class="secondary" data-limit-action="app" data-app="${esc(o.backup_app)}">Continue in ${esc(limitAppName(o.backup_app))}</button>`):'',
+  const buttons=[...(state.chatMeta?o.accounts:[]).slice(0,2).map(a=>`<button type="button" class="secondary" data-limit-action="account" data-account="${esc(a.id)}">Send with ${esc(a.nickname)}</button>`),
+    o.backup_app&&!o.backup_paid?(o.backup_import&&state.chatMeta?.id?`<button type="button" class="secondary" data-continue-chat="${esc(state.chatMeta.id)}" data-continue-app="${esc(o.backup_app)}">Continue in ${esc(limitAppName(o.backup_app))} with the full conversation</button>`:`<button type="button" class="secondary" data-limit-action="app" data-app="${esc(o.backup_app)}">Continue in ${esc(limitAppName(o.backup_app))}</button>`):'',
+    canUsePaidFallback(o)&&$('#request').value.trim()?`<button type="button" class="secondary" data-limit-action="paid">Send in a new chat with ${esc(modelDisplay(o.api_fallback))} · Anthropic API</button>`:'',
     o.resets_at?`<button type="button" class="secondary" data-limit-action="resume">Continue at ${esc(glanceTime(o.resets_at))}</button>`:'',
     o.blocked?'':`<button type="button" class="text-button" data-limit-action="anyway">Send anyway</button>`].filter(Boolean);
   host.innerHTML=`<span>${esc(limitSummary(o))}</span><div class="inline-actions">${buttons.join('')||'<span class="small-note">Add another account or a backup app in Accounts &amp; backups.</span>'}</div>`;
@@ -265,11 +273,12 @@ function paintLimitChoices(open=false){
 // Returns true when the limit flow handled this send.
 async function limitGate(text){
   const key=limitScope(),o=limitState.key===key?limitState.data:null;if(!o||!(o.near||o.blocked)||limitState.bypass===key){limitState.bypass=false;return false;}
+  if(['api','openrouter','local'].includes(composerConnection().billing_access))return false;
   if(o.mode==='off')return false;
   if(o.mode==='auto'){
-    const account=o.accounts[0];
+    const account=state.chatMeta&&o.accounts[0];
     if(account){await api('/api/limit-action',{business:state.business,chat_id:state.chatMeta?.id||'',action:'account',account_id:account.id});if(key!==limitScope())return true;notice('Sending with '+account.nickname+'.');await loadLimitOptions();return key!==limitScope();}
-    if(o.backup_app){await limitContinue('app',text,{app:o.backup_app});return true;}
+    if(o.backup_app&&!o.backup_paid){await limitContinue('app',text,{app:o.backup_app});return true;}
     return false;
   }
   $('#request').value=text;paintLimitChoices(true);$('#limit-choices').scrollIntoView({block:'nearest'});return true;
@@ -290,6 +299,7 @@ document.addEventListener('click',event=>{
     if(action==='anyway'){limitState.bypass=key;$('#limit-choices').hidden=true;$('#send').click();return;}
     if(action==='account'){await api('/api/limit-action',{business:state.business,chat_id:state.chatMeta?.id||'',action:'account',account_id:b.dataset.account});if(key!==limitScope()||$('#request').value!==draft)return;limitState.bypass=key;$('#limit-choices').hidden=true;if(!draft.trim())$('#request').value=text;$('#send').click();return;}
     if(action==='app')return limitContinue('app',text,{app:b.dataset.app});
+    if(action==='paid'&&draft.trim()&&canUsePaidFallback(limitState.data))return submitRequest(draft,null,null,{action:'confirmed',model:limitState.data.api_fallback});
     if(action==='resume')return limitContinue('resume',text);
     if(action==='cancel_resume')return limitContinue('cancel_resume','');
   });
@@ -332,6 +342,8 @@ async function showAccounts(app=''){
   state.claudeAddNote=data.note||null;
   if(data.note){notice(data.note.message,!data.note.ok);if(app==='claude')state.claudeAddFailed=!data.note.ok;}
   const connected=Object.keys(state.data.connection.presets||{}),apps=(state.data.connection.choices||[]).filter(c=>connected.includes(c.id));
+  const paidModels=data.paid_fallback_available?await cachedApi('/api/model-catalog?kind=claude')
+    .then(c=>modelRoutes(c,'claude').filter(m=>m.credential==='anthropic')).catch(()=>[]):[];
   const option=(value,label,current)=>`<option value="${esc(value)}" ${value===current?'selected':''}>${esc(label)}</option>`;
   const modes=current=>option('ask','Ask me',current)+option('auto','Automatically',current)+option('off','Don’t switch',current);
   const day=t=>new Date(t*1000).toLocaleDateString([],{month:'short',day:'numeric',year:'numeric'});
@@ -357,6 +369,7 @@ async function showAccounts(app=''){
       <label>Chats<select data-policy="chats">${option('','Same as above',p.chats)}${modes(p.chats)}</select></label>
       <label>Goals<select data-policy="goals">${option('','Same as above',p.goals)}${modes(p.goals)}</select></label>
       <label>Other app to switch to<select data-policy="backup_app">${option('','None',p.backup_app)}${apps.map(c=>option(c.id,c.name,p.backup_app)).join('')}</select></label>
+      ${paidModels.length||p.api_fallback_model?`<label>Paid fallback for new Claude messages<select data-policy="api_fallback_model">${option('','Off',p.api_fallback_model)}${p.api_fallback_model&&!paidModels.some(m=>m.id===p.api_fallback_model)?option(p.api_fallback_model,'Unavailable · '+p.api_fallback_model,p.api_fallback_model):''}${paidModels.map(m=>option(m.id,m.name+' · Anthropic API',p.api_fallback_model)).join('')}</select></label><p class="small-note">Uses your saved Anthropic key in a new chat when Claude Code confirms your subscription is already blocked before sending. Follows your Chats setting above.</p>`:''}
       <label>Continue this chat when the limit resets<select data-policy="resume">${option('off','Off',p.resume)}${option('open','While AURA is open',p.resume)}${option('closed','Even when AURA is closed',p.resume)}</select></label>
       <p class="small-note">Switching to another app starts a new chat there, carrying where this chat stands and its latest exchanges. Scheduled tasks run inside each app and follow that app’s own behavior. You’re responsible for following each provider’s terms.</p>
     </section>
@@ -472,7 +485,12 @@ const effortPick=(efforts,fallback,preferred)=>effortChoices(efforts,fallback).i
 const modelDisplay=id=>id&&(catalogModels().find(m=>m.routes?.some(r=>r.model===id))?.name||state.chatModelOptions?.models?.find(m=>m.id===id)?.name||(state.chatMeta?.model===id?state.chatMeta.model_name:'')||(state.data?.connection?.model===id?state.data.connection.model_name:''))||id;
 const chosenModel=()=>catalogModels().find(m=>m.id===$('#model-choice').value);
 const selectedRoute=()=>chosenModel()?.routes.find(r=>r.agent===$('#agent-choice').value);
-const modelSource=model=>!model?'':model.access==='signin'?providerLabel(model.provider)+' sign-in':model.access==='api'?providerLabel(model.provider)+' API':model.access==='provider'?providerLabel(model.provider)+' connection':({openrouter:'OpenRouter',local:'Local model','google-app':'Google Antigravity'})[model.access]||'Configured in '+(model.routes.find(r=>r.agent===$('#agent-choice').value)?.app||'your AI app');
+const modelSource=model=>{const route=model?.routes?.find(r=>r.agent===$('#agent-choice').value);return model?.billing_label||(route?[route.billing_label,route.credential?'Saved key':''].filter(Boolean).join(' · '):'')||'';};
+const sameModelRoute=(model,choice)=>model.id===choice.model&&(model.credential||'')===(choice.credential||'');
+const modelRoutes=(catalog,kind)=>catalog.models.flatMap(m=>m.routes.filter(r=>r.agent===kind).map(r=>({...r,id:r.model,name:m.name,provider:m.provider,access:m.access,favorite_id:m.id})));
+const preferredRoute=(models,choice)=>models.find(m=>sameModelRoute(m,choice))||models.find(m=>m.current)||models.find(m=>m.access==='signin')||models.find(m=>!m.credential)||models[0];
+const modelOptionValue=m=>m.credential?'saved:'+m.favorite_id:m.id;
+const modelOption=m=>`<option value="${esc(modelOptionValue(m))}" data-model="${esc(m.id)}" data-model-key="${esc(m.credential||'')}" data-model-name="${esc(m.name)}">${esc([m.name,m.billing_label,m.credential?'Saved key':''].filter(Boolean).join(' · '))}</option>`;
 function connectionChoice() {
   const choice=state.data.connection.choices.find(c=>c.id===$('#agent-choice').value), route=selectedRoute();
   const native=nativeConnection(choice?.id), models=catalogModels();
@@ -507,14 +525,14 @@ async function loadAgentOptions(refresh=false) {
     state.catalog=catalog;state.data.model_picker??={};
     if(!state.data.model_picker.all)state.data.model_picker.all={...structuredClone(catalog.picker),providers:[...new Set(catalog.models.map(providerKey))]};
     const added=services.items.filter(r=>r.category==='models'&&r.status!=='Not added').length;
-    // Claude Code, Codex and Antigravity use your plan's sign-in; API keys matter for apps that use them (OMP, Pi, Hermes).
     $('#model-api-connections').hidden=state.data.apps?.[kind]?.api_keys===false;
     $('#model-api-connections').textContent='API keys'+(added?' · '+added+' added':'');
     $('#model-sign-in').hidden=!providerApp(kind);attempt(()=>paintPlanSignins($('#model-sign-in'),kind,catalog.models.filter(m=>m.routes.some(r=>r.agent===kind))));
     const preferred=$('#agent-choice').value,saved=state.data.connection;
-    const active=catalog.models.find(m=>m.routes.some(r=>r.agent===saved.selected&&r.model===saved.model));
+    const preset=saved.presets?.[preferred]||{};
+    const active=catalog.models.find(m=>m.routes.some(r=>r.agent===preferred&&r.model===preset.model&&(r.credential||'')===(preset.credential||'')));
     const defaultModel=catalog.models.find(m=>m.routes.some(r=>r.agent===preferred&&r.current));
-    const selected=catalog.models.find(m=>m.id===current)||active||defaultModel||(preferred==='configured'?null:catalog.models[0]);
+    const selected=catalog.models.find(m=>m.id===current)||active||defaultModel||catalog.models.find(m=>m.access==='signin')||(preferred==='configured'?null:catalog.models.find(m=>m.routes.some(r=>!r.credential))||catalog.models[0]);
     renderModelChoices(selected?.id||'');await selectModel();
   } catch(error) {modelFailure(error);}
   finally {state.catalogLoading=false;connectionChoice();}
@@ -1187,10 +1205,27 @@ function searchLibrary(items,query){
   return items.map(item=>({item,rank:score(item)})).filter(hit=>hit.rank).sort((a,b)=>b.rank-a.rank||a.item.title.localeCompare(b.item.title)).map(hit=>hit.item);
 }
 async function refreshLibrary(){
-  if(state.libraryRefreshing)return;state.libraryRefreshing=true;const button=state.view==='work'?$('#page-refresh'):null,workspace=state.data.workspace;
-  if(button){button.disabled=true;button.textContent='Refreshing…';if(state.view==='work')renderWork();}
-  try{const result=await api('/api/library?discover=1&details=1');if(state.data.workspace!==workspace)return;state.library=result.items;state.libraryNotes=result.notes;state.libraryRefreshed=workspace;quickMethods();if(state.view==='work')renderWork();}
-  finally{state.libraryRefreshing=false;if(button?.isConnected&&state.view==='work'){button.disabled=false;button.textContent='Refresh';renderWork();}}
+  if(state.libraryRefreshing)return;
+  const request={};state.libraryRefreshing=request;
+  const workspace=state.data.workspace, invalidation=state.freshReads, button=state.view==='work'?$('#page-refresh'):null;
+  if(button){button.disabled=true;button.textContent='Refreshing…';}
+  try{
+    const result=await api('/api/library?discover=1&details=1');
+    if(state.data.workspace!==workspace||state.libraryRefreshing!==request)return;
+    state.library=result.items;state.libraryNotes=result.notes;state.libraryRefreshed=workspace;
+    if(state.freshReads===invalidation){
+      state.freshReads?.delete('/api/library');
+      readResponses.set(readResponseKey('/api/library'),{at:performance.now(),promise:Promise.resolve(result.items)});
+    }
+    quickMethods();
+  }finally{
+    if(state.libraryRefreshing===request){
+      state.libraryRefreshing=null;
+      if($('#section-dialog').open&&state.view==='work'){
+        $('#page-refresh').disabled=false;$('#page-refresh').textContent='Refresh';renderWork();
+      }
+    }
+  }
 }
 /* A Library list line: the first sentence of the item's description, as written. The full description is on the item. */
 function plainSummary(text){
@@ -1276,7 +1311,11 @@ async function render() {
   }
   if(state.view==='sharing'){if(sharingOpening?.scope===sharingScope())await sharingOpening.promise;else if(sharing?.scope===sharingScope())renderSharing();else await openSharing();return;}
   if(state.view==='updates'){state.view='home';recordShellRoute(true);queueMicrotask(()=>attempt(openUpdates));}  // older links to the updates page
-  if(state.view==='work')state.library=await cachedApi('/api/library');
+  if(state.view==='work'&&!state.library.length){
+    const items=await cachedApi('/api/library');
+    if(!current())return;
+    if(!state.library.length)state.library=items;
+  }
   if(!current())return;
   if(state.view==='home') { $('#section-dialog').close();$('#view').innerHTML='';window.auraHQ?.sync();return; }
   $('#detail').close();
@@ -1294,11 +1333,15 @@ async function render() {
     view.innerHTML=`<div class="linked-locations">${state.fileLocations.map(l=>`<div class="linked-location"><button ${l.missing?'data-reconnect-location':'data-filelocation'}="${esc(l.id)}"><strong>${esc(l.name)}</strong><small>${l.missing?'Location missing · Reconnect':l.kind==='folder'?'Linked folder':'Linked file'}</small></button><button data-unlink-location="${esc(l.id)}" aria-label="Unlink ${esc(l.name)}">✕</button></div>`).join('')}</div>${state.missingAssets.length?`<details class="missing-files"><summary>${state.missingAssets.length} saved file${state.missingAssets.length===1?' has moved or is':'s have moved or are'} unavailable</summary>${state.missingAssets.map(f=>`<button class="row" data-reconnect-asset="${esc(f.ref)}">${esc(f.name)} · Reconnect →</button>`).join('')}</details>`:''}<div class="files-toolbar"><input class="search" id="file-search" type="search" aria-label="Search saved files" placeholder="Find a file…" value="${esc(state.fileQuery||'')}"><label class="sr-only" for="file-project-filter">Project</label><select id="file-project-filter"><option value="">All projects</option>${(state.fileProjects||[]).map(p=>`<option value="${esc(p.id)}" ${state.fileProject===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select><span class="files-actions"><button type="button" class="secondary" id="workspace-file-add">Add files</button><button type="button" class="text-button" id="workspace-file-contents">Search file contents</button><input type="file" id="workspace-file-picker" multiple hidden><button type="button" class="text-button" data-add-location>Link existing file or folder</button><button type="button" class="text-button" data-create-collection="${esc(state.fileProject||'')}">New collection</button></span></div>${fileTypeFilters('full')}<button id="file-all-locations" class="text-button" hidden>All locations</button><div id="workspace-file-receipt" role="status"></div><div id="file-list" class="file-grid bounded-list" tabindex="0" aria-label="Saved files"></div>`;
     renderFiles();wireFileSave(view);
   } else if(state.view==='work') {
-    if(!state.library.length){const library=await cachedApi('/api/library');if(!current())return;state.library=library;}
     view.innerHTML=`<input class="search" id="work-search" value="${esc(libraryQueryText)}" type="search" aria-label="Search the Library" placeholder="Search the Library…"><div id="library-topics" class="filters" role="group" aria-label="Topics"></div><div class="library-toolbar"><div class="page-tabs" role="group" aria-label="Library section"><button type="button" data-library-tab="methods">Playbooks &amp; workflows</button><button type="button" data-library-tab="apps">From your AI apps</button></div><span class="library-show filters" role="group" aria-label="Show"><button type="button" data-library-show="favorites">★ Favorites</button><button type="button" data-library-show="recent">Recent</button></span><label hidden>Topic <select id="library-topic"><option value="">All topics</option></select></label></div><div id="library-app-actions" class="inline-actions" hidden><button type="button" class="text-button" id="library-connections">Add connection</button><button type="button" class="text-button" data-library-agents>See agents →</button></div><p id="library-note" class="small-note"></p><section id="library-suggested" class="library-suggested" hidden></section><div class="section-head"><h3 id="work-category-title" tabindex="-1">Library items</h3><button id="work-all-topics" class="text-button" hidden>All topics</button></div><div id="work-list"></div>`;
     renderWork();
     $('#library-connections').hidden=!['all','Tool'].includes(workFilter);
     if(state.libraryRefreshed!==state.data.workspace)attempt(refreshLibrary);
+    else if(!state.libraryRefreshing)attempt(async()=>{
+      const displayed=state.library, items=await cachedApi('/api/library');
+      if(!current()||state.libraryRefreshing||state.library!==displayed||items===displayed)return;
+      state.library=items;renderWork();
+    });
   } else if(state.view==='assistants') {
     await window.auraWork?.renderAssistants(view);
     if(current()&&view.isConnected)view.insertAdjacentHTML('afterbegin',`<div class="filters library-tabs" role="group" aria-label="Library"><button data-library-kind="all">All</button>${Object.entries(libraryKinds).map(([kind,label])=>`<button data-library-kind="${kind}">${label}</button>`).join('')}<button class="active" aria-pressed="true" data-view="assistants">Agents</button></div>`);
@@ -1594,13 +1637,17 @@ async function scheduleOperation(payload) {
 }
 async function startScheduleChat(chat){
   const model=chat.model||state.data.connection.presets?.[chat.kind]?.model||'';
-  await newShellChat();state.newChatConnection={kind:chat.kind,model,effort:chat.model?chat.effort:state.data.connection.presets?.[chat.kind]?.effort||''};
+  const preset=state.data.connection.presets?.[chat.kind]||{};
+  await newShellChat();state.newChatConnection={kind:chat.kind,model,effort:chat.model?chat.effort:preset.effort||'',
+    credential:chat.credential??(model===preset.model?preset.credential||'':''),
+    billing_label:chat.billing_label??(model===preset.model?preset.billing_label||'':'')};
   chatControls();renderComposerConnection();await submitRequest(chat.text);
   if(state.chatMeta?.id&&chat.title)await api('/api/chats/rename',{business:state.business,id:state.chatMeta.id,title:chat.title}).then(()=>refresh(true)).catch(()=>{});
 }
 async function createSchedule(chosen) {
   const draft=state.scheduleDraft;chosen.when=scheduleWhen(chosen);delete chosen.every;delete chosen.day;delete chosen.time;
-  chosen.model_name=$('#schedule-model')?.selectedOptions[0]?.textContent||'';  // the app's own name for the model, kept with the task
+  const option=$('#schedule-model').selectedOptions[0];
+  chosen.model=option.dataset.model;chosen.model_name=option.dataset.modelName;chosen.credential=option.dataset.modelKey||'';
   await scheduleOperation({...chosen,action:'create'});
   if(draft?.collection_id&&state.scheduleDraft===draft&&state.scheduleJob?.action==='create')draft.operationId=state.scheduleJob.id;
 }
@@ -1661,7 +1708,7 @@ function schedulePermissionField(app,mode='',current='') {
 }
 function scheduleForm() {
   const current=state.data.connection,apps=current.choices.filter(c=>c.available&&nativeConnection(c.id));
-  const draft=state.scheduleDraft??={name:'',description:'',when:'',app:'',model:current.model||'',effort:current.effort||''};
+  const draft=state.scheduleDraft??={name:'',description:'',when:'',app:'',model:'',effort:''};
   if(!apps.some(c=>c.id===draft.app))draft.app=apps.find(c=>c.id===current.selected)?.id||apps[0]?.id||'';
   return `<details id="schedule-add" class="schedule-add" ${state.scheduleAdding?'open':''}><summary class="secondary compact add-button">Add scheduled task</summary><form class="form-grid" id="schedule-form">${draft.collection_id?`<input type="hidden" name="collection_id" value="${esc(draft.collection_id)}"><p class="small-note">Save results to ${esc(draft.collection_name)}</p>`:''}<div class="schedule-basics"><label>Task name<input name="name" required maxlength="200" value="${esc(draft.name)}" placeholder="Weekly competitor check"></label></div>${scheduleWhenFields(draft)}<label>What should it do?<textarea name="description" required rows="2" maxlength="20000" placeholder="Check competitor pricing and summarize meaningful changes.">${esc(draft.description)}</textarea></label><label>Business goal<select name="goal_id"><option value="">No business goal</option>${workspaceGoalRecords().map(g=>`<option value="${esc(g.ref)}" ${g.ref===draft.goal_id?'selected':''}>${esc(g.title)}</option>`).join('')}</select></label><label>Assistant<select name="assistant_id" id="schedule-assistant"><option value="">Unassigned</option>${(state.assistantProfiles||[]).map(p=>`<option value="${esc(p.id)}" ${p.id===draft.assistant_id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>${!apps.length?'<p>Connect an AI app to run this task. <button type="button" class="text-button" data-action="connect">Connect AI</button></p>':''}<div class="schedule-run-with" ${apps.length?'':'hidden'}><label>AI app<select name="app" id="schedule-app" required>${apps.map(c=>`<option value="${esc(c.id)}" ${c.id===draft.app?'selected':''}>${esc(c.name)}</option>`).join('')||'<option value="">Connect an AI app first</option>'}</select></label><label>Model<select name="model" id="schedule-model" required disabled><option>Finding models…</option></select></label><label id="schedule-effort-label" hidden>Effort<select name="effort" id="schedule-effort"></select></label></div><div id="schedule-permissions">${schedulePermissionField(draft.app,draft.permission)}</div><p id="schedule-create-status" class="small-note" role="status"></p><div class="inline-actions"><button class="primary" id="create-schedule" data-busy="Setting up the task…" disabled ${apps.length?'':'hidden'}>Create task →</button><button type="button" class="text-button" id="schedule-retry-models" hidden>Try again</button></div></form></details>`;
 }
@@ -1670,14 +1717,15 @@ async function loadScheduleModels(refresh=false) {
   const select=$('#schedule-model'),draft=state.scheduleDraft;if(select.dataset.loading===app)return;select.dataset.loading=app;const request=state.scheduleModelRequest=(state.scheduleModelRequest||0)+1;
   $('#create-schedule').disabled=true;$('#create-schedule').textContent=scheduleCreateLabel(app);select.disabled=true;select.innerHTML='<option value="">Finding models…</option>';$('#schedule-effort-label').hidden=true;$('#schedule-retry-models').hidden=true;$('#schedule-create-status').textContent='';
   try {
-    const options=await api('/api/agent-options?kind='+encodeURIComponent(app)+(refresh?'&refresh=1':''));
+    const catalog=await api('/api/model-catalog?kind='+encodeURIComponent(app)+(refresh?'&refresh=1':''));
     if(request!==state.scheduleModelRequest||!select.isConnected)return;
-    state.scheduleModels=options.models;$('#schedule-add').dataset.loaded=app;
-    if(!options.models.length)throw Error('No models found. Check this app’s connection or choose another app.');
-    select.innerHTML=options.models.map(m=>`<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
-    // Otherwise the model you already use with this app, not simply the first (often the costliest) in its list.
-    const preset=state.data.connection.presets?.[app]||{},preferred=draft.model||(app===state.data.connection.selected?state.data.connection.model:preset.model||options.model||'');
-    select.value=options.models.some(m=>m.id===preferred)?preferred:options.models.some(m=>m.id==='default')?'default':options.models[0].id;draft.model=select.value;select.disabled=false;
+    const onComputer=state.data.connection.schedules_on_computer?.includes(app);
+    const models=modelRoutes(catalog,app).filter(m=>onComputer||!m.credential);
+    state.scheduleModels=models;$('#schedule-add').dataset.loaded=app;
+    if(!models.length)throw Error('No models found. Check this app’s connection or choose another app.');
+    select.innerHTML=models.map(modelOption).join('');
+    const preset=state.data.connection.presets?.[app]||{},selected=preferredRoute(models,draft.model?draft:preset);
+    select.value=modelOptionValue(selected);select.disabled=false;
     await loadScheduleEfforts();
   } catch(error) {
     if(request!==state.scheduleModelRequest||!select.isConnected)return;
@@ -1685,20 +1733,21 @@ async function loadScheduleModels(refresh=false) {
   } finally {if(request===state.scheduleModelRequest)delete select.dataset.loading;}
 }
 async function loadScheduleEfforts() {
-  const app=$('#schedule-app').value,model=$('#schedule-model').value,select=$('#schedule-effort'),draft=state.scheduleDraft;
-  const chosen=state.scheduleModels?.find(m=>m.id===model);if(!chosen)return;
+  const app=$('#schedule-app').value,choice=$('#schedule-model').value,select=$('#schedule-effort'),draft=state.scheduleDraft;
+  const chosen=state.scheduleModels?.find(m=>modelOptionValue(m)===choice);if(!chosen)return;
+  const model=chosen.id;draft.model=model;draft.credential=chosen.credential||'';
   $('#create-schedule').disabled=true;select.disabled=true;
   try {
     if(chosen.discover_efforts&&!chosen.efforts_loaded){Object.assign(chosen,await api('/api/agent-efforts?kind='+encodeURIComponent(app)+'&model='+encodeURIComponent(model)));chosen.efforts_loaded=true;}
-    if(!select.isConnected||app!==$('#schedule-app').value||model!==$('#schedule-model').value)return;
+    if(!select.isConnected||app!==$('#schedule-app').value||choice!==$('#schedule-model').value)return;
     const efforts=chosen.efforts||[];
     select.innerHTML=effortChoices(efforts,chosen.default_effort).map(e=>`<option value="${esc(e)}">${esc(effortLabel(e))}</option>`).join('')||'<option value="">App default</option>';
     const preset=state.data.connection.presets?.[app]||{};
-    const preferred=draft.effort||(app===state.data.connection.selected&&model===state.data.connection.model?state.data.connection.effort:model===preset.model?preset.effort||'':'');
+    const preferred=draft.effort||(sameModelRoute(chosen,preset)?preset.effort||'':'');
     select.value=effortPick(efforts,chosen.default_effort,preferred);draft.effort=select.value;
     $('#schedule-effort-label').hidden=!efforts.length;select.disabled=false;
     $('#schedule-create-status').textContent=scheduleListNote(app);$('#create-schedule').textContent=scheduleCreateLabel(app);renderScheduleOperation();
-  } catch(error) {if(select.isConnected&&app===$('#schedule-app').value&&model===$('#schedule-model').value){$('#schedule-create-status').textContent=simpleSetupError(humanError(error));$('#schedule-retry-models').hidden=false;}}
+  } catch(error) {if(select.isConnected&&app===$('#schedule-app').value&&choice===$('#schedule-model').value){$('#schedule-create-status').textContent=simpleSetupError(humanError(error));$('#schedule-retry-models').hidden=false;}}
 }
 function scheduleFilters(scope) {return `<div class="schedule-controls"><div class="filters compact-filters" aria-label="Scheduled task frequency">${scheduleKinds.map(([kind,name])=>`<button type="button" data-schedulefilter="${kind}" aria-pressed="${(state.scheduleFilter||'all')===kind}" class="${(state.scheduleFilter||'all')===kind?'active':''}">${name}</button>`).join('')}</div><label class="show-paused"><input type="checkbox" data-show-paused ${state.showPaused?'checked':''}>Show paused</label></div>`;}
 function orderedSchedules(items,query='',filter='all') {
@@ -1710,8 +1759,9 @@ function orderedSchedules(items,query='',filter='all') {
 }
 function scheduleRow(task,preview=false) {
   const info=scheduleInfo(task),[health,healthLabel]=scheduleHealth(task,info),next=info.paused?'Paused':info.next?'Next · '+new Date(info.next).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Next run not reported';
-  return `<button class="row schedule-row" data-health="${health}" ${preview?'data-example-task':'data-schedule'}="${esc(task.id)}"><span class="row-text"><span class="schedule-name"><span class="row-title">${esc(task.name)}</span><span class="source-chip schedule-health ${health==='attention'?'challenged':health==='ok'?'':'unverified'}">${esc(healthLabel)}</span><span class="schedule-timing"><span class="frequency-label">${esc(info.label)}</span><span>${esc(info.summary)}</span></span></span><span class="schedule-meta"><span>${esc(task.app)} · ${esc(task.model_name||(task.model?modelDisplay(task.model):'App default'))}${task.effort?' · '+esc(human(task.effort)):''}${!info.paused&&task.status&&!['active','enabled','scheduled'].includes(String(task.status).toLowerCase())?' · '+esc(human(task.status)):''}</span><span class="schedule-next">${esc(next)}</span>${taskLastRun(task)?`<span>${esc(taskLastRun(task))}${task.has_result?' · Result saved':''}</span>`:''}</span></span><span class="arrow">→</span></button>`;
+  return `<button class="row schedule-row" data-health="${health}" ${preview?'data-example-task':'data-schedule'}="${esc(task.id)}"><span class="row-text"><span class="schedule-name"><span class="row-title">${esc(task.name)}</span><span class="source-chip schedule-health ${health==='attention'?'challenged':health==='ok'?'':'unverified'}">${esc(healthLabel)}</span><span class="schedule-timing"><span class="frequency-label">${esc(info.label)}</span><span>${esc(info.summary)}</span></span></span><span class="schedule-meta"><span>${esc(taskModelLabel(task))}${!info.paused&&task.status&&!['active','enabled','scheduled'].includes(String(task.status).toLowerCase())?' · '+esc(human(task.status)):''}</span><span class="schedule-next">${esc(next)}</span>${taskLastRun(task)?`<span>${esc(taskLastRun(task))}${task.has_result?' · Result saved':''}</span>`:''}</span></span><span class="arrow">→</span></button>`;
 }
+const taskModelLabel=task=>[task.app,task.model_name||(task.model?modelDisplay(task.model):'App default'),task.billing_label,task.effort&&human(task.effort)].filter(Boolean).join(' · ');
 function scheduleMarkup(items,query,filter,limit=Infinity,preview=false) {
   const visible=items.filter(t=>(preview?state.exampleShowPaused:state.showPaused)||!scheduleInfo(t).paused),ordered=orderedSchedules(visible,query,filter);
   if(!ordered.length)return items.length?'<p class="small-note">'+(query||filter!=='all'||(preview?state.exampleShowPaused:state.showPaused)?'No matching scheduled tasks.':'No active scheduled tasks.')+'</p>':empty('No scheduled tasks yet','Scheduled tasks repeat useful work for you, like a weekly check on your local search results or a monthly report.','Help me set up one useful scheduled task for this business. Suggest a few options based on our goals, then create the one I choose.','Suggest a scheduled task');
@@ -1762,7 +1812,7 @@ function taskSummary(task) {
   const next=info.paused?'Paused':info.next?'Next run · '+new Date(info.next).toLocaleString():'Next run time not reported';
   const reason=task.last_error&&/error|fail|block|interrupt|attention|review/i.test(task.last_status||'')?task.last_error:'';
   const [health,healthLabel]=scheduleHealth(task,info);
-  return `<div class="task-outcome"><p><span class="source-chip schedule-health ${health==='attention'?'challenged':health==='ok'?'':'unverified'}">${esc(healthLabel)}</span></p><strong>${esc(taskLastRun(task)||'No previous run reported')}</strong>${reason?`<p class="small-note">${esc(reason)}</p>`:''}<p>${esc(next)}</p><div data-task-collection></div><div data-task-history></div></div><div class="task-summary"><span>${esc(task.app)} · ${esc(task.model_name||(task.model?modelDisplay(task.model):'App default'))}${task.effort?' · '+esc(human(task.effort)):''}</span><span>${esc(info.label)} · ${esc(info.summary)}</span></div><p class="task-description">${esc(task.description||'Task instructions aren’t reported by this app.')}</p>`;
+  return `<div class="task-outcome"><p><span class="source-chip schedule-health ${health==='attention'?'challenged':health==='ok'?'':'unverified'}">${esc(healthLabel)}</span></p><strong>${esc(taskLastRun(task)||'No previous run reported')}</strong>${reason?`<p class="small-note">${esc(reason)}</p>`:''}<p>${esc(next)}</p><div data-task-collection></div><div data-task-history></div></div><div class="task-summary"><span>${esc(taskModelLabel(task))}</span><span>${esc(info.label)} · ${esc(info.summary)}</span></div><p class="task-description">${esc(task.description||'Task instructions aren’t reported by this app.')}</p>`;
 }
 /* How a scheduled task is doing, in plain words: the first thing to know about repeating work. */
 function scheduleHealth(task,info){
@@ -1977,13 +2027,16 @@ async function scheduleDetails(id) {
 
 async function taskModels(app) {
   const select=$('#task-model');if(!select)return;
-  const current=app===state.editingTask.owner?select.value:'';select.disabled=true;$('#task-model-note').textContent='Finding models…';
+  const task=state.editingTask,current=app===task.owner?select.value:'';select.disabled=true;$('#task-model-note').textContent='Finding models…';
   try {
-    const options=await api('/api/agent-options?kind='+encodeURIComponent(app));
+    const catalog=await api('/api/model-catalog?kind='+encodeURIComponent(app));
     if(!select.isConnected||$('#task-edit-form select[name=app]').value!==app)return;
     const retained=select.querySelector('option:checked')?.outerHTML||'';
-    select.innerHTML='<option value="">App default</option>'+(current&&!options.models.some(m=>m.id===current)?retained:'')+options.models.map(m=>`<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
-    select.value=[...select.options].some(o=>o.value===current)?current:'';
+    const canUseKey=task.scheduler==='computer'&&app===task.owner;
+    const models=modelRoutes(catalog,app).filter(m=>canUseKey||!m.credential);
+    const selected=app===task.owner&&models.find(m=>sameModelRoute(m,{model:current,credential:task.credential}));
+    select.innerHTML=(task.scheduler==='computer'?'':'<option value="">App default</option>')+(current&&!selected?retained:'')+models.map(modelOption).join('');
+    select.value=selected?modelOptionValue(selected):current;
     $('#task-model-note').textContent='';
   }catch{if(select.isConnected)$('#task-model-note').textContent='Couldn’t load other models. The current setting is unchanged.';}
   finally{if(select.isConnected&&$('#task-edit-form select[name=app]').value===app)select.disabled=false;}
@@ -2336,7 +2389,7 @@ async function showApiConnections(origin=state.apiReturn) {
   const services=result.items.filter(r=>origin!=='models'||r.category==='models');
   const saved=services.filter(r=>r.status!=='Not added');
   const viraltrac=origin!=='models'&&state.business?await api('/api/viraltrac?business='+encodeURIComponent(state.business)):null;
-  details(origin==='models'?'LLM connections':'API connections',`${origin==='models'?'<button class="text-button" id="back-to-models">← Back to models</button>':''}<p>${origin==='models'?'Add a provider key, then return to your models.':'Add services your AI can use for research, writing, images, video, or audio. Provider usage may be billed separately.'}</p>
+  details('API keys',`${origin==='models'?'<button class="text-button" id="back-to-models">← Back to models</button>':''}<p>${origin==='models'?'Save a key here, then choose its route in Models.':'Save model and tool keys here. Choose a model’s billing route in AI apps → Models.'}</p>
     ${viraltrac?`<div class="card"><h3>ViralTrac</h3><p>AURA business: <strong>${esc(state.data.businesses.find(b=>b.id===state.business)?.name||state.business)}</strong></p><p>${viraltrac.name?esc(viraltrac.name)+' · '+esc(viraltrac.status):'Connect marketing evidence to this business.'}</p>${viraltrac.message?`<p role="status">${esc(viraltrac.message)}</p>`:''}<button type="button" id="viraltrac-pair">${viraltrac.status==='not_linked'?'Connect ViralTrac':'Reconnect'}</button> <button type="button" id="viraltrac-check" class="secondary">Check connection</button>${viraltrac.status!=='not_linked'?' <button type="button" id="viraltrac-disconnect" class="text-button">Disconnect on this computer</button> <button type="button" id="viraltrac-unlink" class="text-button">Unlink business</button>':''}${viraltrac.status!=='not_linked'?'<p><button type="button" id="viraltrac-report" class="secondary">Marketing summary</button></p>':''}${viraltrac.reports?.length?`<details><summary>Saved reports</summary>${viraltrac.reports.map(r=>`<p><button type="button" class="text-button" data-viraltrac-refresh="${esc(r.id)}">Refresh ${esc(r.period.start_date)} – ${esc(r.period.end_date)}</button><small> · checked ${esc(stamp(r.retrieved_at))}</small></p>`).join('')}</details>`:''}<p id="viraltrac-status" class="small-note" role="status">Credentials stay on this computer. Saved findings stay in your workspace.</p></div>`:''}
     ${saved.length?`<div class="card">${saved.map(r=>`<div class="row"><span class="row-text"><span class="row-title">${esc(r.name)}</span><span class="row-meta">${esc(r.status)} · Not verified</span></span>${r.saved?`<button class="text-button" data-remove-api="${esc(r.id)}">Remove</button>`:''}</div>`).join('')}</div>`:''}
     ${result.storage_note?`<p class="small-note" role="status">${esc(result.storage_note)}</p><button type="button" id="session-keys-only" class="secondary">Continue without saved keys</button>`:''}<form id="api-key-form" class="form-grid" autocomplete="off"><label>Service<select id="api-provider" name="provider" required><option value="">Choose a service</option>${services.filter(r=>!r.id.startsWith('custom-')).map(r=>`<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('')}<option value="other">${origin==='models'?'Other LLM provider':'Other service'}</option></select></label><input type="hidden" name="category" value="${origin==='models'?'models':'tools'}">
@@ -3272,12 +3325,16 @@ function showMessages(latest=false) {
   renderChatRecovery();
   window.auraHQ?.sync();
 }
-async function submitRequest(text, scheduleId=null, organizationId=state.pendingOrganizationId||null) {
+async function submitRequest(text, scheduleId=null, organizationId=state.pendingOrganizationId||null,apiFallback=null) {
   if(!state.business||!state.hydrated||state.navigating||state.organizationWorking||state.starting||state.goalSetting||state.stopping||state.settling||state.needsCheck||state.connectionInterrupted)return;
   if(state.chatMeta?.workspace&&!sameWorkspace(state.chatMeta.workspace,state.data?.workspace)){chatControls();$('#chat-location-note')?.scrollIntoView({block:'nearest'});return;}
   if(state.busy){await stopRequest();return;}
   if(!text.trim()){if(!state.data.connection.connected&&state.data.connection.mode!=='copy'){openConnection(true,'connect');return;}$('#request').focus();return;}  // Connect AI always connects
-  if(!scheduleId&&!organizationId&&await limitGate(text))return;
+  if(!scheduleId&&!organizationId&&!apiFallback){
+    if(await limitGate(text))return;
+    const options=limitState.key===limitScope()?limitState.data:null;
+    if(options?.mode==='auto'&&canUsePaidFallback(options)&&!(state.chatMeta&&options.accounts.length)&&(!options.backup_app||options.backup_paid))apiFallback={action:'auto',model:options.api_fallback};
+  }
   const connection=composerConnection();
   if(!state.data.connection.connected&&state.data.connection.mode!=='copy'){$('#request').value=text;openConnection(true,'connect');return;}  // straight to connecting, not the welcome again
   if(nativeConnection(connection.kind)&&!connection.model){openConnection(true);return;}
@@ -3289,11 +3346,13 @@ async function submitRequest(text, scheduleId=null, organizationId=state.pending
   const sentReferences=[...(state.contextReferences||[])],sentGoal=state.chatMeta?.goal_id||state.draftGoalId||'',sentPermission=!state.chatMeta&&state.newChatPermission?.kind===connection.kind?{...state.newChatPermission}:null;
   const focus=chatScope(),navigation=state.navigationTicket,chatId=state.chatMeta?.id||'',files=[...(state.selectedFiles||[])],submitTicket=state.submitTicket=(state.submitTicket||0)+1;state.starting=true;chatControls();
   try {
-    const job=await api('/api/chat',{business:state.business,chat_id:chatId,connection,text,history:nativeConnection(connection.kind)?[]:state.chat,files,references:sentReferences,goal_id:sentGoal,schedule_id:scheduleId,organization_id:organizationId,assistant_id:state.newAssistantId||null,project:state.newChatProject||'',...(sentPermission?{permission_mode:sentPermission.mode}:{})});
+    const job=await api('/api/chat',{business:state.business,chat_id:chatId,connection,text,history:nativeConnection(connection.kind)?[]:state.chat,files,references:sentReferences,goal_id:sentGoal,schedule_id:scheduleId,organization_id:organizationId,assistant_id:state.newAssistantId||null,project:state.newChatProject||'',...(apiFallback?{api_fallback:apiFallback}:{}),...(sentPermission?{permission_mode:sentPermission.mode}:{})});
     if(focus!==chatScope()||navigation!==state.navigationTicket)return;
     state.pendingOrganizationId=null;if(JSON.stringify(state.selectedFiles||[])===JSON.stringify(files))state.selectedFiles=[];if(JSON.stringify(state.contextReferences||[])===JSON.stringify(sentReferences))state.contextReferences=[];
     const currentGoal=state.chatMeta?state.chatMeta.goal_id:state.draftGoalId;
-    state.chatMeta={project:state.newChatProject||'',...(state.chatMeta||{}),...(sentPermission?{permission_mode:sentPermission.mode}:{}),goal_id:currentGoal===sentGoal?sentGoal:currentGoal||'',id:job.chat_id,business_id:state.business,workspace:state.data.workspace,agent:connection.kind,model:connection.model,effort:connection.effort,status:'working',assistant_id:state.chatMeta?.assistant_id||state.newAssistantId,assistant_name:state.chatMeta?.assistant_name||state.newAssistantName};
+    const running=job.connection?.kind?job.connection:connection;
+    if(apiFallback&&job.chat_id!==chatId){state.chat=[];state.chatMeta=null;}
+    state.chatMeta={project:state.newChatProject||'',...(state.chatMeta||{}),...(sentPermission?{permission_mode:sentPermission.mode}:{}),goal_id:currentGoal===sentGoal?sentGoal:currentGoal||'',id:job.chat_id,business_id:state.business,workspace:state.data.workspace,agent:running.kind,model:running.model,effort:running.effort,connection:running,status:'working',assistant_id:state.chatMeta?.assistant_id||state.newAssistantId,assistant_name:state.chatMeta?.assistant_name||state.newAssistantName};
     state.chat.push({role:'user',text,at:new Date().toISOString(),files,references:job.references||sentReferences,goal_id:sentGoal,request_id:job.id});if($('#request').value===text)$('#request').value='';rememberChatDraft();notice('');showMessages(true);recordShellRoute();renderShell();
     state.starting=false;await pollJob(job);
   } finally {if(submitTicket===state.submitTicket){state.starting=false;chatControls();}}
@@ -3614,14 +3673,14 @@ document.addEventListener('submit',event=>{
     }
     if(form.getAttribute('id')==='api-key-form'){
       submit.disabled=true;
-      try{await api('/api/connections/save',Object.fromEntries(data));state.catalog=null;state.apiChanged=true;await showApiConnections();$('#api-save-status').textContent=state.apiReturn==='models'?'Key saved. Return to models.':'Key saved. Your next agent request can use it. Account access has not been verified.';}
+      try{await api('/api/connections/save',Object.fromEntries(data));state.catalog=null;state.apiChanged=true;await showApiConnections();$('#api-save-status').textContent='Key saved. Model keys can be selected in Models.';}
       finally{const field=$('#api-secret');if(field)field.value='';submit.disabled=false;}
       return;
     }
     if(form.getAttribute('id')==='support-form'){await sendSupport(form);return;}
     if(form.getAttribute('id')==='usage-settings-form'){await api('/api/usage/settings',{business:state.business,alerts:$('#usage-alerts').checked,budget_usd:$('#usage-budget').value});$('#usage-settings-status').textContent='Saved';$('#usage-alert-summary').textContent=usageBudgetSummary({alerts:$('#usage-alerts').checked,budget_usd:$('#usage-budget').value?Number($('#usage-budget').value):null});state.data.usage_alerts=$('#usage-alerts').checked;checkUsageAlerts();return;}
 
-    if(form.getAttribute('id')==='connect-form') { $('#connect-agent').disabled=true; try { await pickerSave;const route=selectedRoute(),kind=route?.agent||$('#agent-choice').value;await api('/api/connect',{kind,model:route?.model||'',effort:$('#effort-choice').value,workspace_write:true});if(kind!==state.data.connection.selected&&state.business){await api('/api/chats/new',{business:state.business});state.chat=[];state.chatMeta=null;showMessages();} const tour=state.tour||!state.data.onboarding.seen;state.connectionChecks=null;state.welcome=null;await refresh();await checkConnections(false);if(tour)finishSetup();else if(state.connectionChecks?.ready)$('#connect-dialog').close();else finishSetup();notice(''); } catch(error){state.modelError=simpleSetupError(humanError(error));} finally {connectionChoice();} return; }
+    if(form.getAttribute('id')==='connect-form') { $('#connect-agent').disabled=true; try { await pickerSave;const route=selectedRoute(),kind=route?.agent||$('#agent-choice').value;await api('/api/connect',{kind,model:route?.model||'',credential:route?.credential||'',effort:$('#effort-choice').value,workspace_write:true});if(kind!==state.data.connection.selected&&state.business){await api('/api/chats/new',{business:state.business});state.chat=[];state.chatMeta=null;showMessages();} const tour=state.tour||!state.data.onboarding.seen;state.connectionChecks=null;state.welcome=null;await refresh();await checkConnections(false);if(tour)finishSetup();else if(state.connectionChecks?.ready)$('#connect-dialog').close();else finishSetup();notice(''); } catch(error){state.modelError=simpleSetupError(humanError(error));} finally {connectionChoice();} return; }
     if(form.getAttribute('id')==='chat-form') { await submitRequest($('#request').value); return; }
     if(submit)submit.disabled=true;
     try {
@@ -3632,8 +3691,11 @@ document.addEventListener('submit',event=>{
         if(data.get('permission'))changes.permission=data.get('permission');
         for(const key of ['name','description','schedule','model']){
           const original=key==='schedule'?(task.schedule_raw||task.schedule):key==='model'?(task.provider&&task.model?task.provider+':'+task.model:task.model):task[key];
-          if(data.has(key)&&(moving||data.get(key)!==(original||'')))changes[key]=data.get(key);
+          const value=key==='model'?($('#task-model')?.selectedOptions[0]?.dataset.model??data.get(key)):data.get(key);
+          if(data.has(key)&&(moving||value!==(original||'')))changes[key]=value;
         }
+        const credential=$('#task-model')?.selectedOptions[0]?.dataset.modelKey;
+        if(!moving&&task.scheduler==='computer'&&credential!==undefined&&(credential!==(task.credential||'')||'model' in changes))changes.credential=credential;
         await scheduleOperation(changes);
       }
       if(form.getAttribute('id')==='setup-form') { const result=await api('/api/setup',{name:data.get('name')});state.drafts??={};state.drafts[state.business]=$('#request').value;$('#request').value=state.drafts[result.business_id]||'';state.business=result.business_id; state.view='home'; state.chat=[];state.chatMeta=null;state.newAssistantId=null;state.newAssistantName='';state.hydrated=false; state.setupStep='welcome';state.connectionChecks=null;state.welcome=null;showMessages();$('#detail').close(); notice('Ready. What would you like to do?'); await refresh(); }
@@ -3665,7 +3727,7 @@ document.addEventListener('change',event=>{
   if(field.closest('#schedule-form'))attempt(async()=>{
     state.scheduleDraft[field.name]=field.value;
     if(field.id==='schedule-every'){delete state.scheduleDraft.day;$('#schedule-form .schedule-when').outerHTML=scheduleWhenFields(state.scheduleDraft);}
-    if(field.id==='schedule-app'){state.scheduleModels=null;state.scheduleDraft.model='';state.scheduleDraft.effort='';state.scheduleDraft.permission='';$('#schedule-permissions').innerHTML=schedulePermissionField(field.value);await loadScheduleModels();}
+    if(field.id==='schedule-app'){state.scheduleModels=null;state.scheduleDraft.model='';state.scheduleDraft.credential='';state.scheduleDraft.effort='';state.scheduleDraft.permission='';$('#schedule-permissions').innerHTML=schedulePermissionField(field.value);await loadScheduleModels();}
     if(field.id==='schedule-model')await loadScheduleEfforts();
   });
 });
@@ -3673,7 +3735,7 @@ document.addEventListener('change',event=>{
 document.addEventListener('paste',event=>{const box=event.target;if(box?.id!=='request'||!box.maxLength||box.maxLength<0)return;
   const incoming=(event.clipboardData?.getData('text')||'').length,kept=box.value.length-(box.selectionEnd-box.selectionStart);
   if(kept+incoming>box.maxLength)notice('That is longer than one message can hold, so the end was left out. Attach it as a file instead, or send it in parts.',true);});
-document.addEventListener('input',event=>{if(event.target.closest('#schedule-form'))state.scheduleDraft[event.target.name]=event.target.value;});
+document.addEventListener('input',event=>{if(event.target.closest('#schedule-form')&&event.target.id!=='schedule-model')state.scheduleDraft[event.target.name]=event.target.value;});
 document.addEventListener('change',event=>{if(['task-cadence','task-day','task-time','task-every','task-unit','task-custom'].includes(event.target.id))updateTaskTiming();if(event.target.id==='api-provider')apiProviderHelp();if(event.target.name==='app'&&event.target.closest('#task-edit-form')){taskModels(event.target.value).catch(()=>{});const moved=event.target.value!==state.editingTask.owner;$('#task-edit-form button[type=submit],#task-edit-form .primary').textContent=moved?'Ask AI to move':state.editingTask.editable?'Save changes':'Ask AI to adjust';$('#task-edit-note').textContent=moved?'Your AI must confirm the new schedule before pausing the old one.':state.editingTask.editable?'Changes are saved in your AI app.':'Your AI confirms schedule changes in the app.';}});
 $('#detail').addEventListener('close',()=>{if(!$('#detail').open){state.detailBack=null;if(state.searchReturn)shellReturnFocus=$('#search-open');state.searchReturn=null;}state.libraryDetailTicket=(state.libraryDetailTicket||0)+1;const field=$('#api-secret');if(field)field.value='';const changed=state.apiChanged,reload=state.apiReturn==='models'&&changed;state.apiReturn='';state.apiChanged=false;if(reload)loadAgentOptions(true).catch(modelFailure);if(changed)attempt(async()=>{state.library=await cachedApi('/api/library');quickMethods();if(state.view==='work')renderWork();});});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){state.systemAlert?.close();checkNativeChanges();syncNotifications().catch(()=>{});syncUpdates(true);attempt(()=>renderShell());}});
@@ -4106,14 +4168,26 @@ async function openShellSearch({initialQuery="",contents=false,project="",locati
   if(!state.business)return;state.searchReturn=null;closeAnchoredSurface(false);shellSearchData=null;shellSearchFilter=contents?'files':'all';shellSearchLimit=50;shellSearchFavorites=false;
   const root=state.data.workspace,business=state.business,ticket=++shellSearchTicket;
   if(!$('#search-dialog').open)$('#search-dialog').showModal();$('#shell-search').value=initialQuery;$('#shell-search').focus();$('#shell-search-results').innerHTML='';$('#shell-search-filters').innerHTML='';$('#shell-search-more').hidden=true;$('#shell-search-status').textContent='Finding your workspace items…';
-  const results=await Promise.allSettled([api('/api/chats?business='+encodeURIComponent(business)),cachedApi('/api/files?business='+encodeURIComponent(business)),cachedApi('/api/library')]);
-  if(ticket!==shellSearchTicket||root!==state.data.workspace||business!==state.business)return;
-  const value=(index,fallback)=>results[index].status==='fulfilled'?results[index].value:fallback;
-  const chats=value(0,{items:[]}),files=value(1,{items:[]}),library=value(2,[]);
-  shellSearchData={searchContents:contents,project,location,chats:chats.items,
-    files:(files.items||[]).filter(file=>(!project||file.project_refs?.includes(project))&&(!location||file.location===location)),
-    library,records:state.data.records,unavailable:results.flatMap((r,i)=>r.status==='rejected'?[['Chats','Files','Library'][i]]:[])};
-  if(results[1].status==='fulfilled')state.files=files.items;shellSearchData.items=indexShellSearch(shellSearchData);paintShellSearch();queueSearchDetails();
+  const current=()=>ticket===shellSearchTicket&&root===state.data.workspace&&business===state.business;
+  const libraryRead=Promise.allSettled([cachedApi('/api/library')]);
+  const results=await Promise.allSettled([api('/api/chats?business='+encodeURIComponent(business)),cachedApi('/api/files?business='+encodeURIComponent(business))]);
+  if(!current())return;
+  const [chats,files]=results.map(r=>r.status==='fulfilled'?r.value.items:[]);
+  const source=shellSearchData={searchContents:contents,project,location,chats,
+    files:files.filter(file=>(!project||file.project_refs?.includes(project))&&(!location||file.location===location)),
+    library:state.library||[],libraryPending:true,records:state.data.records,
+    unavailable:results.flatMap((r,i)=>r.status==='rejected'?[['Chats','Files'][i]]:[])};
+  if(results[1].status==='fulfilled')state.files=files;
+  source.items=indexShellSearch(source);paintShellSearch();queueSearchDetails();
+  const [library]=await libraryRead;
+  if(!current())return;
+  source.libraryPending=false;
+  if(library.status==='fulfilled'){
+    if(source.library!==library.value){
+      source.library=library.value;source.items=indexShellSearch(source);
+    }
+  }else source.unavailable.push('Library');
+  if($('#search-dialog').open)paintShellSearch();
 }
 function searchTimestamp(value){
   const stamp=typeof value==='number'?value:Date.parse(value||'')/1000;
@@ -4282,6 +4356,7 @@ function paintShellSearch(){
   const rank=i=>{const title=i.titleLower;return q&&title===q?0:q&&title.startsWith(q)?1:q&&terms.every(t=>title.includes(t))?2:i.shared||(i.hit&&!terms.every(t=>i.match.includes(t)))?4:3;};
   if(q)matches.sort((a,b)=>rank(a)-rank(b)||b.at-a.at||a.type.localeCompare(b.type)||(a.type==='library'?libraryHits.get(a.id)-libraryHits.get(b.id):0)||a.titleLower.localeCompare(b.titleLower));
   const filtered=matches.filter(i=>shellSearchFilter==='all'||i.type===shellSearchFilter);
+  const libraryPending=source.libraryPending&&!browsing&&['all','library'].includes(shellSearchFilter);
   $('#shell-search-filters').innerHTML=Object.entries(shellSearchTypes).map(([type,label])=>`<button type="button" data-search-filter="${type}" aria-pressed="${type===shellSearchFilter}">${label}<span>${type==='all'?matches.length:(browsing&&type==='library'?items:matches).filter(i=>i.type===type).length}</span></button>`).join('')+`<button type="button" data-search-favorites aria-label="Show favorites only" aria-pressed="${shellSearchFavorites}">★ Favorites</button>`;
   if(q.length>=2&&['all','files'].includes(shellSearchFilter)){
     $('#shell-search-filters').insertAdjacentHTML?.('beforeend',
@@ -4289,7 +4364,7 @@ function paintShellSearch(){
         ?'<button type="button" id="search-file-contents">Search file contents</button>'
         :contents?.next_offset!=null&&!contents.pending?'<button type="button" id="search-more-file-contents">Search more files</button>':'');
   }
-  $('#shell-search-results').innerHTML=filtered.slice(0,shellSearchLimit).map(i=>`<li><button class="search-result" ${i.attr}="${esc(i.id)}"${i.hit?` data-search-line="${i.hit.line}" data-search-excerpt="${esc(i.hit.excerpt)}"`:''}><span class="search-result-copy"><strong>${esc(i.title)}</strong>${i.description?`<small>${esc(i.description)}</small>`:''}${i.hit?`<small>Line ${i.hit.line} · ${esc(i.hit.excerpt)}</small>`:''}</span><span class="search-result-meta"><span class="search-result-type">${i.label}</span>${i.at?`<time datetime="${new Date(i.at*1000).toISOString()}" title="${esc(new Date(i.at*1000).toLocaleString())}">${esc(searchDate(i.at))}</time>`:''}</span></button>${replacementButtons(i)}</li>`).join('')||`<li>${empty(q?'No matching '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+'.':'No '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+' here yet.',q?'Try another word or choose a different filter.':'')}${['all','files'].includes(shellSearchFilter)?'<button type="button" class="text-button" id="search-browse-files">Browse for a file or folder…</button>':''}</li>`;
+  $('#shell-search-results').innerHTML=filtered.slice(0,shellSearchLimit).map(i=>`<li><button class="search-result" ${i.attr}="${esc(i.id)}"${i.hit?` data-search-line="${i.hit.line}" data-search-excerpt="${esc(i.hit.excerpt)}"`:''}><span class="search-result-copy"><strong>${esc(i.title)}</strong>${i.description?`<small>${esc(i.description)}</small>`:''}${i.hit?`<small>Line ${i.hit.line} · ${esc(i.hit.excerpt)}</small>`:''}</span><span class="search-result-meta"><span class="search-result-type">${i.label}</span>${i.at?`<time datetime="${new Date(i.at*1000).toISOString()}" title="${esc(new Date(i.at*1000).toLocaleString())}">${esc(searchDate(i.at))}</time>`:''}</span></button>${replacementButtons(i)}</li>`).join('')||`<li>${libraryPending?'':empty(q?'No matching '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+'.':'No '+(shellSearchFilter==='all'?'items':shellSearchTypes[shellSearchFilter].toLowerCase())+' here yet.',q?'Try another word or choose a different filter.':'')}${['all','files'].includes(shellSearchFilter)?'<button type="button" class="text-button" id="search-browse-files">Browse for a file or folder…</button>':''}</li>`;
   if(typeof paintShellCommands==='function')paintShellCommands(q);
   const shown=Math.min(filtered.length,shellSearchLimit);
   $('#shell-search-more').hidden=shown===filtered.length;$('#shell-search-more').textContent='Show more results';
@@ -4297,7 +4372,7 @@ function paintShellSearch(){
     contents?[(contents.next_offset!=null||contents.limited)?'Some files remain outside this search.':'',
       contents.name_only?'Some files searchable by name only.':'',contents.unavailable?'Some files unavailable.':''].filter(Boolean).map(n=>' · '+n).join(''):'';
   const unavailable=(source.unavailable.length?' · Couldn’t search '+source.unavailable.join(', ')+'. Close and reopen search to try again.':'')+
-    fileNotes+(knowledge?.error?' · Some workspace records couldn’t be looked up.':'');
+    fileNotes+(knowledge?.error?' · Some workspace records couldn’t be looked up.':'')+(libraryPending?' · Checking the Library…':'');
   $('#shell-search-status').textContent=(browsing?(filtered.length?'Recent in this workspace. Type to search everything, including the Library.':'Type to search your chats, files, knowledge and the Library.'):`${shown<filtered.length?shown+' of ':''}${filtered.length} result${filtered.length===1?'':'s'}`)+unavailable;
 }
 // A deliberately small Markdown renderer: all content is escaped before markup.
@@ -4386,8 +4461,9 @@ attempt(restoreInitialRoute);
 
 // Chat-specific choices never rewrite another chat or the saved app defaults.
 function composerConnection(){
-  const c=state.chatMeta;
-  return c?{kind:c.agent,model:c.model||'',effort:c.effort||'',...(c.native_profile?{native_profile:c.native_profile}:{})}:state.newChatConnection||{kind:state.data?.connection.selected||'',model:state.data?.connection.model||'',effort:state.data?.connection.effort||''};
+  const c=state.chatMeta,d=state.data?.connection,kind=d?.selected||'';
+  return c?{kind:c.agent,model:c.model||'',effort:c.effort||'',credential:c.connection?.credential||'',billing_access:c.connection?.billing_access||'',billing_label:c.connection?.billing_label||'',...(c.native_profile?{native_profile:c.native_profile}:{})}
+    :state.newChatConnection||{kind,model:d?.model||'',effort:d?.effort||'',...d?.presets?.[kind]};
 }
 function renderComposerPermissions(){
   if(!state.data)return;const kind=composerConnection().kind,override=state.chatMeta?.permission_mode||(!state.chatMeta&&state.newChatPermission?.kind===kind?state.newChatPermission.mode:''),mode=override||state.data.harness_permissions?.[kind]||'native';
@@ -4399,12 +4475,13 @@ function renderComposerConnection(){
   renderProjectTrigger();
   if(!state.data)return;const c=composerConnection(),native=nativeConnection(c.kind);
   limitNotice();loadGlance();
-  $('#model-settings').textContent=native?appName(c.kind)+' · '+(modelDisplay(c.model)||'Choose model')+(c.effort?' · '+human(c.effort):''):(state.data.connection.connected?appName(c.kind)||state.data.connection.name:'Choose AI');
+  const source=c.model&&(c.billing_label||'Managed by '+appName(c.kind));
+  $('#model-settings').textContent=native?appName(c.kind)+' · '+(modelDisplay(c.model)||'Choose model')+(source?' · '+source:''):(state.data.connection.connected?appName(c.kind)||state.data.connection.name:'Choose AI');
   window.auraWork?.composer();
   renderComposerPermissions();
   const conn=state.data.connection,chip=$('.ai-chip');if(chip)chip.hidden=!conn.connected&&conn.mode!=='copy';
   const using=$('#composer-using');if(using){const name=state.business?rows('Business')[0]?.title||'':'';using.textContent=name?'Using '+name:'';using.hidden=!name;}
-  $('#model-settings').title=state.chatMeta?'Model for this chat · '+appName(c.kind):'AI app and model for the new chat';
+  $('#model-settings').title=$('#model-settings').textContent+(c.effort?' · '+effortLabel(c.effort):'');
 }
 function workspaceLocation(){
   const source=state.view==='sharing'&&sharing?.tab==='share';
@@ -4469,18 +4546,18 @@ async function loadChatModelOptions(refresh=false){
     await pickerSave.catch(()=>{});
     const catalogUrl='/api/model-catalog?'+new URLSearchParams({kind,...(kind==='hermes'&&draft.native_profile?{profile:draft.native_profile}:{})});
     const catalog=await (refresh?api(catalogUrl+'&refresh=1'):cachedApi(catalogUrl));
-    const models=catalog.models.flatMap(m=>m.routes.filter(r=>r.agent===kind).map(r=>({id:r.model,name:m.name,provider:m.provider,access:m.access,favorite_id:m.id,efforts:r.efforts,default_effort:r.default_effort,discover_efforts:r.discover_efforts,current:r.current})));
+    const models=modelRoutes(catalog,kind).filter(m=>!draft.target||draft.target.useCredential||!m.credential);
     const options={models,model:models.find(m=>m.current)?.id||''};
     if(request!==state.chatModelRequest||kind!==draft.kind||ticket!==chatModelTicket||draft!==state.chatModelDraft||!$('#chat-model-dialog').open||draft.scope!==chatScope()||(draft.target?.current&&!draft.target.current()))return;
     if(!models.length)throw new Error(catalog.unavailable[0]?.reason||'No models are available. Open '+appName(kind)+' to check its connection, then try again.');
     state.data.model_picker??={};state.data.model_picker.all=structuredClone(catalog.picker);
-    state.chatModelOptions=options;if(!draft.model)draft.model=options.models.some(m=>m.id===options.model)?options.model:options.models[0]?.id||'';
+    state.chatModelOptions=options;if(!draft.model){const selected=preferredRoute(models,state.data.connection.presets?.[kind]||{});draft.model=selected?.id||'';draft.credential=selected?.credential||'';}
     const nativeRows=!draft.target&&state.chatMeta?(state.chatMeta.native_config||[]).filter(r=>r.type==='select'&&!['model','mode','thought_level'].includes(r.category)):[];
     const nativeOptions=rows=>rows.flatMap(r=>r.options?nativeOptions(r.options):[r]);
     const moreSettings=nativeRows.length?`<details class="native-settings"><summary>More settings</summary>${nativeRows.map(r=>`<label>${esc(r.name||r.id)}<select aria-label="${esc(r.name||r.id)}" data-native-setting="${esc(r.id)}">${nativeOptions(r.options||[]).map(o=>`<option value="${esc(o.value)}" ${o.value===(state.chatMeta.native_settings?.[r.id]??r.currentValue)?'selected':''}>${esc(o.name||o.value)}</option>`).join('')}</select></label>`).join('')}</details>`:'';
     $('#chat-model-options').innerHTML=`<label class="sr-only" for="chat-model-search">Find a model</label><input id="chat-model-search" type="search" placeholder="Search all models…">${providerSignIn(kind,models)}<p id="chat-model-list-label" class="small-note" role="status"></p><div id="chat-model-list" role="list" aria-label="Available models"></div><button class="text-button" id="chat-model-more" hidden>Show more models</button><p id="chat-model-selection" class="chat-model-selection"></p>${moreSettings}<div class="chat-model-bottom"><div id="chat-model-effort"></div><div class="inline-actions"><button class="text-button" data-close="chat-model-dialog">Cancel</button><button class="primary" id="save-chat-model">${draft.target?'Use model':'Use for this chat'}</button></div></div>`;
     attempt(()=>paintPlanSignins($('#chat-model-options [data-plan-signin]'),kind,models));
-    paintChatModels();if(options.models.some(m=>m.id===draft.model))await loadChatModelEfforts();else{$('#chat-model-effort').innerHTML='<p class="small-note">'+(draft.target?'Choose an available model here, or keep the native model or role entered in the form.':'The current model is not available in this app’s list. Choose a model for your next message.')+'</p>';$('#save-chat-model').disabled=true;}
+    paintChatModels();if(options.models.some(m=>sameModelRoute(m,draft)))await loadChatModelEfforts();else{$('#chat-model-effort').innerHTML='<p class="small-note">'+(draft.target?'Choose an available model here, or keep the native model or role entered in the form.':'This model route is unavailable. Choose a route for your next message.')+'</p>';$('#save-chat-model').disabled=true;}
   }catch(e){if(request!==state.chatModelRequest||kind!==draft.kind||ticket!==chatModelTicket||draft!==state.chatModelDraft||!$('#chat-model-dialog').open||draft.scope!==chatScope()||(draft.target?.current&&!draft.target.current()))return;if($('#chat-model-options'))$('#chat-model-options').innerHTML=`<p class="error">${esc(humanError(e))}</p><button class="secondary" id="chat-model-retry">Try again</button>`;}
 }
 /* Apps that sign in to model providers themselves (OMP, Pi, Hermes) offer Claude and ChatGPT models once signed in to
@@ -4488,13 +4565,13 @@ async function loadChatModelOptions(refresh=false){
 // From AURA's app registry: an app that signs in to model providers itself, with its plan sign-ins and full provider list.
 const providerApp=kind=>{const a=state.data?.apps?.[kind];return a?.provider_sign_in?a:null;};
 // Which plans an app already has models from. Models reached through OpenRouter or on this computer don't count.
-const signedInPlans=models=>{const has=family=>models.some(m=>m.provider===family&&!['openrouter','local'].includes(m.access));return {claude:has('anthropic'),chatgpt:has('openai')};};
+const signedInPlans=models=>{const has=family=>models.some(m=>m.provider===family&&m.access==='signin');return {claude:has('anthropic'),chatgpt:has('openai')};};
 const planName={claude:'Claude',chatgpt:'ChatGPT'};
 /* Where each plan stands in an app: models listed, a sign-in that stopped working, or not signed in. The model list
    says the first; apps that report more about their sign-ins (OMP) say the second. */
 function planStatus(kind,models,report){
   const has=signedInPlans(models||[]),out={have:[],stopped:[],missing:[]};
-  for(const p of ['claude','chatgpt'])out[has[p]?'have':report?.[p]?.state==='stopped'?'stopped':'missing'].push(p);
+  for(const p of ['claude','chatgpt'])out[report?.[p]?.state==='stopped'?'stopped':has[p]||report?.[p]?.state==='signed_in'?'have':'missing'].push(p);
   return out;
 }
 function providerSignInButtons(kind,models,report){
@@ -4531,12 +4608,12 @@ function paintChatModels(){
   const draft=state.chatModelDraft,q=($('#chat-model-search')?.value||'').trim().toLowerCase(),terms=q.split(/\s+/).filter(Boolean),favorites=new Set(modelPicker().favorites);
   // With no favorites yet, show what the app offers rather than an empty list.
   const starred=state.chatModelOptions.models.some(m=>favorites.has(m.favorite_id));
-  const models=state.chatModelOptions.models.filter(m=>q?terms.every(term=>(m.name+' '+m.id+' '+m.provider).toLowerCase().includes(term)):!starred||favorites.has(m.favorite_id));
+  const models=state.chatModelOptions.models.filter(m=>q?terms.every(term=>(m.name+' '+m.id+' '+m.provider+' '+modelSource(m)).toLowerCase().includes(term)):!starred||favorites.has(m.favorite_id));
   $('#chat-model-list-label').textContent=q?`${models.length} matching model${models.length===1?'':'s'} · All models`:starred?`Favorites · ${models.length} available in ${appName(draft.kind)}`:`${models.length} model${models.length===1?'':'s'} in ${appName(draft.kind)} · star the ones you use`;
-  $('#chat-model-list').innerHTML=models.slice(0,state.chatModelLimit||60).map(m=>{const favorite=favorites.has(m.favorite_id);return `<div class="chat-model-result"><button type="button" class="chat-model-row" data-chat-model="${esc(m.id)}" aria-pressed="${m.id===draft.model}"><span title="${esc(m.id)}"><strong>${esc(m.name||m.id)}</strong>${m.name!==m.id&&m.provider?`<small>${esc(providerLabel(m.provider))}</small>`:''}</span><span aria-hidden="true">${m.id===draft.model?'✓':''}</span></button><button type="button" class="chat-model-star" data-favorite="${esc(m.favorite_id)}" aria-label="${favorite?'Unfavorite':'Favorite'} ${esc(m.name||m.id)}" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}).join('')||`<p class="small-note chat-model-empty">${q?'No matching models. Try another name.':'Search all models and star the ones you use. Favorites are shared with AI settings and your other chats.'}</p>`;
+  $('#chat-model-list').innerHTML=models.slice(0,state.chatModelLimit||60).map(m=>{const favorite=favorites.has(m.favorite_id),selected=sameModelRoute(m,draft),source=modelSource(m)+(m.credential?' · Saved key':'');return `<div class="chat-model-result"><button type="button" class="chat-model-row" data-chat-model="${esc(m.id)}" data-model-key="${esc(m.credential||'')}" aria-pressed="${selected}"><span title="${esc(m.id)}"><strong>${esc(m.name||m.id)}</strong><small>${esc(source)}</small></span><span aria-hidden="true">${selected?'✓':''}</span></button><button type="button" class="chat-model-star" data-favorite="${esc(m.favorite_id)}" aria-label="${favorite?'Unfavorite':'Favorite'} ${esc(m.name||m.id)}" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}).join('')||`<p class="small-note chat-model-empty">${q?'No matching models. Try another name.':'Search all models and star the ones you use. Favorites are shared with AI settings and your other chats.'}</p>`;
   $('#chat-model-more').hidden=models.length<=(state.chatModelLimit||60);
-  const chosen=state.chatModelOptions.models.find(m=>m.id===draft.model);
-  $('#chat-model-selection').textContent=draft.model?'Selected · '+(chosen?.name||draft.model):'';
+  const chosen=state.chatModelOptions.models.find(m=>sameModelRoute(m,draft));
+  $('#chat-model-selection').textContent=draft.model?[chosen?.name||draft.model,modelSource(chosen)].filter(Boolean).join(' · '):'';
 }
 
 async function loadChatModelEfforts(){
@@ -4550,7 +4627,8 @@ async function loadChatModelEfforts(){
 }
 async function saveChatModel(){
   const draft=state.chatModelDraft;if(draft.scope!==chatScope())throw new Error('The chat changed. Reopen its model settings.');
-  const choice={kind:draft.kind,model:draft.model,effort:$('#chat-effort-choice')?.value||draft.effort||''};
+  const selected=state.chatModelOptions?.models.find(m=>sameModelRoute(m,draft));
+  const choice={kind:draft.kind,model:draft.model,effort:$('#chat-effort-choice')?.value||draft.effort||'',credential:draft.credential||'',billing_label:modelSource(selected),billing_access:selected?.access||''};
   if(draft.target){if(draft.target.current&&!draft.target.current())throw new Error('Assistant settings changed. Reopen the model picker.');await draft.target.onSelect(choice);$('#chat-model-dialog').close();return;}
   if(state.chatMeta){const native_settings=Object.fromEntries([...document.querySelectorAll('#chat-model-options [data-native-setting]')].map(s=>[s.dataset.nativeSetting,s.value]));const r=await api('/api/chats/model',{business:state.business,id:state.chatMeta.id,...choice,...(Object.keys(native_settings).length?{native_settings}:{})});if(draft.scope!==chatScope())return;state.chatMeta=r.chat;}
   else{state.newChatConnection=choice;rememberChatDraft();}
@@ -4561,7 +4639,7 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(b.id==='model-settings')await openChatModels();if(b.id==='save-chat-model')await saveChatModel();
   if(b.id==='model-new-chat'){$('#chat-model-dialog').close();await newShellChat();await openChatModels();}
   if(b.id==='model-manage-connections'){$('#chat-model-dialog').close();$('#detail').close();openConnection(true,'connect');}
-  if(b.dataset.chatModel){state.chatModelDraft.model=b.dataset.chatModel;paintChatModels();await loadChatModelEfforts();}
+  if(b.dataset.chatModel){Object.assign(state.chatModelDraft,{model:b.dataset.chatModel,credential:b.dataset.modelKey||''});paintChatModels();await loadChatModelEfforts();}
   if(b.id==='chat-model-more'){state.chatModelLimit+=60;paintChatModels();}if(b.id==='chat-model-retry'){$('#chat-model-options').innerHTML='<p role="status">Loading this app’s models…</p>';await loadChatModelOptions(true);}
   if(b.id==='page-refresh'){b.disabled=true;b.textContent='Refreshing…';try{if(state.view==='work')await refreshLibrary();else if(state.view==='tools')await syncSchedules(true);else await refresh();}finally{b.disabled=false;b.textContent='Refresh';}}
   if(b.dataset.copyWorkspace){await navigator.clipboard.writeText(b.dataset.copyWorkspace);$('#workspace-copy-status').textContent='Copied';}
@@ -4570,7 +4648,7 @@ document.addEventListener('click',event=>attempt(async()=>{
 document.addEventListener('input',event=>{if(event.target.id==='chat-model-search'){state.chatModelLimit=60;paintChatModels();}});
 document.addEventListener('change',event=>{
   if(event.target.id==='profile-picture-input')attempt(()=>saveProfilePicture(event.target.files[0]));
-  if(event.target.id==='chat-model-app')attempt(async()=>{state.chatModelDraft.kind=event.target.value;delete state.chatModelDraft.native_profile;state.chatModelDraft.model='';state.chatModelDraft.effort='';$('#chat-model-options').innerHTML='<p>Loading models…</p>';await loadChatModelOptions();});
+  if(event.target.id==='chat-model-app')attempt(async()=>{Object.assign(state.chatModelDraft,{kind:event.target.value,model:'',effort:'',credential:''});delete state.chatModelDraft.native_profile;$('#chat-model-options').innerHTML='<p>Loading models…</p>';await loadChatModelOptions();});
 });
 document.addEventListener('submit',event=>{if(event.target.id==='account-form'){event.preventDefault();attempt(async()=>{const p=await api('/api/profile',{display_name:new FormData(event.target).get('display_name'),working_preferences:new FormData(event.target).get('working_preferences')});state.data.profile=p;applyProfile(p);$('#detail').close();});}});
 // Dismiss floating surfaces only after a complete outside click, never a drag.

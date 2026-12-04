@@ -109,10 +109,11 @@ class ChatRun:
                             'at':time.time(),'read':False,'delivered':False})
                     elif item and request['status']!='pending':item.update(read=True,delivered=True)
             # Plan limits reported during a request (Claude events, Codex notifications).
+            quota_signer=values.pop('quota_signer','')
             if values.get('quota_windows') or values.get('limit_windows'):
                 kind=self.kind;provider=__import__('workspace_apps').APPS.get(kind,{}).get('plan_provider',kind)
                 windows=values.pop('limit_windows',None) or values['quota_windows']
-                saved=app.saved_account(chat.get('account_id')) if kind=='claude' and chat and chat.get('account_id') else None
+                saved=app.saved_account(chat.get('account_id')) if kind=='claude' and chat and chat.get('account_id') and not execution.connection.get('credential') else None
                 # This request's share of the plan, from reports the app already sends: the level before it (the last
                 # report, if recent and in the same window) and the last level it reported. Nothing extra is asked of the app.
                 key=kind+'-events-'+saved['id'] if saved else kind+'-events'
@@ -127,6 +128,7 @@ class ChatRun:
                     row=workspace_usage.account(provider,via=app.agent['name'])
                     row.update(windows=windows,checked_at=time.time())
                     app.usage_accounts[kind+'-events']=[row]
+                if quota_signer:row['signer']=quota_signer
             if values.get('native_commands'):
                 app.observe_app(self.kind,'commands',['/'+str(c.get('name','')).lstrip('/') for c in values['native_commands'] if isinstance(c,dict) and c.get('name')])
             if chat and values.get('native_id'):
@@ -169,6 +171,7 @@ class ChatRun:
                         workspace_agents.run(command,kind,native_root,env,prompt,resumed_id,model,effort,update,execution))
                 if kind in {'codex','claude','pi','omp','hermes','antigravity','acp'} and not (kind=='antigravity' and execution.permission=='auto'):
                     settings={'command':command,'cwd':str(native_root),'env':env,'model':model,'effort':effort,'permission':execution.permission,
+                              'billing_access':execution.connection.get('billing_access',''),
                               'options':execution.native_options,'handler':execution.native_handler,'goal':native_spec,'child_model':(assistant or {}).get('child_model'),'agent_revision':(assistant or {}).get('native_revision')}
                     result=app.native_sessions.run((str(root),bid,chat['id']),settings,prompt,resumed_id,execution,update,launch,root)
                 else:result=launch()

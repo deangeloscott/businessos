@@ -154,7 +154,7 @@ def handler_for(app):
                     self.send(200,app.task_recovery_options(bid,query.get('task_id')));return
                 if route == '/api/limit-options':
                     bid=selected(query.get('business'));chat_id=query.get('chat_id') or None
-                    self.send(200,{**app.limit_options(bid,chat_id),'pending':workspace_resume.for_chat(chat_id,app.workspace_path,bid) if chat_id else None});return
+                    self.send(200,{**app.limit_options(bid,chat_id,query.get('app')),'pending':workspace_resume.for_chat(chat_id,app.workspace_path,bid) if chat_id else None});return
                 if route == '/api/glance':
                     self.send(200,app.glance(selected(query.get('business')),query.get('chat_id') or None));return
                 if route == '/':
@@ -437,10 +437,10 @@ def handler_for(app):
                     with app.lock:owner=copy.copy(app);bid=selected(query.get('business'))
                     with workspace_scope(owner.workspace_path):self.send(200,workspace_recovery.check(owner,bid,query.get('id')))
                 elif route == '/api/library':
-                    result=app.cached_read(('library',),lambda:app.library_items(query.get('discover')=='1'),force=query.get('discover')=='1' or query.get('refresh')=='1')
+                    result=app.library_snapshot(discover=query.get('discover')=='1',refresh=query.get('refresh')=='1')
                     self.send(200, result if query.get('details')=='1' else result['items'])
                 elif route == '/api/library/item':
-                    item=workspace_library.find(app.library_items()['items'],query.get('key'))
+                    item=workspace_library.find(app.library_snapshot()['items'],query.get('key'))
                     if not item:raise ValueError('This item is no longer available. Refresh the library.')
                     variants=item.get('variants') or [item]
                     preferred=max(variants,key=lambda v:max((-1 if s.get('status')=='Disabled' else 10*(s.get('app')==query.get('app'))+({'Reported by app':4,'Installed':3,'Configured':2,'Found locally':1}.get(s.get('status'),0)) for s in v.get('sources',[])),default=0))
@@ -737,7 +737,7 @@ def handler_for(app):
                 if route == '/api/limit-action':
                     bid=selected(data.get('business'));chat_id=data.get('chat_id');action=data.get('action')
                     if action=='account':result=app.accounts_action(bid,{'action':'use','chat_id':chat_id,'account_id':data.get('account_id','')})
-                    elif action=='app':result=app.continue_elsewhere(bid,chat_id,str(data.get('text') or 'Continue where you left off.'),data.get('app'))
+                    elif action=='app':result=app.continue_elsewhere(bid,chat_id,str(data.get('text') or 'Continue where you left off.'),data.get('app'),plan_switch=True)
                     elif action=='resume':
                         options=app.limit_options(bid,chat_id)
                         if not options.get('resets_at'):raise ValueError('This app has not reported when its limit resets.')
@@ -760,8 +760,11 @@ def handler_for(app):
                     self.send(200, {'path': workspace_locations.choose(data['kind'])})
                     return
                 with Held(app.lock) as held:
-                    for key in list(app.read_cache):
-                        if key[0] not in {'records','support-machine'}:app.read_cache.pop(key,None)
+                    # Saving which Library entries were opened or starred does not change the catalog or files.
+                    library_preference = route == '/api/preferences' and 'library' in data and set(data) <= {'business', 'library'}
+                    if not library_preference:
+                        for key in list(app.read_cache):
+                            if key[0] not in {'records','support-machine'}:app.read_cache.pop(key,None)
                     if route == '/api/lifecycle' and isinstance(data.get('handover'),str):
                         # Another AURA folder was opened and asked this one to close. If it can't now, say so here.
                         app.handover_note = (f"AURA was opened from another folder ({data['handover'][:300]}), but this one is still working, so it stayed "
@@ -1030,6 +1033,10 @@ def handler_for(app):
                             options = app.agent_options(data['kind'])
                             model = data.get('model') or ''
                             effort = data.get('effort') or ''
+                            preset=app.preferences['connected_apps'].get(data['kind'],{})
+                            if not model and preset.get('model'):
+                                model,effort=preset['model'],preset.get('effort','')
+                                data['credential']=preset.get('credential','')
                             if not model:
                                 # Continue without choosing: the app's own recommended model. Use the one it reports when
                                 # it is in its list; otherwise leave it unset so the app uses its own setting.
@@ -1043,6 +1050,7 @@ def handler_for(app):
                             app_default = effort == '' and app.native_kind(data['kind']) != 'codex'
                             if model and (not chosen or (chosen['efforts'] and effort not in chosen['efforts'] and not app_default) or (not chosen['efforts'] and effort)):
                                 raise ValueError('Choose an available model and its supported effort level.')
+                        billing=app.billing_choice(data.get('kind'),model,data.get('credential',''))
                         if data.get('kind') == 'configured' and app.configured_agent:
                             app.agent = app.configured_agent
                             app.connection_kind = 'configured'
@@ -1066,7 +1074,7 @@ def handler_for(app):
                         app.preferences['connection'] = {'kind': 'handoff' if app.handoff else app.connection_kind,
                                                          'workspace_write': data.get('workspace_write', True) is True,
                                                          'model': model, 'model_name': (chosen or {}).get('name', '') if model else '',
-                                                         'effort': effort, 'attachment': attachment}
+                                                         'effort': effort, 'attachment': attachment, **billing}
                         if app.connection_kind in NATIVE_AGENTS | {'configured'} and not app.handoff:
                             app.preferences['connected_apps'][app.connection_kind] = dict(app.preferences['connection'])
                         app.save_preferences()
@@ -1352,7 +1360,8 @@ def handler_for(app):
                             native_settings=selections(chat.get('native_config',[]),data['native_settings'])
                             chat['native_settings']=native_settings
                         workspace_usage.invalidate(app.preferences,chat['id'])
-                        chat.update(model=model['id'],effort=effort,connection={**chat.get('connection',{}),'kind':chat['agent'],'model':model['id'],'effort':effort},model_choice_pending=True)
+                        billing=app.billing_choice(chat['agent'],model['id'],data.get('credential',''),**profile_options)
+                        chat.update(model=model['id'],effort=effort,connection={**chat.get('connection',{}),'kind':chat['agent'],'model':model['id'],'effort':effort,**billing},model_choice_pending=True)
                         app.save_preferences();self.send(200,{'chat':chat})
                     elif route == '/api/chats/open':
                         bid = selected(data.get('business'))
@@ -1361,6 +1370,7 @@ def handler_for(app):
                             raise ValueError('This chat does not belong to the selected business.')
                         choice = ({'id':'configured',**app.configured_agent} if chat['agent']=='configured' and app.configured_agent else next((a for a in ui.installed_agents() if a['id'] == chat['agent'] and a['argv']), None))
                         if choice:app.select_agent(choice, app.preferences.get('connection', {}).get('workspace_write') is True)
+                        for key in ('credential','billing_label','billing_access'):app.preferences['connection'].pop(key,None)
                         app.preferences['connection'].update(chat.get('connection',{}))
                         app.preferences['connection'].update(kind=chat['agent'], model=chat['model'], effort=chat['effort'])
                         # The name travels with the model, so the message box never names a different model than it uses.
@@ -1385,7 +1395,7 @@ def handler_for(app):
                         self.send(200,{'text':text.replace('\nUser request:\n',context['text']+'\nUser request:\n',1),'references':context['references']})
                     elif route == '/api/chat':
                         bid = selected(data.get('business'))
-                        self.send(202, app.start_chat(bid, data.get('text'), data.get('history'), data.get('welcome') is True, data.get('schedule_id'),data.get('organization_id'),chat_id=data.get('chat_id'),files=data.get('files'),connection=data.get('connection'),assistant_id=data.get('assistant_id'),references=data.get('references'),goal_id=data.get('goal_id'),permission_mode=data.get('permission_mode'),project=data.get('project')))
+                        self.send(202, app.start_chat(bid, data.get('text'), data.get('history'), data.get('welcome') is True, data.get('schedule_id'),data.get('organization_id'),chat_id=data.get('chat_id'),files=data.get('files'),connection=data.get('connection'),assistant_id=data.get('assistant_id'),references=data.get('references'),goal_id=data.get('goal_id'),permission_mode=data.get('permission_mode'),project=data.get('project'),api_fallback=data.get('api_fallback')))
                     else:
                         self.send(404, {'error': 'Not found.'})
             except PermissionError as exc:

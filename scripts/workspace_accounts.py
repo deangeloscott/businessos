@@ -9,6 +9,7 @@ Secrets stay in OS-protected storage on this computer: never in business files, 
 What happens when a plan limit is reached is the user's choice; "Ask" is the default.
 """
 import base64
+import hashlib
 import json
 import os
 import re
@@ -22,7 +23,7 @@ from workspace_startup import state_dir
 
 MODES = ('ask', 'auto', 'off')
 RESUME = ('off', 'open', 'closed')
-POLICY = {'mode': 'ask', 'chats': '', 'goals': '', 'backup_app': '', 'resume': 'off'}
+POLICY = {'mode': 'ask', 'chats': '', 'goals': '', 'backup_app': '', 'resume': 'off', 'api_fallback_model': ''}
 SWITCHABLE = {'claude', 'codex'}
 NATIVE = {'omp': 'OMP keeps every account you sign in to and spreads work across them.',
           'hermes': 'Hermes keeps every account you sign in to and moves to the next when one reaches a limit.',
@@ -125,7 +126,7 @@ def set_policy(changes):
         if key not in POLICY:
             raise ValueError('Choose a supported setting.')
         if key in {'mode'} and value not in MODES or key in {'chats', 'goals'} and value not in ('', *MODES) or \
-                key == 'resume' and value not in RESUME or key == 'backup_app' and not isinstance(value, str):
+                key == 'resume' and value not in RESUME or key in {'backup_app','api_fallback_model'} and (not isinstance(value,str) or len(value)>300):
             raise ValueError('Choose one of the offered options.')
         data['policy'][key] = value
     _save(data)
@@ -184,11 +185,11 @@ def claude_token_in(text):
     return list(dict.fromkeys(found))
 
 
-def _claude_identity(command, env):
+def claude_identity(command, env, cwd=None):
     """The account a sign-in belongs to, when Claude Code reports it."""
     try:
         result = subprocess.run([*command, 'auth', 'status', '--json'], capture_output=True, text=True, encoding='utf-8',
-                                errors='replace', timeout=30, env=env, stdin=subprocess.DEVNULL, cwd=str(state_dir()),
+                                errors='replace', timeout=20, env=env, stdin=subprocess.DEVNULL, cwd=str(cwd or state_dir()),
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         status = json.loads(result.stdout or '{}')
         return status if isinstance(status, dict) else {}
@@ -199,9 +200,21 @@ def _claude_identity(command, env):
 def claude_own(command):
     """The account Claude Code itself is signed in to, which chats use unless they pick a saved one."""
     env = {k: v for k, v in os.environ.items() if k not in {'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'}}
-    status = _claude_identity(command, env)
+    status = claude_identity(command, env)
     return {'signed_in': status.get('loggedIn') is True, 'email': status.get('email') or '',
             'plan': status.get('subscriptionType') or ''} if status else None
+
+
+def claude_plan_signer(status, env):
+    """Bind a limit report to a confirmed native sign-in without keeping the credential."""
+    if not status.get('loggedIn') or status.get('apiProvider')!='firstParty':return ''
+    method=status.get('authMethod')
+    if method=='oauth_token':
+        identity=env.get('CLAUDE_CODE_OAUTH_TOKEN')
+    elif method=='claude.ai' and status.get('subscriptionType') and status.get('email'):
+        identity='|'.join((status['email'].casefold(),str(status.get('orgId') or status.get('organizationId') or '')))
+    else:return ''
+    return hashlib.sha256((method+'|'+identity).encode()).hexdigest() if identity else ''
 
 
 def add_claude(command, token, nickname=''):
@@ -225,7 +238,7 @@ def add_claude(command, token, nickname=''):
             or checked.get('subtype') != 'success' or checked.get('is_error') is not False
             or not isinstance(checked.get('result'), str) or not checked['result'].strip()):
         raise ValueError('Claude Code did not accept this sign-in. Add the account again.')
-    status = _claude_identity(command, env)
+    status = claude_identity(command, env)
     email = status.get('email') if isinstance(status.get('email'), str) else ''
     data = load()
     account = next((a for a in data['accounts'] if a['app'] == 'claude' and email and (a.get('email') or '').casefold() == email.casefold()), None)

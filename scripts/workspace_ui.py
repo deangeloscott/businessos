@@ -73,7 +73,8 @@ import workspace_chat_organization
 import workspace_recovery
 from configure_workspace import configure
 from workspace_execution import Execution, Stopped
-from workspace_connections import Connections, PRESETS
+from workspace_connections import (Connections, MODEL_ENV, MODEL_PROVIDERS, PRESETS, billing_label, catalog_source,
+                                   claude_environment, model_key, saved_key_label)
 
 STATIC = PRODUCT_ROOT / 'interface'
 MAX_BODY = 8 * 1024 * 1024
@@ -146,7 +147,7 @@ def asset_records(bid):
     return out
 
 
-def local_file(bid, ref, locations=None):
+def local_file(bid, ref, locations=None, *, assets=None):
     if ref.startswith('project/'):
         parts=ref.split('/',2)
         if len(parts)!=3:raise ValueError('Choose a project file.')
@@ -166,7 +167,7 @@ def local_file(bid, ref, locations=None):
         return workspace_locations.resolve('linked/'+parts[1]+'/'+parts[2],[item],private_path)
     if ref.startswith('asset/'):
         ident = ref.split('/',2)[1]
-        found = asset_records(bid).get(ident)
+        found = (asset_records(bid) if assets is None else assets).get(ident)
         asset = {'ref':ident,'data':found} if found else None
         if not asset:
             raise ValueError('This saved file reference is no longer available.')
@@ -234,6 +235,12 @@ def files(bid, locations=None, limit=None):
     rows = [r for r in all_rows if not workspace_archive.archived(r['data'])]
     hidden_paths = archived_paths(bid,all_rows)
     def visible(path):return file_visible(path,hidden_paths)
+    # Both inventories exclude history and records linked outside this business. Keep the first record per ID,
+    # as asset_records does, and reuse it for each file's normal path validation.
+    assets = {}
+    for row in all_rows:
+        if row['type'] == 'Asset':
+            assets.setdefault(row['ref'], row['data'])
     candidates, asset_refs = [], set()
     for row in rows:
         if row['type'] != 'Asset':
@@ -272,16 +279,17 @@ def files(bid, locations=None, limit=None):
         if not isinstance(ref, str) or ref in seen:
             continue
         try:
-            path = local_file(bid, ref)
+            path = local_file(bid, ref, assets=assets)
+            key = os.path.normcase(str(path))
+            if key in seen_paths or not visible(path):
+                continue
+            stat = path.stat()
         except (ValueError, OSError):
-            continue
-        key = os.path.normcase(str(path))
-        if key in seen_paths or not visible(path):
             continue
         seen_paths.add(key)
         seen.add(ref)
-        out.append({'path': ref, 'name': path.name, 'bytes': path.stat().st_size,
-                    'modified': path.stat().st_mtime, 'media': path.suffix.lower() in MEDIA, 'asset':ref in asset_refs})
+        out.append({'path': ref, 'name': path.name, 'bytes': stat.st_size,
+                    'modified': stat.st_mtime, 'media': path.suffix.lower() in MEDIA, 'asset':ref in asset_refs})
         if limit is not None and len(out) >= limit:
             break
     for ref, path, stat in walked:
@@ -929,7 +937,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                             row.update(status='error', signin_required=True, detail=f'Sign in to {row["name"]} to send requests.')
                             return row
                         verified = options.get('signed_in') is True
-                    verified = workspace_agents.check_signin(command, kind, model, workspace_root(), self.agent_environment(choice)) is True or verified
+                    verified = workspace_agents.check_signin(command, kind, model, workspace_root(), self.agent_environment(choice,credential=settings.get('credential',''),model=model)) is True or verified
                 row.update(status='ready' if verified else 'unchecked',
                            detail='Signed in and ready.' if verified else 'Installed. Your first message confirms the sign-in.')
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -1124,7 +1132,14 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if protocol == 'codex':
                 self.option_cache[cache_key] = workspace_codex.options(command, workspace_root(), self.agent_environment(choice))
             else:
-                self.option_cache[cache_key] = workspace_agents.options(command, protocol, workspace_root(), self.agent_environment(choice),**({'profile':profile} if profile else {}))
+                options=workspace_agents.options(command, protocol, workspace_root(), self.agent_environment(choice, discover=protocol in {'pi','omp','hermes'}),**({'profile':profile} if profile else {}))
+                if protocol=='claude':
+                    account=workspace_accounts.load()['claude_default']
+                    env=self.agent_environment(choice)
+                    identity=workspace_accounts.claude_identity(workspace_agents.base_command(command),env,workspace_root())
+                    access='signin' if account or workspace_accounts.claude_plan_signer(identity,env) else 'api' if identity.get('authMethod')=='api_key' and identity.get('apiProvider')=='firstParty' else 'provider'
+                    for model in options['models']:model['access']=access
+                self.option_cache[cache_key]=options
         return self.option_cache[cache_key]
 
     def agent_efforts(self, kind, model, profile=None):
@@ -1155,47 +1170,32 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 return choice, None, setup_error(str(exc))
         grouped, unavailable = {}, []
+        saved_keys={r['id'] for r in self.connections.rows()['items'] if r['saved'] and r['id'] in MODEL_PROVIDERS}
         with ThreadPoolExecutor(max_workers=6) as pool:
             for choice, options, error in pool.map(discover, choices):
                 if error:
                     unavailable.append({'app': choice['name'], 'reason': error})
                     continue
                 for model in options['models']:
-                    raw = model.get('provider') or choice['id']
-                    bare = model['id']
-                    for separator in ('/', ':'):
-                        if bare.startswith(raw + separator):
-                            bare = bare[len(raw)+1:]
-                            break
-                    family = {'openai-codex':'openai','anthropic-oauth':'anthropic','google-gemini-cli':'google',
-                              'google-vertex':'google','google-antigravity':'google','xai-oauth':'xai'}.get(raw, raw)
-                    local = bool(re.fullmatch(r'\d*local', raw, re.I) or raw.lower() in {'ollama','lmstudio','llama.cpp','llamacpp'})
-                    if raw == 'openrouter':
-                        access = 'openrouter'
-                    elif local:
-                        access = 'local'
-                    elif model.get('access'):
-                        access = model['access']
-                    elif raw.endswith(('-oauth', '-codex')):
-                        access = 'signin'
-                    elif choice['id'] == 'antigravity':
-                        access = 'google-app'
-                    else:
-                        access = 'provider' if raw in {'openai','anthropic','google','xai'} else 'app-'+choice['id']
-                    if raw == 'openrouter':
-                        maker = bare.split('/',1)[0]
-                        family = {'openai':'openai','anthropic':'anthropic','google':'google','x-ai':'xai','xai':'xai'}.get(maker, 'other')
-                    if local:
-                        family = 'local'
-                    identity = (raw if local or access.startswith('app-') else family, access, bare)
+                    raw,bare,family,access=catalog_source(choice['id'],model)
+                    identity = (raw if access=='local' or access.startswith('app-') else family, access, bare)
                     ident = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:24]
                     row = grouped.setdefault(ident, {'id':ident, 'name':model.get('name',bare).removesuffix(' · '+raw),
                                                     'provider':family, 'access':access, 'routes':[]})
-                    row['routes'].append({'agent':choice['id'], 'app':choice['name'], 'model':model['id'],
+                    route={'agent':choice['id'], 'app':choice['name'], 'model':model['id'],
                                           'key':choice['id']+'/'+model['id'],
                                           'current':model['id']==options.get('model'),
                                           'efforts':model.get('efforts',[]), 'default_effort':model.get('default_effort',''),
-                                          'discover_efforts':model.get('discover_efforts',False) and not model.get('efforts_loaded',False)})
+                                          'discover_efforts':model.get('discover_efforts',False) and not model.get('efforts_loaded',False),
+                                          'credential':'', 'billing_label':billing_label(access,family,choice['name'])}
+                    row['routes'].append(route)
+                    key=model_key(choice['id'],model['id'])
+                    if key in saved_keys:
+                        paid_id=hashlib.sha256(json.dumps((family,'saved-api',key,bare)).encode()).hexdigest()[:24]
+                        paid=grouped.setdefault(paid_id,{'id':paid_id,'name':row['name'],'provider':family,
+                                                        'access':'openrouter' if key=='openrouter' else 'api','routes':[]})
+                        paid['routes'].append({**route,'credential':key,'current':False,
+                                               'billing_label':saved_key_label(choice['id'],key)})
         models = sorted(grouped.values(), key=lambda m:(m['provider'],m['access'],m['name'].casefold()))
         saved = self.preferences['model_picker']
         picker = saved.get('all')
@@ -1211,12 +1211,35 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             picker = {'view':'all', 'favorites':favorites, 'providers':list(dict.fromkeys(m['provider'] for m in models)), 'efforts':efforts}
         return {'models':models, 'picker':picker, 'unavailable':unavailable, 'kind':kind}
 
-    def agent_environment(self,agent=None):
+    def billing_choice(self, kind, model, credential='', profile=None):
+        """Resolve an exact model route for a saved choice; clients never supply its display label."""
+        if not isinstance(credential,str):raise ValueError('Choose a valid model route.')
+        if self.native_kind(kind) not in NATIVE_AGENTS or not model:
+            if credential:raise ValueError('Choose a supported AI app and model before using an API key.')
+            return {}
+        options=self.agent_options(kind,**({'profile':profile} if profile else {}))
+        match=next((row for row in options['models'] if row['id']==model),None)
+        if not match:raise ValueError('This model route is unavailable. Refresh the model choices and choose again.')
+        if credential:
+            self.connections.request_environment(kind,model,credential)
+            access='openrouter' if credential=='openrouter' else 'api'
+            label=saved_key_label(kind,credential)
+        else:
+            _,_,family,access=catalog_source(kind,match)
+            label=billing_label(access,family,workspace_apps.name(kind))
+        return {'credential':credential,'billing_label':label,'billing_access':access}
+
+    def agent_environment(self,agent=None,*,credential='',model='',discover=False):
         selected_agent=self.agent if agent is None else agent
         overrides=(selected_agent or {}).get('env') or {}
         if not isinstance(overrides,dict) or any(not isinstance(k,str) or not k or '=' in k or '\0' in k or not isinstance(v,str) or '\0' in v for k,v in overrides.items()):raise ValueError('Connection environment needs variable names and text values.')
-        return {**os.environ, **self.connections.environment(), **overrides,'BUSINESSOS_WORKSPACE':str(workspace_root()),'PYTHONUTF8':'1',
+        injected=(self.connections.request_environment(self.connection_kind if agent is None else agent.get('id',''),model,credential)
+                  if credential else self.connections.environment(discover=discover))
+        env={**os.environ, **injected, **overrides,'BUSINESSOS_WORKSPACE':str(workspace_root()),'PYTHONUTF8':'1',
                 'PATH':overrides.get('PATH',os.pathsep.join(filter(None,[os.environ.get('PATH'),str(Path(sys.executable).parent)])))}
+        if credential:
+            name=MODEL_ENV[credential];env[name]=injected[name]
+        return env
 
     def context_settings(self,bid,kind=None,chat_id=None,changes=None,revision=None,section='context',profile=None):
         from contextlib import nullcontext
@@ -1712,7 +1735,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 raise ValueError(message) from None
             result = {'messages':json.loads(path.read_text(encoding='utf-8')), 'usage':{}, 'history_note':message}
         # Native metadata is authoritative if the chat was also used in Codex.
-        if not (job and job['status']=='working') and not chat.get('model_choice_pending'):chat.update({k: result[k] for k in ('model', 'effort') if result.get(k)})
+        if not (job and job['status']=='working') and not chat.get('model_choice_pending') and not (chat.get('connection') or {}).get('billing_access'):
+            chat.update({k: result[k] for k in ('model', 'effort') if result.get(k)})
         for message in result['messages']:
             message['text'] = self.connections.redact(workspace_chats.clean(message['text']))
             for image in message.pop('native_images',[]):
@@ -1791,7 +1815,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             rows=workspace_usage.attach_events(self.preferences,[a for group in self.usage_accounts.values() for a in group])
             history=list(self.preferences.get('usage_account_history',{}).values())
             # A Claude chat on a saved account shows that account; otherwise the app's own sign-in.
-            own=(chat or {}).get('account_id') if kind=='claude' else None
+            own=(chat.get('account_id') if chat else workspace_accounts.load()['claude_default'] or None) if kind=='claude' else None
             accounts=[a for a in [*rows,*history] if a.get('provider')==provider and a.get('mode')=='subscription' and a.get('windows')
                       and a.get('aura_account')==own]
             if kind=='codex':accounts=self.nicknamed(accounts)
@@ -2102,6 +2126,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         mode=workspace_accounts.mode_for(context)
         options=self.limit_options(bid,chat_id)
         app_name=workspace_apps.short(options['app'])
+        if (chat.get('connection') or {}).get('credential') or (chat.get('connection') or {}).get('billing_access') in {'api','openrouter'}:
+            self.notify(bid,chat_id,f'{app_name} API limit reached. Review the chat before continuing.');return
         if mode=='off':return
         if mode=='ask' or recovered:
             self.notify(bid,chat_id,f'{app_name} plan limit reached. Open the chat to choose how to continue.');return
@@ -2279,13 +2305,18 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if action=='app':app_kind=target
             known=owner.preferences['connected_apps'].get(app_kind)
             if not known:raise ValueError('Connect the AI app in the task’s original workspace first.')
-            connection={'kind':app_kind,'model':task.get('model') or known.get('model',''),'effort':task.get('effort') or known.get('effort','')}
-            if action=='app':connection.update(model=known.get('model',''),effort=known.get('effort',''))
+            connection={'kind':app_kind,'model':task.get('model') or known.get('model',''),'effort':task.get('effort') or known.get('effort',''),
+                        'credential':task.get('credential','') if action!='account' else ''}
+            if action=='app':
+                if options['backup_paid']:raise ValueError('Choose the backup app’s paid route in a new chat before sending.')
+                connection.update(model=known.get('model',''),effort=known.get('effort',''),credential=known.get('credential',''))
             with self.lock,workspace_scope(destination['workspace']):
                 if action=='account':
                     if app_kind=='codex':owner.accounts_action(bid,{'action':'codex_switch','id':target})
                     elif app_kind!='claude' or (owner.saved_account(target) or {}).get('app')!='claude':raise ValueError('Choose a saved account for this AI app.')
-                started=owner.start_chat(bid,text,None,chat_id='',connection=connection,account_id=target if action=='account' and app_kind=='claude' else None,
+                account_id=(target if action=='account' else task.get('account_id') if action=='run' else None) if app_kind=='claude' else None
+                if account_id and not owner.saved_account(account_id):raise ValueError('This task’s saved Claude account is unavailable. Choose another account.')
+                started=owner.start_chat(bid,text,None,chat_id='',connection=connection,account_id=account_id,
                     goal_id=destination['goal_id'] or None,project=destination['project'] or None,limit_recovery=limit_recovery,source_task=task_id)
                 return {**started,'workspace':destination['workspace'],'business':bid}
         if action=='reset':
@@ -2315,7 +2346,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if source.get('project') and not target.get('project'):target['project']=source['project']
             self.save_preferences()
 
-    def continue_elsewhere(self, bid, chat_id, text, app_kind,limit_recovery=False):
+    def continue_elsewhere(self, bid, chat_id, text, app_kind,limit_recovery=False,plan_switch=False):
         """A new chat in another app that picks up this chat's work: where it stands, the latest exchanges, its goal, project and folder."""
         with self.lock:
             known=self.preferences['connected_apps'].get(app_kind)
@@ -2325,7 +2356,11 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         if source and not limit_recovery and self.chat_busy(bid,source):raise ValueError('This chat is still working. Stop it or let it finish before continuing elsewhere.')
         try:carried=workspace_context.handoff(self,bid,chat_id) if chat_id else {}
         except ValueError:carried={'goal_id':(source or {}).get('goal_id',''),'project':(source or {}).get('project','')}
-        connection={'kind':app_kind,'model':known.get('model',''),'effort':known.get('effort','')}
+        connection={'kind':app_kind,'model':known.get('model',''),'effort':known.get('effort',''),'credential':known.get('credential','')}
+        if limit_recovery or plan_switch:
+            route=self.billing_choice(app_kind,connection['model'],connection['credential'])
+            if route.get('credential') or route.get('billing_access') in {'api','openrouter'}:
+                raise ValueError('This backup app uses a paid API route. Choose it explicitly before sending.')
         folder=(source or {}).get('native_workspace') if source and not source.get('project') else None
         with workspace_scope(self.workspace_path):
             started=self.start_chat(bid,text,None,chat_id='',connection=connection,references=[{'kind':'handoff','id':chat_id}] if chat_id else None,
@@ -2569,7 +2604,13 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         choice=self.native_choice(kind)
         if not choice:raise ValueError(self.missing_app(kind))
         root=workspace_root().resolve();folder=Path(chat.get('native_workspace') or root);folder=folder if folder.is_dir() else root
-        env=self.agent_environment(choice)
+        connection=chat.get('connection') or {}
+        credential=connection.get('credential','')
+        env=self.agent_environment(choice,credential=credential,model=chat.get('model',''))
+        if kind=='claude':
+            account=chat.get('account_id') if not credential and connection.get('billing_access')!='api' else None
+            claude_environment(env,credential,subscription=bool(account) or connection.get('billing_access')=='signin')
+            if account:env.update(workspace_accounts.claude_env(account))
         args=workspace_agents.resume_command(kind,workspace_agents.session_reference(kind,native_id,env) if kind=='pi' else native_id)[1:]
         # AURA's own idle connection to this session closes first, so only the terminal holds it.
         self.native_sessions.release_idle((str(root),bid,chat_id))
@@ -2709,7 +2750,13 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         elif action=='claude_default':result=workspace_accounts.set_claude_default(data.get('id') or '')
         elif action=='rename':result=workspace_accounts.rename(data.get('id'),data.get('nickname'))
         elif action=='remove':result=workspace_accounts.remove(data.get('id'))
-        elif action=='policy':result={**workspace_accounts.public(),'policy':workspace_accounts.set_policy(data.get('changes'))}
+        elif action=='policy':
+            changes=data.get('changes') or {}
+            if not isinstance(changes,dict):raise ValueError('Choose a supported setting.')
+            if changes.get('api_fallback_model'):
+                if 'claude' not in self.preferences['connected_apps']:raise ValueError('Connect Claude Code first.')
+                self.billing_choice('claude',changes['api_fallback_model'],'anthropic')
+            result={**workspace_accounts.public(),'policy':workspace_accounts.set_policy(changes)}
         elif action=='use':
             with self.lock:
                 chat=next((c for c in self.preferences['chats'] if c['id']==data.get('chat_id') and c['business_id']==bid),None)
@@ -2733,6 +2780,9 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             result=workspace_accounts.public()
         elif action=='list':
             result={**workspace_accounts.public(),'histories':self.app_histories(),'note':self.account_notes.pop(data.get('app') or '',None)}
+            if 'claude' in self.preferences['connected_apps']:
+                result['paid_fallback_available']=any(
+                    row['id']=='anthropic' and row['saved'] for row in self.connections.rows()['items'])
             try:result['claude_own']=workspace_accounts.claude_own(base('claude'))
             except ValueError:pass  # Claude Code isn't installed
         else:raise ValueError('Choose an account action.')
@@ -2777,10 +2827,54 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                     others.append({'id':a['id'],'nickname':a['nickname'],'used':room(workspace_usage.account('openai',a.get('account'))['id'])})
         others=[o for o in others if o['used'] is None or o['used']<95]
         backup=policy.get('backup_app') if policy.get('backup_app') in connected and policy.get('backup_app')!=kind else ''
+        backup_connection=self.preferences['connected_apps'].get(backup,{})
+        backup_paid=bool(backup_connection.get('credential') or backup_connection.get('billing_access') in {'api','openrouter'})
+        fallback=policy.get('api_fallback_model')
+        rejection=self.claude_plan_rejection(chat) if fallback and kind=='claude' and 'claude' in connected and not (chat or {}).get('goal_id') else None
         return {'app':kind,'top':top,'near':bool(top and used(top)>=95),'blocked':bool(top and top.get('status')=='rejected'),
                 'accounts':others,'backup_app':backup,'resets_at':(top or {}).get('resets_at'),
+                'backup_paid':backup_paid,'api_fallback':fallback if rejection else '',
                 'backup_import':bool(backup and IMPORTERS.get(backup,{}).get(kind) and (chat or {}).get('native_id') and __import__('workspace_terminal').available()),
                 'mode':workspace_accounts.mode_for('chats'),'resume':policy.get('resume','off')}
+
+    def claude_plan_rejection(self,chat):
+        account=(chat.get('account_id') if chat else workspace_accounts.load()['claude_default']) or ''
+        rows=self.usage_accounts.get('claude-events'+('-'+account if account else ''),[])
+        now=time.time()
+        return next((row for row in rows if row.get('signer') and 0<=now-(row.get('checked_at') or 0)<300
+                     and any(w.get('status')=='rejected' and (w.get('resets_at') or 0)>now
+                             and w.get('name') in {'5-hour limit','Weekly limit','Plan usage'} for w in row.get('windows',[]))),None)
+
+    def before_send_fallback(self,bid,chat_id,text,connection,permission,requested):
+        """This route is chosen before launching anything. A request that ran is handled by the normal review flow."""
+        source=self.source_chat(bid,chat_id) if chat_id else None
+        kind=(source or {}).get('agent') or connection.get('kind') or self.connection_kind
+        selected=(source or {}).get('connection') if source else connection
+        selected=selected or {}
+        verified=self.billing_choice(kind,(source or {}).get('model') or selected.get('model',''),selected.get('credential',''))
+        if not isinstance(text,str) or not text.strip() or verified.get('billing_access')!='signin' or source and self.chat_busy(bid,source):
+            raise ValueError('A paid fallback needs a confirmed subscription and a new message.')
+        if source and source.get('status') in {'error','interrupted','stopped'}:
+            shown=self.conversation(bid,chat_id)['messages']
+            prior=next((message['text'] for message in reversed(shown) if message.get('role')=='user'),'')
+            if prior==self.connections.redact(workspace_agents.display_text(text)):
+                raise ValueError('Review the previous request before trying it again. Paid fallback is for a new message.')
+        options=self.limit_options(bid,chat_id or None,kind)
+        if options['api_fallback']!=requested.get('model') or not options['api_fallback'] or options['mode'] not in {'ask','auto'} or requested.get('action')=='auto' and options['mode']!='auto':
+            raise ValueError('The paid fallback is unavailable. Review the current plan limit before sending.')
+        rejection=self.claude_plan_rejection(source)
+        choice=self.native_choice('claude')
+        if not choice:raise ValueError(self.missing_app('claude'))
+        account=(source.get('account_id') if source else workspace_accounts.load()['claude_default']) or ''
+        env=claude_environment(self.agent_environment(choice),subscription=True)
+        if account:env.update(workspace_accounts.claude_env(account))
+        identity=workspace_accounts.claude_identity(workspace_agents.base_command(choice['argv']),env,workspace_root())
+        if not rejection or rejection['signer']!=workspace_accounts.claude_plan_signer(identity,env):
+            raise ValueError('Claude Code’s current subscription could not be matched to that limit. Review the account before sending.')
+        model=options['api_fallback']
+        self.billing_choice('claude',model,'anthropic')
+        if source and kind=='claude':permission=source.get('permission_mode') or permission
+        return {'kind':'claude','model':model,'effort':'','credential':'anthropic'},permission
 
     def limit_notice(self):
         """The connected app's tightest plan limit, only when it is nearly used up or reached."""
@@ -2806,7 +2900,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 'choices': choices, 'selected': self.connection_kind, 'schedules_listed': list(workspace_schedules.LISTED_APPS),
                 'schedules_on_computer': list(__import__('workspace_os_schedules').APPS),
                 'schedule_permissions': {app: workspace_permissions.choices(app) for app in __import__('workspace_os_schedules').APPS},
-                'presets':{kind:{k:value.get(k,'') for k in ('model','effort')} for kind,value in self.preferences['connected_apps'].items()},
+                'presets':{kind:{k:value.get(k,'') for k in ('model','effort','credential','billing_label','billing_access')} for kind,value in self.preferences['connected_apps'].items()},
                 'apps': [dict(self.preferences['connected_apps'][kind].get('check') or {}, id=kind,
                               name=next((c['name'] for c in choices if c['id']==kind),kind))
                          for kind in self.preferences['connected_apps']],
@@ -2819,6 +2913,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 'mode': 'agent' if self.agent else ('copy' if self.handoff else 'unconnected'),
                 'model': self.preferences.get('connection', {}).get('model') or (self.agent or {}).get('model') or '',
                 'model_name': self.preferences.get('connection', {}).get('model_name', ''),
+                'billing_label': self.preferences.get('connection', {}).get('billing_label', ''),
                 'limit_notice': self.limit_notice(),
                 'codex_available': codex_command() is not None,
                 'scope': 'A saved native conversation.' if self.native_kind(self.connection_kind) in NATIVE_AGENTS else 'Independent command requests; native chat restoration is not available.',
@@ -2874,10 +2969,16 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         return {'items':organized,'notes':list(dict.fromkeys(notes)),
                 'checked':self.library_checked,'refreshing':self.library_refresh_lock.locked()}
 
+    def library_snapshot(self, discover=False, refresh=False):
+        return self.cached_read(('library', str(workspace_root())), lambda: self.library_items(discover),
+                                seconds=15, force=discover or refresh)
+
     def cached_read(self,key,read,seconds=5,force=False):
-        now=time.monotonic();prior=self.read_cache.get(key)
+        cache=self.read_cache
+        now=time.monotonic();prior=cache.get(key)
         if not force and prior and now-prior[0]<seconds:return prior[1]
-        value=read();self.read_cache[key]=(time.monotonic(),value)
+        value=read()
+        if cache is self.read_cache:cache[key]=(time.monotonic(),value)
         return value
 
     def file_inventory(self,bid,query):
@@ -2886,9 +2987,10 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             value=owner.cached_read(('files',bid,json.dumps(locations,sort_keys=True)),lambda:files(bid,locations),force=query.get('refresh')=='1')
             project_rows=workspace_chat_organization.projects(owner,bid)
             value={**value,'items':[dict(f) for f in value['items']],'workspace':owner.workspace_path,'projects':project_rows}
-            known={};hidden=archived_paths(bid)
-            for row in records(bid)[0]:
-                if row['type']=='Asset':
+            all_rows=records(bid,include_archived=True)[0]
+            known={};hidden=archived_paths(bid,all_rows)
+            for row in all_rows:
+                if row['type']=='Asset' and not workspace_archive.archived(row['data']):
                     bos=(row['data'].get('extensions') or {}).get('businessos',{})
                     known[row['ref']]={'path':asset_path(bid,row['data'].get('location_reference')),'projects':(bos.get('work') or {}).get('project_refs',[]),'collection':bos.get('collection'),'label':row['title']}
             members={p['id']:{r['id'] for r in p.get('members',[])} for p in project_rows}
@@ -2927,7 +3029,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         if not isinstance(ref,str) or not ref or len(ref)>2000 or not isinstance(option,str):raise ValueError('Choose an available file.')
         managed=False
         if ref.startswith('library/'):
-            item=workspace_library.find(self.library_items()['items'],ref[8:])
+            item=workspace_library.find(self.library_snapshot()['items'],ref[8:])
             if not item or item['kind'] not in {'Skill','Workflow','Recipe'}:raise ValueError('Choose a file in your library.')
             variants=item.get('variants') or [item]
             chosen=next((v for v in variants if v['key']==option),None) if option else variants[0]
@@ -3214,7 +3316,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 f"Save new outputs under {getattr(self,'_output_root',workspace_root() / 'attachments' / bid / 'work')} unless the person chooses another place. "
                 +self.other_apps_line()+
                 "A schedule is real only once a scheduler that will run it has confirmed it; say which, or what is still missing.\n"
-                + schedule_context + organization_context + self.connections.guidance()
+                + schedule_context + organization_context + self.connections.guidance(getattr(self,'_request_credential',''))
                 + __import__('workspace_viraltrac').guidance(bid)
                 + ('\nFiles and folders the person linked to this business (read only what is useful; keep originals in place):\n' +
                    '\n'.join(json.dumps({'name': item['name'], 'path': item['path']}) for item in linked) + '\n' if linked else '')
@@ -3238,14 +3340,18 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             # No scheduler of its own that AURA can reach: the computer's scheduler runs it, through AURA's helper. The AI
             # turns the person's timing into the helper's small format; AURA does the rest.
             helper=f'"{Path(sys.executable).as_posix()}" "{(PRODUCT_ROOT/"scripts/workspace_os_schedules.py").as_posix()}"'
+            credential=payload.get('credential','')
+            if credential:
+                self.billing_choice(kind,model,credential)
+                self.connections.require_scheduled_key(kind,model,credential)
             text = (f"Please set up a scheduled task on this computer's own scheduler, which will run {app} for it, using AURA's helper:\n"
                     f"{helper} create --business-id {bid} --app {kind} --name \"<name>\" --when \"<timing>\" --prompt-file \"<a file with the instructions below>\""
-                    +(f" --model {model}" if model else '')+(f" --effort {effort}" if effort else '')+"\n"
+                    +(f" --model {model}" if model else '')+(f" --effort {effort}" if effort else '')+(f" --credential {credential}" if credential else '')+"\n"
                     "Write the timing as hourly, daily HH:MM, weekly mon HH:MM or monthly D HH:MM (local time). "
                     "It runs unattended, so it won't stop to ask for approval.\n"
                     f"- Name: {name}\n- When: {payload.get('when','')}\n- Runs with: {runs}\n- Each time, it should:\n{payload.get('description','')}\n\n"
                     f"It's for {business}. Tell me once it's set up, and ask me if anything is unclear.")
-            return {'kind':kind,'model':model,'effort':effort,'text':text[:20000],'title':'Schedule · '+(name or 'new task')[:80]}
+            return {'kind':kind,'model':model,'effort':effort,'credential':credential,'text':text[:20000],'title':'Schedule · '+(name or 'new task')[:80]}
         if own.get('scheduler')=='computer' and action=='request':
             helper=f'"{Path(sys.executable).as_posix()}" "{(PRODUCT_ROOT/"scripts/workspace_os_schedules.py").as_posix()}"'
             text = (f"Please change my scheduled task “{name}”, which runs on this computer's own scheduler, using AURA's helper:\n"
@@ -3254,7 +3360,9 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                     "Write the timing as hourly, daily HH:MM, weekly mon HH:MM or monthly D HH:MM (local time).\n"
                     f"- When: {own.get('schedule','')}\n- Each time, it currently does:\n{own.get('description','')}\n\n"
                     f"What I'd like changed: {payload.get('request','').strip()}\nKeep everything else as it is, and tell me once it's saved.")
-            return {'kind':kind,'model':model,'effort':effort,'text':text[:20000],'title':'Schedule · '+(name or 'task')[:80]}
+            return {'kind':kind,'model':model,'effort':effort,'credential':own.get('credential','') if model==own.get('model') else '',
+                    'billing_label':own.get('billing_label','') if model==own.get('model') else '',
+                    'text':text[:20000],'title':'Schedule · '+(name or 'task')[:80]}
         if action in {'create','move'}:
             source = ''
             if action=='move':
@@ -3344,6 +3452,12 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if action not in {'edit','pause','resume','remove','request'}:raise ValueError('Change this task here, or remove it and set up a new one.')
             values={'when':payload.get('when') or payload.get('schedule'),'name':payload.get('name'),'prompt':payload.get('description'),
                     'model':payload.get('model'),'effort':payload.get('effort'),'permission':payload.get('permission')}
+            if action=='edit' and (payload.get('model') or 'credential' in payload):
+                model=payload.get('model') or task.get('model','')
+                values.update(self.billing_choice(task['owner'],model,payload.get('credential','')))
+                if task['owner']=='claude' and values.get('billing_access')=='signin':
+                    values['account_id']=task.get('account_id') or workspace_accounts.load()['claude_default']
+                values['model_name']=next((m['name'] for m in self.agent_options(task['owner'])['models'] if m['id']==model),model)
             # Its goal and where its results go are blocks in its own instructions, which AURA keeps: change them here.
             links='goal_id' in payload or 'collection_id' in payload
             if links:
@@ -3361,7 +3475,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 choice=self.native_choice(task['owner'])
                 if not choice:raise ValueError('Connect this AI app in Adjust AI settings, then try again.')
                 return {'status':'chat','business_id':bid,'chat':self.schedule_chat(bid,action,payload,task,task['owner'],choice,root)}
-            computer.change(task['native_id'],action,{k:v for k,v in values.items() if v})
+            computer.change(task['native_id'],action,{k:v for k,v in values.items() if v or k=='credential'})
             if links:self.sync_task_links(bid,workspace_schedules.inventory(workspaces=folders)['items'])
             if action=='remove':
                 with self.lock:self.preferences.setdefault('goal_tasks',{}).setdefault(bid,{}).pop(task['id'],None);self.save_preferences()
@@ -3387,6 +3501,9 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         for field, limit in [('name',200),('description',20000),('when',300),('schedule',300),('model',500),('model_name',200),('effort',32),('request',2000)]:
             if field in payload and (not isinstance(payload[field],str) or len(payload[field])>limit or '\x00' in payload[field]):
                 raise ValueError('Keep the task name, instructions and timing within the field limits.')
+        if action=='create' and not payload.get('model'):
+            preset=self.preferences['connected_apps'].get(kind,{})
+            payload.update({field:preset[field] for field in ('model','model_name','effort','credential') if field in preset})
         if action=='create' and any(not str(payload.get(k) or '').strip() for k in ('name','description','when','model')):
             raise ValueError('Add a task name, instructions, timing and model.')
         assistant=None
@@ -3423,8 +3540,11 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             # A timing chosen in the form needs no AI to understand it: AURA puts the task on the computer's scheduler
             # itself, the same way its helper does when an AI sets one up.
             permission=payload.get('permission') or workspace_permissions.app_default(self.preferences,kind)
+            billing=self.billing_choice(kind,payload['model'],payload.get('credential','')) if 'credential' in payload else {}
+            if kind=='claude' and billing.get('billing_access')=='signin':
+                billing['account_id']=workspace_accounts.load()['claude_default']
             made=computer.create(bid,kind,payload['name'],raw,payload['description'],payload.get('model',''),payload.get('effort',''),
-                                 permission=permission,workspace=root,model_name=payload.get('model_name',''))
+                                 permission=permission,workspace=root,model_name=payload.get('model_name',''),**billing)
             items=workspace_schedules.inventory(workspaces=folders)['items']
             self.sync_task_links(bid,items)
             listed=next((t for t in items if t.get('native_id')==made['id']),None)
@@ -3445,6 +3565,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             # Anything that needs an AI goes to that app as an ordinary chat: it uses its own scheduling, asks what it
             # needs to in conversation, and the task list shows the result, with its links read from the task itself.
             return {'status':'chat','business_id':bid,'chat':self.schedule_chat(bid,action,payload,task,kind,choice,root)}
+        if payload.get('credential'):raise ValueError('Hermes uses its own credentials for its scheduled tasks. Choose the route managed by Hermes.')
         job = dict(id=new_id(12),business_id=bid,action=action,status='working',
                    message='Creating task…' if action=='create' else 'Updating task…',
                    created=time.time(),updated=time.time(),payload=payload)
@@ -3538,12 +3659,24 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         threading.Thread(target=work,daemon=True).start()
         return self.schedule_state(bid)
 
-    def start_chat(self, bid, text, history, welcome=False, schedule_id=None, organization_id=None, keep_warm_id=None, chat_id=None, files=None, connection=None, assistant_id=None,references=None,goal_id=None,permission_mode=None,native_goal=None,project=None,account_id=None,limit_recovery=False,source_task=None,native_workspace=None,catch_up_from=None):
+    def start_chat(self, bid, text, history, welcome=False, schedule_id=None, organization_id=None, keep_warm_id=None, chat_id=None, files=None, connection=None, assistant_id=None,references=None,goal_id=None,permission_mode=None,native_goal=None,project=None,account_id=None,limit_recovery=False,source_task=None,native_workspace=None,catch_up_from=None,api_fallback=None):
         # A chat open in its app's own screen (Continue in terminal) is that screen's until it closes.
         if chat_id and self.resumed_in_terminal(chat_id):raise ValueError('This chat is open in the terminal. Close it there to continue here.')
         phone=next((c for c in self.preferences['chats'] if c['id']==chat_id and c.get('gateway')),None) if chat_id else None
         if phone and self.hermes_answering(phone):raise ValueError(f"Hermes is still answering your {phone['gateway']} message. Send again when it's done.")
         with self.lock:
+            fallback_from=chat_id if api_fallback else None
+            if api_fallback:
+                if not isinstance(api_fallback,dict) or api_fallback.get('action') not in {'confirmed','auto'} or any((welcome,schedule_id,organization_id,keep_warm_id,goal_id,native_goal,limit_recovery,source_task)):
+                    raise ValueError('Choose paid fallback for a new chat message.')
+                if not isinstance(connection,dict):raise ValueError('Choose the subscription model before sending.')
+                connection,permission_mode=self.before_send_fallback(bid,chat_id,text,connection,permission_mode,api_fallback)
+                if chat_id:
+                    source=self.source_chat(bid,chat_id)
+                    references=[{'kind':'handoff','id':chat_id},*(references or [])]
+                    project=source.get('project') or project
+                    native_workspace=source.get('native_workspace') if not project else None
+                chat_id='';limit_recovery=True
             owner=copy.copy(self)
             owner.agent=dict(self.agent) if self.agent else None
             owner._view_owner=self
@@ -3580,6 +3713,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                         defaults={'model':native['model'],'effort':''}
                     connection={**known,'kind':profile_app,**defaults,**{k:profile[k] for k in ('model','effort') if profile.get(k)},**(connection or {})}
             desired=dict(existing.get('connection') or {},kind=existing['agent'],model=existing.get('model',''),effort=existing.get('effort','')) if existing else connection
+            if not desired and not existing and self.connection_kind in self.preferences['connected_apps']:
+                desired={'kind':self.connection_kind}
             if desired:
                 if not isinstance(desired,dict):raise ValueError('Choose an AI connection.')
                 kind=desired.get('kind')
@@ -3587,14 +3722,23 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 if not known and kind!=self.connection_kind:raise ValueError('Connect this AI app before sending.')
                 choice=({'id':'configured',**(self.agent if self.connection_kind=='configured' and self.agent else self.configured_agent)} if kind=='configured' and self.configured_agent else next((a for a in installed_agents() if a['id']==kind and a['argv']),None))
                 if not choice:raise ValueError(self.missing_app(kind))
-                effective={**(known or self.preferences['connection']),**{k:desired[k] for k in ('kind','model','effort') if k in desired}}
+                default=known or self.preferences['connection']
+                effective={**default,**{k:desired[k] for k in ('kind','model','effort') if k in desired}}
                 if any(not isinstance(effective.get(k,''),str) or len(effective.get(k,''))>300 for k in ('model','effort')):raise ValueError('Choose a valid model and effort.')
+                if existing:
+                    effective={k:v for k,v in effective.items() if k not in ('credential','billing_access','billing_label')}
+                    effective.update({k:desired[k] for k in ('credential','billing_access','billing_label') if k in desired})
+                elif 'credential' in desired or effective.get('model')!=default.get('model'):
+                    effective.update(owner.billing_choice(kind,effective.get('model',''),desired.get('credential',''),desired.get('native_profile')))
                 owner.select_agent(choice,effective.get('workspace_write') is True)
                 owner._effective_connection=effective
             if permission_mode is not None and existing:raise ValueError('Use this chat’s permission settings before sending.')
             owner._request_permission_mode=workspace_permissions.validate(owner.connection_kind,permission_mode,owner.permission_modes(owner.connection_kind,existing)) if permission_mode is not None else None
             result=owner._start_chat(bid,text,history,welcome,schedule_id,organization_id,keep_warm_id,resolved_chat_id,files)
             self.job=owner.job;self.execution=owner.execution
+            if fallback_from:
+                try:self.link_continuation(bid,fallback_from,result['chat_id'],'handoff')
+                except OSError as exc:self.errors.record(exc,'paid fallback conversation link',self.connections.redact)
             return result
 
     def _start_chat(self, bid, text, history, welcome=False, schedule_id=None, organization_id=None, keep_warm_id=None, chat_id=None, files=None):
@@ -3604,6 +3748,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             protocol_kind=self.agent.get('native_protocol') or self.connection_kind
             native = protocol_kind in NATIVE_AGENTS
             saved_connection = dict(getattr(self,'_effective_connection',self.preferences.get('connection', {})))
+            credential=saved_connection.get('credential','')
+            self._request_credential=credential
             if native and self.connection_kind!='configured' and not saved_connection.get('model'):
                 raise ValueError('Choose your model in Connect AI before sending a request.')
             if self.connection_kind == 'codex' and not saved_connection.get('effort'):
@@ -3726,11 +3872,12 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             temporary_chat=native and os.environ.get('AURA_TRANSIENT_NATIVE_TEST')=='1'
             if temporary_chat and kind not in {'codex','claude','pi','omp'}:
                 raise ValueError('Use a separate test profile for this AI app to keep its chat history isolated.')
-            env = self.agent_environment()
+            env = self.agent_environment(credential=credential,model=saved_connection.get('model',''))
             account = (chat or {}).get('account_id') if chat else getattr(self,'_request_account',None)
-            if kind=='claude' and account:
-                # The chosen Claude account for this chat; its own sign-in otherwise. An API key would take precedence.
-                env.pop('ANTHROPIC_API_KEY',None);env.update(workspace_accounts.claude_env(account))
+            if kind=='claude':
+                if credential or saved_connection.get('billing_access')=='api':account=None
+                claude_environment(env,credential,subscription=bool(account) or saved_connection.get('billing_access')=='signin')
+                if account:env.update(workspace_accounts.claude_env(account))
             job = {'id': new_id(12), 'business_id': bid, 'status': 'working', 'reply': '', 'activity': [],
                    'created': time.time(), 'updated': time.time(), 'progress': 'Starting your AI'}
             job['output_destination']=output_project['name'] if output_project else 'Workspace files'
@@ -3747,7 +3894,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 if getattr(self,'_request_permission_mode',None) is not None:chat['permission_mode']=self._request_permission_mode
                 if getattr(self,'_request_project',''):chat['project']=self._request_project
                 elif getattr(self,'_request_folder',''):chat['native_workspace']=self._request_folder
-                if getattr(self,'_request_account',None) and self.connection_kind=='claude':chat['account_id']=self._request_account
+                if account and self.connection_kind=='claude':chat['account_id']=account
                 if chat.get('project'):
                     project=next((p for p in workspace_chat_organization.projects(self,bid) if p['name']==chat['project']),None)
                     if project and project.get('folder'):
@@ -3779,7 +3926,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             elif getattr(self,'_request_goal',None)=='':chat['goal_id']='';chat.pop('continuation',None)
             job['new_native_chat']=native and not chat.get('native_id')
             job['subagents']=copy.deepcopy(workspace_delegation.retain(chat.get('subagents',[])))
-            job.update(chat_id=chat['id'], model=chat['model'], effort=chat['effort'])
+            job.update(chat_id=chat['id'], model=chat['model'], effort=chat['effort'], connection={k:saved_connection.get(k,'') for k in ('kind','model','effort','credential','billing_access','billing_label')})
             job['limit_recovery']=bool(getattr(self,'_limit_recovery',False))
             if getattr(self,'_source_task',None):
                 binding=workspace_projects.binding(bid,'task',self._source_task)
@@ -3875,7 +4022,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             run=ChatRun(self,assistant=assistant,bid=bid,chat=chat,command=command,effort=effort,env=env,execution=execution,job=job,keep_warm_id=keep_warm_id,kind=kind,model=model,native=native,native_id=native_id,native_root=native_root,native_spec=native_spec,nonce=locals().get('nonce'),prompt=prompt,proof=proof,root=root,text=text,welcome=welcome)
             execution.requests.changed=lambda rows:run.update(requests=rows)
             run.start()
-            return {'id': job['id'], 'status': job['status'], 'chat_id':chat['id'],'business_id':bid,'workspace':str(root),'references':job.get('references',[]),'goal_id':job.get('goal_id','')}
+            return {'id': job['id'], 'status': job['status'], 'chat_id':chat['id'],'business_id':bid,'workspace':str(root),'references':job.get('references',[]),'goal_id':job.get('goal_id',''),'connection':job['connection']}
 
     def stop_chat(self, bid, ident):
         # The bookkeeping holds AURA's lock; stopping the app does not, so an app that has hung can't hold up AURA.

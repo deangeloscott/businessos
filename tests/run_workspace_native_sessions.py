@@ -21,6 +21,8 @@ for line in sys.stdin:
  if kind=='codex':
   if op=='initialize':
    initializations+=1;assert initializations==1;emit({'id':i,'result':{}})
+  elif op=='account/read':emit({'id':i,'result':{'account':{'type':'chatgpt'}}})
+  elif op=='config/read':emit({'id':i,'result':{'config':{'model_provider':'openai'}}})
   elif op=='thread/start':
    assert m['params']['developerInstructions']=='Fixture guidance'
    emit({'id':i,'result':{'thread':{'id':'native'}}})
@@ -71,16 +73,16 @@ def main():
         root=Path(td);fixture=root/'native.py';fixture.write_text(FIXTURE,encoding='utf-8')
         for kind in ('codex','claude','pi','omp'):
             sessions=Sessions();key=(str(root),'studio',kind);updates=[]
-            def request(number,native_id=None,text=None):
+            def request(number,native_id=None,text=None,access='signin' if kind=='codex' else ''):
                 text=text or 'Message '+str(number)
-                execution=Execution();execution.interactive=True;execution.connection={};result={}
+                execution=Execution();execution.interactive=True;execution.connection={'billing_access':access};result={}
                 execution.aura_title=text;execution.aura_instructions='Fixture guidance'
                 argv=[sys.executable,'-u',str(fixture),kind,'exec' if kind=='codex' else '--print']
                 def update(**v):updates.append(v)
                 def launch():
                     return workspace_codex.run(argv,root,text,native_id,'fixture','',update,dict(os.environ),execution) if kind=='codex' else workspace_agents.run(argv,kind,root,dict(os.environ),text,native_id,'fixture','',update,execution)
                 def run():
-                    try:result.update(sessions.run(key,{'kind':kind},text,native_id,execution,update,launch,root))
+                    try:result.update(sessions.run(key,{'kind':kind,'billing_access':access},text,native_id,execution,update,launch,root))
                     except Exception as error:result['error']=error
                 worker=threading.Thread(target=run);worker.start()
                 return execution,result,worker
@@ -111,6 +113,10 @@ def main():
                     wait(lambda:any(u.get('native_maintenance',{}).get('type')=='cache_warming_end' for u in updates))
                     assert session.last_activity==old,'Native warming reset the inactivity timer'
                 assert sessions.release_idle(key) and second.process.poll() is not None and key not in sessions.items
+                if kind=='codex':
+                    wrong,result3,worker3=request(3,access='api');worker3.join(8)
+                    assert not worker3.is_alive() and 'sign-in or provider changed' in str(result3.get('error'))
+                    assert not wrong.requests.snapshot(), 'Codex started work on a different billing route'
             finally:sessions.close()
     print('Native sessions passed: two messages, one process/initialization, retained native grants, scoped stale Stop and clean shutdown across Codex/Claude/Pi/OMP.')
 

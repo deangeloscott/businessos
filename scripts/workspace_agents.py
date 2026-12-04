@@ -502,6 +502,7 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
     from workspace_delegation import Tracker
     delegation = Tracker(update)
     argv=base_command(command)
+    signer=''
     interactive=bool(execution and execution.interactive and kind in {'pi','omp','claude'})
     if kind in {'pi','omp'}:
         argv += ['--mode','rpc'] if interactive else ['--print','--mode','json']
@@ -510,6 +511,16 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
         if kind=='omp':argv+=['--cwd',str(cwd)]
         argv=execution_command(argv,kind,model,effort)
     elif kind=='claude':
+        connection=getattr(execution,'connection',{})
+        access,credential=connection.get('billing_access'),connection.get('credential')
+        if access in {'signin','api'} or credential:
+            from workspace_accounts import claude_identity,claude_plan_signer
+            identity=claude_identity(argv,env,cwd)
+            signer=claude_plan_signer(identity,env) if access=='signin' else ''
+            if access=='signin' and not signer:
+                raise ValueError('Claude Code did not confirm its subscription. Check its sign-in or choose a different model route.')
+            if (access=='api' or credential) and (identity.get('apiProvider'),identity.get('authMethod'))!=('firstParty','api_key'):
+                raise ValueError('Claude Code did not confirm Anthropic API access. Check its native provider settings or choose another route.')
         argv += ['-p','--output-format','stream-json','--verbose']
         if getattr(execution,'native_agent',''):argv+=['--agent',execution.native_agent]
         if interactive:argv += ['--input-format','stream-json','--permission-prompt-tool','stdio']
@@ -673,7 +684,10 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
                 elif event_type in {'tool_execution_end','tool_end','tool_result'}:
                     update(progress='Tool finished. Continuing the request')
                 elif event_type=='rate_limit_event' and kind=='claude':
-                    update(quota_windows=workspace_usage.claude_limits(event.get('rate_limit_info')))
+                    rate_limit=event.get('rate_limit_info') or {}
+                    if isinstance(rate_limit,dict):
+                        update(quota_windows=workspace_usage.claude_limits(rate_limit),
+                               quota_signer=signer if not rate_limit.get('isUsingOverage') else '')
             code=process.wait()
         except BaseException:
             # End the app before the with-block closes its output: on Windows that close waits on the reader

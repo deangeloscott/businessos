@@ -107,7 +107,7 @@ def interface():
                    'provider_sign_in': bool(app.get('provider_sign_in')), 'sign_in_hint': app.get('sign_in_hint', ''),
                    'terminal': 'resume' in app and kind != 'antigravity',
                    # Apps that only use their own plan's sign-in have no use for API keys.
-                   'api_keys': kind in {'pi', 'omp', 'hermes'}}
+                   'api_keys': kind in {'claude', 'pi', 'omp', 'hermes'}}
             for kind, app in APPS.items()}
 
 

@@ -5,6 +5,7 @@ from http.server import ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode
 from urllib.error import HTTPError
+from unittest.mock import patch
 import json
 import re
 import os
@@ -310,6 +311,19 @@ time.sleep(30)
             call(f'/api/file?business={bid}&path=instances/other-business/context/business.json', expect=400)
             call(f'/api/file?business={bid}&path=../local-pointer.json', expect=400)
             call(f'/api/file?business={bid}&path=.businessos/workspace.json', expect=400)
+            from remember import remember
+            from forget import forget
+            asset = remember(bid,{'objects':[{'object_type':'Asset','content':{
+                'asset_type':'document','business_role':'Saved note','version':'1','status':'active',
+                'location_reference':note.relative_to(workspace_root()).as_posix()}}]})['objects'][0]['id']
+            try:
+                with patch('workspace_ui.asset_records', side_effect=AssertionError('Files must use the records already read')):
+                    saved = call('/api/files?business='+bid+'&refresh=1')['items']
+                refs = [f for f in saved if f['name']=='hello.txt']
+                assert len(refs)==1 and refs[0]['asset'] and refs[0]['path'].startswith('asset/')
+                assert call(f'/api/file?business={bid}&path='+refs[0]['path'])['text']=='An actual saved file.'
+            finally:
+                forget(bid,asset,recoverable=False)
             # Explicit links expose only the selected business's chosen files;
             # linking and unlinking must never copy, edit or delete originals.
             linked_folder = base / 'Brand files'
@@ -350,7 +364,13 @@ time.sleep(30)
             assert any(r['kind']=='Recipe' and r['category']=='E-commerce' for r in catalog)
             assert any(r['kind'] == 'Workflow' for r in catalog) and any(r['kind'] == 'Recipe' for r in catalog)
             assert call('/api/document?path=' + catalog[0]['path'])['text']
-            assert Path(call('/api/library/item?key='+catalog[0]['key'])['location'])==ROOT/catalog[0]['path']
+            with patch.object(app,'library_items',side_effect=AssertionError('Opening a Library item must reuse the listing')):
+                assert Path(call('/api/library/item?key='+catalog[0]['key'])['location'])==ROOT/catalog[0]['path']
+            with patch.object(app,'library_items',wraps=app.library_items) as load_catalog:
+                call('/api/library?refresh=1')
+                call('/api/preferences',{'business':bid,'library':{'recent':[catalog[0]['key']],'favorites':[]}})
+                call('/api/library/item?key='+catalog[0]['key'])
+                load_catalog.assert_called_once_with(False)
             call('/api/document?path=scripts/workspace_ui.py', expect=400)
             skill=next(r for r in catalog if r['kind']=='Skill' and any(s['status']=='Included with AURA' for s in r['sources']))
             assert call('/api/library/item?key='+skill['key'])['text']
@@ -665,7 +685,9 @@ def emit(v): print(json.dumps(v),flush=True)
 def history():return json.loads(log.read_text()) if log.exists() else []
 def respond(text):
  if kind=='antigravity' and text.startswith('{'):text=json.loads(text)['message']['content']
- payload={'key_available':os.environ.get('FAL_KEY')=='aura-fixture-key-never-use-with-a-provider','argv':sys.argv[2:]}
+ payload={'key_available':os.environ.get('FAL_KEY')=='aura-fixture-key-never-use-with-a-provider','argv':sys.argv[2:],
+          'anthropic_key':os.environ.get('ANTHROPIC_API_KEY')=='aura-test-anthropic',
+          'openrouter_key':os.environ.get('OPENROUTER_API_KEY')=='aura-test-openrouter'}
  reply=json.dumps(payload)
  if 'Welcome me to my AURA workspace' in text:
   paths=[re.search(label+r': ([^\\n]+)',text).group(1) for label in ('Skill file','Business file')]
@@ -677,7 +699,11 @@ def respond(text):
  log.write_text(json.dumps(messages))
  return reply
 live=('acp' in sys.argv) or ('rpc' in sys.argv and '--no-session' not in sys.argv) or '--permission-prompt-tool' in sys.argv
-if 'models' in sys.argv:
+if sys.argv[-3:]==['auth','status','--json']:
+ paid=bool(os.environ.get('ANTHROPIC_API_KEY')) or Path(__file__).with_suffix('.native-api').exists()
+ emit({'loggedIn':True,'apiProvider':'firstParty','authMethod':'api_key' if paid else 'claude.ai',
+       'subscriptionType':None if paid else 'pro','email':'fixture@example.invalid'})
+elif 'models' in sys.argv:
  print('gemini-fixture\\tGemini fixture')
 elif 'sessions' in sys.argv:
  emit({'id':ident,'messages':history()})
@@ -765,6 +791,68 @@ else:
                     assert result['status']=='complete' and all(result['setup'].values()), (kind,result)
                     assert 'AURA_SETUP' not in result['reply'], 'verify the raw native reply before hiding its marker from the user'
                     assert not call('/api/chats?business=other-business')['items']
+                # Saving keys keeps the app default and existing chats on the subscription. An explicit same-model
+                # route change restarts the native process with exactly the selected credential.
+                import workspace_accounts
+                def send_claude(text, **fields):
+                    job=call('/api/chat',{'business':bid,'text':text,**fields},expect=202)
+                    for _ in range(100):
+                        result=call(f'/api/chat?business={bid}&id={job["id"]}')
+                        if result['status']!='working':break
+                        time.sleep(.05)
+                    assert result['status']=='complete', result
+                    return job,json.loads(result['reply'])
+                with patch.object(workspace_accounts,'load',return_value={
+                    'accounts':[],'claude_default':'','policy':{**workspace_accounts.POLICY,'api_fallback_model':'claude-fixture'}}):
+                    change={'kind':'claude','model':'claude-fixture','effort':'high'}
+                    call('/api/connect',change)
+                    for provider in ('anthropic','openrouter'):
+                        call('/api/connections/save',{'provider':provider,'key':'aura-test-'+provider})
+                    routes=[r for m in call('/api/model-catalog?kind=claude')['models'] for r in m['routes']]
+                    assert {(r['credential'],r['billing_label']) for r in routes}=={('','Subscription'),('anthropic','Anthropic API')}
+                    call('/api/connect',{**change,'credential':'openrouter'},expect=400)
+                    assert call('/api/state?business='+bid)['connection']['presets']['claude']['credential']==''
+                    native,payload=send_claude('Use my subscription',chat_id='',connection=change)
+                    assert payload['key_available'] and not payload['anthropic_key'] and not payload['openrouter_key']
+                    chat_id=native['chat_id']
+                    # A native billing change can leave the process environment identical. Reopen the session
+                    # so the app confirms its changed route before sending a prompt.
+                    mode_file=fixture2.with_suffix('.native-api')
+                    initial_pid=app.executions[native['id']].process.pid
+                    mode_file.touch()
+                    app.option_cache.clear()
+                    call('/api/chats/model',{**change,'business':bid,'id':chat_id,'credential':''})
+                    native_api,payload=send_claude('Use the app’s native API route',chat_id=chat_id)
+                    assert native_api['connection']['billing_access']=='api' and not payload['anthropic_key']
+                    assert app.executions[native_api['id']].process.pid!=initial_pid
+                    mode_file.unlink()
+                    app.option_cache.clear()
+                    call('/api/chats/model',{**change,'business':bid,'id':chat_id,'credential':'anthropic'})
+                    paid,payload=send_claude('Use this API route',chat_id=chat_id)
+                    assert paid['connection']['billing_label']=='Anthropic API'
+                    assert payload['key_available'] and payload['anthropic_key'] and not payload['openrouter_key']
+                    call('/api/chats/model',{**change,'business':bid,'id':chat_id,'credential':''})
+                    fallback={'model':'claude-fixture','action':'confirmed'}
+                    pending={'business':bid,'text':'A new message','chat_id':chat_id,'connection':change,'api_fallback':fallback}
+                    call('/api/chat',pending,expect=400)
+                    signer=workspace_accounts.claude_plan_signer({'loggedIn':True,'apiProvider':'firstParty',
+                        'authMethod':'claude.ai','subscriptionType':'pro','email':'fixture@example.invalid'}, {})
+                    record={'provider':'anthropic','mode':'subscription','checked_at':time.time(),'signer':signer,
+                            'windows':[{'name':'5-hour limit','status':'rejected','resets_at':time.time()+300}]}
+                    app.usage_accounts['claude-events']=[{**record,'signer':'a-different-account'}]
+                    call('/api/chat',pending,expect=400)
+                    app.usage_accounts['claude-events']=[record]
+                    call('/api/chat',{**pending,'api_fallback':{**fallback,'action':'auto'}},expect=400)
+                    source=app.source_chat(bid,chat_id)
+                    source['status']='error'
+                    call('/api/chat',{**pending,'text':'Use this API route'},expect=400)
+                    source['status']='complete'
+                    fork,payload=send_claude('A new message',chat_id=chat_id,connection=change,api_fallback=fallback)
+                    assert fork['chat_id']!=chat_id and fork['connection']['credential']=='anthropic' and payload['anthropic_key']
+                    call('/api/connections/remove',{'provider':'anthropic'})
+                    call('/api/chat',{'business':bid,'text':'API key removed','chat_id':fork['chat_id']},expect=400)
+                    call('/api/connections/remove',{'provider':'openrouter'})
+                    app.usage_accounts.pop('claude-events',None)
                 picker={'kind':'pi','view':'favorites','favorites':['fixture/model'],'providers':['fixture'],
                         'efforts':{'fixture/model':'high','fixture/another-model':'low'}}
                 call('/api/preferences',{'model_picker':picker})

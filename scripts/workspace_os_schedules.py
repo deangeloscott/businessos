@@ -284,10 +284,15 @@ def follow():
     return moved
 
 
-def create(bid,app,name,when,prompt,model='',effort='',permission='',workspace=None,model_name=''):
+def create(bid,app,name,when,prompt,model='',effort='',permission='',workspace=None,model_name='',credential='',billing_label='',billing_access='',account_id=''):
     """Add a task to the computer's scheduler using the chosen app or task permission setting."""
     import workspace_permissions
+    from workspace_connections import Connections,billing_label as label
     if app not in APPS:raise ValueError('This app keeps its own scheduler; set the task up there.')
+    Connections(state_dir()).require_scheduled_key(app,model,credential)
+    if credential:
+        billing_label=billing_label or label('api',credential)
+        billing_access=billing_access or 'api'
     name=str(name or '').strip()[:120];prompt=str(prompt or '').strip()
     if not name or not prompt or len(prompt)>20000:raise ValueError('Give the task a name and instructions of up to 20,000 characters.')
     root=Path(workspace or workspace_root()).resolve()
@@ -299,6 +304,7 @@ def create(bid,app,name,when,prompt,model='',effort='',permission='',workspace=N
     if not (root/'instances'/bid).is_dir():raise ValueError('Choose a business in this workspace.')
     task={'id':new_id(9).replace('-','x'),'business_id':bid,'app':app,'name':name,'prompt':prompt,'when':parse_when(when),'model':model,'model_name':str(model_name or '')[:120],'effort':effort,
           'permission':permission,'workspace':str(root),'created':time.time(),'paused':False,'path':os.environ.get('PATH','')}
+    task.update(credential=credential,billing_label=billing_label,billing_access=billing_access,account_id=account_id)
     with scheduler_change():
         try:
             _place(task)
@@ -338,12 +344,22 @@ def _change(ident,action,values=None):
     elif action=='edit':
         values=dict(values or {})
         if 'when' in values:task['when']=parse_when(values['when'])
-        for key in ('name','prompt','model','effort'):
+        for key in ('name','prompt','model','model_name','effort','billing_label','billing_access'):
             if key in values and str(values[key]).strip():task[key]=str(values[key]).strip()
+        if 'credential' in values:
+            task['credential']=values['credential']
+            task['account_id']=values.get('account_id','')
+            if 'billing_label' not in values:task.pop('billing_label',None)
+            if 'billing_access' not in values:task.pop('billing_access',None)
+        elif task.get('model')!=previous.get('model'):
+            for key in ('credential','billing_label','billing_access','model_name','account_id'):task.pop(key,None)
         if values.get('permission'):
             from workspace_permissions import validate
             mode=values['permission']
             task['permission']=validate(task['app'],FULL[task['app']] if mode=='full' else mode)
+        if 'credential' in values:
+            from workspace_connections import Connections
+            Connections(state_dir()).require_scheduled_key(task['app'],task.get('model',''),task['credential'])
     elif action=='remove':
         _remove_native(ident)
         definition_path(ident).unlink(missing_ok=True);definition_path(ident).with_suffix('.runs.json').unlink(missing_ok=True)
@@ -410,7 +426,7 @@ def run(ident):
     """What the scheduler calls: one request through the task's app, in its workspace, with its chosen permission."""
     import workspace_agents,workspace_codex
     from workspace_execution import Execution
-    from workspace_connections import Connections
+    from workspace_connections import Connections, claude_environment
     task=load(ident);started=time.strftime('%Y-%m-%dT%H:%M:%S');record={'at':started,'status':'error'}
     lock=_lock(ident)
     try:
@@ -424,8 +440,17 @@ def run(ident):
         choice=next((a for a in workspace_ui.installed_agents() if a['id']==task['app'] and a.get('argv')),None)
         if not choice:raise ValueError(f"{NAMES.get(task['app'],task['app'])} isn't installed on this computer anymore, or isn't where it was when this task was set up.")
         command=list(choice['argv'])
-        env={**os.environ,**Connections(state_dir()).environment(),'BUSINESSOS_WORKSPACE':task['workspace'],'PYTHONUTF8':'1'}
+        credential=task.get('credential','')
+        connections=Connections(state_dir())
+        env={**os.environ,**connections.request_environment(task['app'],task.get('model',''),credential),
+             'BUSINESSOS_WORKSPACE':task['workspace'],'PYTHONUTF8':'1'}
+        if task['app']=='claude':
+            claude_environment(env,credential,subscription=task.get('billing_access')=='signin')
+            if task.get('account_id') and task.get('billing_access')=='signin':
+                from workspace_accounts import claude_env
+                env.update(claude_env(task['account_id']))
         execution=Execution();execution.permission=task.get('permission','native')
+        execution.connection={k:task.get(k,'') for k in ('credential','billing_access')}
         # The task's name, not the opening instructions, is what the app's own chat history shows for this run.
         execution.aura_title=(task['name']+' · scheduled')[:80]
         # Apps that title a chat by its first words (Codex here) show the task's name.
@@ -437,9 +462,9 @@ def run(ident):
             result=workspace_codex.run(command,Path(task['workspace']),prompt,None,task.get('model',''),task.get('effort',''),lambda **v:None,env,execution)
         else:
             result=workspace_agents.run(command,task['app'],Path(task['workspace']),env,prompt,None,task.get('model',''),task.get('effort',''),lambda **v:None,execution)
-        record.update(status='complete',reply=str(result.get('reply') or '')[:4000])
+        record.update(status='complete',reply=connections.redact(str(result.get('reply') or ''))[:4000])
     except Exception as error:  # the run's own record says what happened; nothing else is waiting on it
-        record['error']=str(error)[:600]
+        record['error']=Connections(state_dir()).redact(str(error))[:600]
     finally:
         history=(runs(ident)+[record])[-20:]
         try:
@@ -464,15 +489,18 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('action',choices=['create','list','pause','resume','remove','remove-all','edit','run'])
     ap.add_argument('id',nargs='?');ap.add_argument('--business-id');ap.add_argument('--app');ap.add_argument('--name');ap.add_argument('--when')
-    ap.add_argument('--prompt-file');ap.add_argument('--model',default='');ap.add_argument('--effort',default='');ap.add_argument('--permission',default='');ap.add_argument('--state')
+    ap.add_argument('--prompt-file');ap.add_argument('--model',default='');ap.add_argument('--effort',default='');ap.add_argument('--permission',default='');ap.add_argument('--credential',default=None);ap.add_argument('--state')
     a=ap.parse_args()
     if a.state:os.environ['AURA_STATE_DIR']=a.state
     prompt=Path(a.prompt_file).read_text(encoding='utf-8') if a.prompt_file else None
     if a.action=='run':run(a.id);return
     if a.action=='list':result=listed()
     elif a.action=='remove-all':result=remove_all()
-    elif a.action=='create':result=create(a.business_id,a.app,a.name,a.when,prompt,a.model,a.effort,a.permission)
-    elif a.action=='edit':result=change(a.id,'edit',{k:v for k,v in {'when':a.when,'prompt':prompt,'name':a.name,'model':a.model,'effort':a.effort,'permission':a.permission}.items() if v})
+    elif a.action=='create':result=create(a.business_id,a.app,a.name,a.when,prompt,a.model,a.effort,a.permission,credential=a.credential or '')
+    elif a.action=='edit':
+        values={k:v for k,v in {'when':a.when,'prompt':prompt,'name':a.name,'model':a.model,'effort':a.effort,'permission':a.permission}.items() if v}
+        if a.credential is not None:values['credential']=a.credential
+        result=change(a.id,'edit',values)
     else:result=change(a.id,a.action)
     # The saved search path and command are bookkeeping; leave them out of what the AI reads.
     tidy=lambda row:{k:v for k,v in row.items() if k not in {'path','runner'}} if isinstance(row,dict) else row

@@ -21,6 +21,75 @@ PRESETS = [
 ]
 WINDOWS = os.name == 'nt'
 MODEL_PROVIDERS = {'openai', 'anthropic', 'google', 'xai', 'openrouter'}
+MODEL_ENV = {ident: env for ident, _, env, _ in PRESETS if ident in MODEL_PROVIDERS}
+MODEL_NAMES = {ident: name for ident, name, _, _ in PRESETS if ident in MODEL_PROVIDERS}
+MODEL_AUTH_ENV = {*MODEL_ENV.values(), 'GOOGLE_API_KEY', 'ANTHROPIC_AUTH_TOKEN'}
+
+
+def model_key(app, model):
+    """The saved credential this app can receive for the selected native provider."""
+    if app == 'claude':
+        return 'anthropic'
+    if app in {'pi', 'omp'}:
+        return model.split('/', 1)[0] if '/' in model else ''
+    if app=='hermes':
+        provider,_,_=model.partition(':')
+        return {'openrouter':'openrouter','openai-api':'openai','anthropic':'anthropic','gemini':'google','xai':'xai'}.get(provider,'')
+    return ''
+
+
+def claude_environment(env, credential='', subscription=False):
+    """Apply the explicit choice within this process. Leave native credentials to Claude Code."""
+    if credential or subscription:
+        if any(env.get('CLAUDE_CODE_USE_'+provider,'').lower() in {'1','true','yes'} for provider in ('BEDROCK','VERTEX','FOUNDRY')):
+            raise ValueError('Claude Code is using a native cloud provider. Choose its managed route.')
+        env.pop('ANTHROPIC_AUTH_TOKEN',None)
+        if credential:
+            if env.get('ANTHROPIC_BASE_URL','').rstrip('/') not in {'','https://api.anthropic.com'}:
+                raise ValueError('Claude Code is using a custom endpoint. Use its managed route for that endpoint.')
+            env.pop('CLAUDE_CODE_OAUTH_TOKEN',None)
+        else:env.pop('ANTHROPIC_API_KEY',None)
+    return env
+
+
+def billing_label(access, provider='', app='Your AI app'):
+    if access == 'signin':
+        return 'Subscription'
+    if access == 'local':
+        return 'Local'
+    if access == 'openrouter':
+        return 'OpenRouter API'
+    if access == 'api' and provider in MODEL_NAMES:
+        return MODEL_NAMES[provider] + ' API'
+    return 'Managed by ' + app
+
+
+def catalog_source(app, model):
+    raw=model.get('provider') or app
+    bare=model['id']
+    for separator in ('/', ':'):
+        if bare.startswith(raw+separator):
+            bare=bare[len(raw)+1:]
+            break
+    family={'openai-codex':'openai','openai-api':'openai','gemini':'google','anthropic-oauth':'anthropic',
+            'google-gemini-cli':'google','google-vertex':'google','google-antigravity':'google','xai-oauth':'xai'}.get(raw,raw)
+    if raw=='openrouter':
+        maker=bare.split('/',1)[0]
+        family={'openai':'openai','anthropic':'anthropic','google':'google','x-ai':'xai','xai':'xai'}.get(maker,'other')
+        return raw,bare,family,'openrouter'
+    if re.fullmatch(r'\d*local',raw,re.I) or raw.lower() in {'ollama','lmstudio','llama.cpp','llamacpp'}:
+        return raw,bare,'local','local'
+    access=model.get('access') or {'openai-codex':'signin','anthropic-oauth':'signin','openai-api':'api'}.get(raw)
+    if not access and (app in {'pi','omp'} and raw in {'openai','google','xai'} or app=='hermes' and raw in {'gemini','xai'}):
+        access='api'
+    access=access or ('google-app' if app=='antigravity' else 'provider' if raw in MODEL_PROVIDERS else 'app-'+app)
+    return raw,bare,family,access
+
+
+def saved_key_label(app, provider):
+    if provider=='anthropic' and app!='claude':
+        return 'Anthropic key · Native auth'
+    return billing_label('api',provider)
 
 
 def protect(data, decrypt=False):
@@ -154,11 +223,32 @@ class Connections:
             self.write(rows)
         self.session.pop(ident, None)
 
-    def environment(self):
-        return {r['env']: r['key'] for r in self.all().values()}
+    @staticmethod
+    def is_model(ident, record):
+        return ident in MODEL_PROVIDERS or record.get('category') == 'models' or record['env'] in MODEL_AUTH_ENV
 
-    def guidance(self):
-        rows = [r for r in self.rows()['items'] if r['status'] != 'Not added']
+    def environment(self, *, model_key='', discover=False):
+        return {r['env']: r['key'] for ident, r in self.all().items()
+                if (not self.is_model(ident, r) or discover or model_key and ident == model_key)}
+
+    def request_environment(self, app, model, credential):
+        provider = model_key(app, model)
+        if credential and (credential != provider or credential not in MODEL_PROVIDERS):
+            raise ValueError('Choose an API route supported by this model and AI app.')
+        env = self.environment(model_key=credential)
+        if credential and not env.get(MODEL_ENV[credential]):
+            raise ValueError(f'Add the {MODEL_NAMES[credential]} key in Settings → API keys, or choose another model route.')
+        return env
+
+    def require_scheduled_key(self, app, model, credential):
+        if credential:
+            self.request_environment(app,model,credential)
+            if credential not in self.stored() or credential in self.session:
+                raise ValueError('Save this key on this computer in Settings → API keys so the task can use it when AURA is closed.')
+
+    def guidance(self, credential=''):
+        rows = [r for r in self.rows()['items'] if r['status'] != 'Not added'
+                and (r['category'] != 'models' or r['id'] == credential or not r['saved'])]
         if not rows:
             return ''
         return ('\nAPI credentials available to tools in this process (not verified accounts): ' +
@@ -170,7 +260,7 @@ class Connections:
     def redact(self, text):
         text = redact(text)
         try:
-            values = self.environment().values()
+            values = self.environment(discover=True).values()
         except ValueError:
             values = [r['key'] for r in self.session.values()]
         for value in values:

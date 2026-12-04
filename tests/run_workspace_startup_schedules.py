@@ -281,6 +281,27 @@ def main():
                             argv=execute.call_args.args[0]
                             assert ('--sandbox' not in argv) if sandbox is None else argv[argv.index('--sandbox')+1]==sandbox
                             computer.change(fixture['id'],'remove')
+                    from workspace_connections import Connections
+                    import workspace_agents
+                    credentials={
+                        'anthropic':{'env':'ANTHROPIC_API_KEY','key':'fixture-anthropic'},
+                        'openrouter':{'env':'OPENROUTER_API_KEY','key':'fixture-openrouter'},
+                        'fal':{'env':'FAL_KEY','key':'fixture-tool'}}
+                    claude_fixture={'id':'claude','name':'Claude Code','argv':['not-a-real-command']}
+                    with patch.object(Connections,'stored',return_value=credentials), \
+                         patch.object(view,'installed_agents',return_value=[claude_fixture]), \
+                         patch.object(workspace_agents,'run',return_value={'reply':'Test run'}) as execute:
+                        paid=computer.create(bid,'claude','Paid digest','daily 10:00','Check notes.',model='haiku',credential='anthropic')
+                        assert 'fixture-anthropic' not in computer.definition_path(paid['id']).read_text()
+                        computer.run(paid['id'])
+                        env=execute.call_args.args[3]
+                        assert env['ANTHROPIC_API_KEY']=='fixture-anthropic' and env['FAL_KEY']=='fixture-tool'
+                        assert env.get('OPENROUTER_API_KEY')!='fixture-openrouter'
+                        credentials.pop('anthropic')
+                        computer.run(paid['id'])
+                        assert execute.call_count==1 and computer.runs(paid['id'])[-1]['status']=='error'
+                        assert 'Add the Anthropic key' in computer.runs(paid['id'])[-1]['error']
+                        computer.change(paid['id'],'remove')
                     try:computer.create(bid,'claude','Bad','every monday morning','x');raise AssertionError('expected the timing format')
                     except ValueError as error:assert 'weekly mon 09:00' in str(error)
                     row=next(t for t in schedules.inventory()['items'] if t.get('scheduler')=='computer')

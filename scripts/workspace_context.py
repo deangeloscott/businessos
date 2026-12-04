@@ -129,7 +129,7 @@ def inventory(app,bid,query='',kind='',limit=20,assistant_id=None):
         for row in app.file_inventory(bid,{'q':query,'limit':60})['items']:
             add('file',row['path'],row['name'],row['path'])
     if not kind or kind=='library':
-        for row in app.cached_read(('context-library',app.library_checked),lambda:app.library_items()['items'],seconds=10):
+        for row in app.library_snapshot()['items']:
             if row.get('kind') in {'Workflow','Recipe','Skill'}:
                 variants=row.get('variants') or [row]
                 for variant in variants:add('library',row['key'],row.get('title') or row.get('name') or row['key'],(row.get('subtype') or row['kind'])+((' · '+str(variant.get('app') or variant.get('source') or variant.get('key'))) if len(variants)>1 else ''),variant['key'] if len(variants)>1 else None)

@@ -226,13 +226,13 @@ The local app runs one task at a time. A task can use whatever actual tools this
 
 ## Optional API connections
 
-**Settings → API connections** accepts keys for OpenAI, Anthropic, Google Gemini, xAI/Grok, OpenRouter, Kie AI, fal.ai, Higgsfield, and ElevenLabs. **Other service** accepts a name and documented secret environment variable. These are convenient presets, not a capability registry or a provider allowlist for ordinary AURA work. Codex is an AI app using OpenAI or its configured provider; OpenRouter is a provider gateway. OpenCode is a separate AI app.
+**Settings → API keys** accepts keys for OpenAI, Anthropic, Google Gemini, xAI/Grok, OpenRouter, Kie AI, fal.ai, Higgsfield, and ElevenLabs. **Other service** accepts a name and documented secret environment variable. Use the AI app’s provider setup for custom model connections.
 
 Keys can be kept **for this session only**, or encrypted for the current Windows user using CurrentUser DPAPI in `%LOCALAPPDATA%/ViralTrac/Aura/api-keys.bin`. No plaintext fallback is used. macOS uses Keychain. Linux uses the available Secret Service keyring through `secret-tool` when a desktop D-Bus session is present. Session-only keys remain available if no protected backend exists or a keyring is locked; normal host-owned credentials continue to work. Keys never fall back to a plaintext file. Protected keys belong to the current OS user and do not travel with business files. Processes running as that Windows user may access them. Removing a key here does not revoke it at the provider or unset externally configured environment variables.
 
-The local server supplies keys as environment variables to agent processes launched here. Requests mention only service names and variable names, never values, so the agent can use appropriate documented APIs through its real tools. Read APIs do not return saved key values. Key fields are cleared after submission and dismissal. Browser storage, preferences, business memory, command arguments and access logs do not contain saved key values. The app redacts saved values from replies it displays; the host still owns its tool execution/logging, and agents must not print secrets. Keys are not installed globally or automatically attached to an unrelated already-open app.
+The local server supplies tool keys to the AI app it launches. It supplies a saved model key when you select the matching route in **AI apps → Models**, the chat model picker, or a task AURA runs through the computer’s scheduler. That last option requires a key saved on the computer so it can run with AURA closed. A task set up before billing routes were shown may need its route selected once if it relied on a saved model key. The AI app owns its native credential precedence and provider settings. Keys stay out of browser storage, workspace files, command arguments and access logs.
 
-Saving a key makes no provider request and displays **Not verified**. The first useful operation establishes actual access. Keys do not silently rewrite app provider routing or ensure that a subscription sign-in can use API billing; the host decides its authentication precedence. Native model discovery is refreshed after changes. This adds no AURA cloud account, API proxy, generation loop, or scheduler.
+Saving a key leaves your default route in place. AURA shows the selected billing route beside the model before you send. **Managed by [app]** means the app controls the route. Usage and spend show what the provider reports after the request.
 
 ## Lightweight background refresh
 
@@ -334,6 +334,8 @@ attempt on another saved account, a connected backup app, or after a reported re
 for your choice. Continuing the same native chat asks it to check its saved progress rather than repeat
 the original actions. Moving to another app carries a handoff (where the work stands and the latest exchanges); uncertain
 partial work stays available for review in the original app.
+
+Paid fallback is off until you choose a specific Anthropic API model in **Accounts & plan limits**. It follows the existing Chats preference. AURA can open a new API chat for a fresh Claude message when it can match a recent plan rejection to the active subscription. AURA leaves failed requests and scheduled runs for review before another attempt.
 
 Codex account changes also change its shared local sign-in. AURA waits for its Codex work to finish,
 releases idle connections, and checks the account through Codex before sending more work. Claude tokens

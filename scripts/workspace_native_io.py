@@ -54,11 +54,13 @@ def workspace_usage_limits(params):
 
 
 def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,child_model=''):
-    from workspace_codex import base_command
+    from workspace_codex import base_command, confirm_billing
     from workspace_delegation import Tracker
     from _process_errors import ErrorTail
     import workspace_usage
     mode=execution.permission
+    access=getattr(execution,'connection',{}).get('billing_access')
+    billing_info={}
     params={**execution.native_options.get('thread',{k:v for k,v in execution.native_options.items() if k!='initialize'}),'cwd':str(cwd),**({'model':model} if model else {})}
     guidance=getattr(execution,'aura_instructions','')
     if not native_id and guidance:
@@ -163,11 +165,21 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
                     # The acknowledgement precedes turn/completed. Keep reading
                     # so the native app can unwind its tools before stdin closes.
                     continue
-                if ident in {'aura-init','aura-thread','aura-turn','aura-goal-read','aura-goal-set','aura-goal-check','aura-goal-control'} and 'error' in event:
+                if ident in {'aura-init','aura-billing-account','aura-billing-config','aura-thread','aura-turn','aura-goal-read','aura-goal-set','aura-goal-check','aura-goal-control'} and 'error' in event:
                     raise ValueError(str(event['error'].get('message','Native request failed.')))
                 if ident=='aura-init':
                     send({'method':'initialized','params':{}})
-                    send({'id':'aura-thread','method':'thread/resume' if native_id else 'thread/start','params':params})
+                    if access in {'signin','api'}:
+                        send({'id':'aura-billing-account','method':'account/read','params':{'refreshToken':False}})
+                        send({'id':'aura-billing-config','method':'config/read','params':{'includeLayers':False}})
+                    else:send({'id':'aura-thread','method':'thread/resume' if native_id else 'thread/start','params':params})
+                elif ident in {'aura-billing-account','aura-billing-config'}:
+                    billing_info[ident]=event.get('result') or {}
+                    if len(billing_info)==2:
+                        provider=billing_info['aura-billing-config'].get('config',{}).get('model_provider') or 'openai'
+                        confirm_billing(billing_info.pop('aura-billing-account'),access,provider)
+                        billing_info.clear()
+                        send({'id':'aura-thread','method':'thread/resume' if native_id else 'thread/start','params':params})
                 elif ident=='aura-thread':
                     thread=((event.get('result') or {}).get('thread') or {}).get('id')
                     if not thread:raise ValueError('Codex did not return a native thread ID. No AI request was sent.')

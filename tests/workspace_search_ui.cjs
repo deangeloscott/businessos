@@ -22,7 +22,17 @@ context.api=async()=>chats;context.cachedApi=async path=>path.startsWith('/api/f
   records.push({title:'Hidden deleted goal',type:'Objective',ref:'obj_deleted',data:{extensions:{businessos:{goal:{deleted_at:500}}}}});
   records.push({title:'Old pricing finding',type:'Insight',ref:'insight',data:{status:'contradicted'}});
   files.items.push({name:'prep.md',saved_title:'Weekend prep checklist',path:'attachments/prep.md',modified:150});
-  await context.openShellSearch();
+  let releaseLibrary;
+  context.cachedApi=path=>path.startsWith('/api/files')?Promise.resolve(files):new Promise(resolve=>{releaseLibrary=resolve;});
+  const opening=context.openShellSearch();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(node('#shell-search-results').innerHTML,/data-search-file=/,'Files can appear while the Library is still loading');
+  node('#shell-search').value='guide';context.paintShellSearch();
+  assert.match(node('#shell-search-status').textContent,/Checking the Library/);
+  releaseLibrary(library);await opening;
+  assert.match(node('#shell-search-results').innerHTML,/data-search-library=/,'The same search gains Library results when ready');
+  node('#shell-search').value='';context.paintShellSearch();
+  context.cachedApi=async path=>path.startsWith('/api/files')?files:library;
   assert(!node('#shell-search-results').innerHTML.includes('Hidden'));
   assert(node('#shell-search-results').innerHTML.indexOf('data-search-file=')<node('#shell-search-results').innerHTML.indexOf('data-chat='),'Empty search uses dates across types');
   assert.match(node('#shell-search-status').textContent,/^Recent in this workspace/,'Before typing, Search shows your own recent things');

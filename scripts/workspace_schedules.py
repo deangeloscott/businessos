@@ -189,6 +189,8 @@ def inventory(codex_home=None, hermes_home=None, workspaces=(), antigravity_home
         for t in computer.listed():
             append(t['app'],'computer',t['id'],app=computer.NAMES.get(t['app'],t['app']),name=t['name'],description=t['prompt'],schedule=computer.when_text(t['when']),
                    schedule_raw=computer.rrule(t['when']),model=t.get('model',''),model_name=t.get('model_name',''),effort=t.get('effort',''),status=t['status'],next_run=t['next_run'],
+                   credential=t.get('credential',''),billing_label=t.get('billing_label',''),billing_access=t.get('billing_access',''),
+                   account_id=t.get('account_id',''),
                    last_run=t['last_run'],last_status=t['last_status'],last_error=t['last_error'],workspace=[t['workspace']],editable=True,scheduler='computer',
                    permission=t.get('permission','native'),
                    runtime="Runs on this computer's own scheduler while "+computer.runs_while())

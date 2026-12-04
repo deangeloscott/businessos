@@ -251,7 +251,7 @@ def resources(app,bid,ident):
             except (ValueError,OSError):label=Path(ref['id']).name;available=False
         elif ref['kind']=='library':
             import workspace_library
-            item=workspace_library.find(app.library_items()['items'],ref['id']);label=(item or {}).get('title') or 'Library item';available=item is not None
+            item=workspace_library.find(app.library_snapshot()['items'],ref['id']);label=(item or {}).get('title') or 'Library item';available=item is not None
         elif ref['kind']=='task':
             import workspace_schedules
             task=next((t for t in workspace_schedules.inventory()['items'] if t['id']==ref['id']),None);label=(task or {}).get('name') or 'Scheduled task';available=task is not None
