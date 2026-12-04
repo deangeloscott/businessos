@@ -365,7 +365,7 @@ async function showAccounts(app=''){
     section('omp',`<p class="small-note">${esc(data.native.omp)}</p>`+add('data-terminal-run="omp-login"')),
     section('hermes',`<p class="small-note">${esc(data.native.hermes)}</p><div class="inline-actions"><button type="button" class="secondary" data-terminal-run="hermes-login-claude">Add Claude account</button><button type="button" class="secondary" data-terminal-run="hermes-login-chatgpt">Add ChatGPT account</button></div>`),
     section('pi',`<p class="small-note">${esc(data.native.pi)}${data.pi?.installed?'':' Add account sets it up.'}</p>`+add(data.pi?.installed?'data-terminal-run="pi-add-account"':'data-pi-add')),
-    section('antigravity',`<p class="small-note">${esc(data.native.antigravity)}</p>`)].join('');
+    section('antigravity',`<p class="small-note">${esc(data.native.antigravity)}</p>`+add('data-terminal-run="antigravity-switch-account"','Switch account'))].join('');
   details('Accounts & plan limits',`<p class="shell-help">Use more than one subscription. Sign-ins stay protected on this computer.</p>
     <section class="accounts-section"><h3>When a plan limit is reached</h3>
       <label>Continue on another account or app<select data-policy="mode">${modes(p.mode)}</select></label>
@@ -3545,9 +3545,9 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(button.id==='setup-for-now'){rememberSetupClosed();$('#connect-dialog').close();$('#request').focus();}
   if(button.id==='setup-signin'&&button.dataset.command){
     $('#connect-dialog').close();
-    try{await window.auraTerminal.open({command:button.dataset.command});}
+    let opened;try{opened=await window.auraTerminal.open({command:button.dataset.command});}
     catch(error){openConnection(false);throw error;}
-    notice('After signing in, reopen AI connections to check again or try your request.');
+    if(opened)notice('After signing in, reopen AI connections to check again or try your request.');
   }
   if(button.id==='setup-retry')await checkConnections(true);
   if(button.id==='check-connections')await checkConnections(false);
@@ -4523,7 +4523,8 @@ function composerConnection(){
     :state.newChatConnection||{kind,model:d?.model||'',effort:d?.effort||'',...d?.presets?.[kind]};
 }
 function renderComposerPermissions(){
-  if(!state.data)return;const kind=composerConnection().kind,override=state.chatMeta?.permission_mode||(!state.chatMeta&&state.newChatPermission?.kind===kind?state.newChatPermission.mode:''),mode=override||state.data.harness_permissions?.[kind]||'native';
+  if(!state.data)return;const c=composerConnection(),kind=c.kind,override=state.chatMeta?.permission_mode||(!state.chatMeta&&state.newChatPermission?.kind===kind?state.newChatPermission.mode:''),chosen=override||state.data.harness_permissions?.[kind]||'native';
+  const mode=kind==='antigravity'&&c.credential==='google'&&chosen!=='full'?'auto':chosen;  // the Gemini API can't stop to ask
   const unrestricted=(state.data.full_access_modes||[]).includes(mode),button=$('#chat-permissions');
   button.classList.toggle('permission-unrestricted',unrestricted);button.title=unrestricted?'Full access · Approval prompts are bypassed':mode==='native'?'Permissions · Use AI app settings':'Permissions · '+human(mode);
   button.setAttribute('aria-label',unrestricted?'Chat permissions · Full access':'Chat permissions');
@@ -4649,16 +4650,19 @@ function planNotes(kind,models,report){
   const st=planStatus(kind,models,report),app=esc(appName(kind)),list=ps=>ps.map(p=>planName[p]).join(' and ');
   return st.stopped.length?`${app}'s ${list(st.stopped)} sign-in stopped working.`:'';
 }
+// Google's terms allow an Antigravity sign-in only in Antigravity itself.
+const antigravityNote=(kind,models)=>(models||[]).some(m=>m.antigravity_sign_in||m.routes?.some(r=>r.antigravity_sign_in))
+  ?` ${esc(appName(kind))} is signed in with your Antigravity account, which Google’s terms don’t allow outside Antigravity. Risks include account suspension. Use a Gemini API key instead for safety.`:'';
 function providerSignInText(kind,models,report){
   if(!providerApp(kind))return '';
   const st=planStatus(kind,models,report),notes=planNotes(kind,models,report);
-  return `${notes?notes+' ':st.have.length===2?'':`Have a Claude or ChatGPT plan? Sign in to it in ${esc(appName(kind))} to use its models here. `}${providerSignInButtons(kind,models,report)}`;
+  return `${notes?notes+' ':st.have.length===2?'':`Have a Claude or ChatGPT plan? Sign in to it in ${esc(appName(kind))} to use its models here. `}${providerSignInButtons(kind,models,report)}${antigravityNote(kind,models)}`;
 }
 // Paints the line from the model list straight away, then again with what the app reports about its sign-ins.
 async function paintPlanSignins(el,kind,models,card=false){
   if(!el||!providerApp(kind))return;
   const paint=report=>{const st=planStatus(kind,models,report),notes=planNotes(kind,models,report);
-    el.innerHTML=card?`${st.have.length?esc(st.have.map(p=>planName[p]).join(', ')):'No Claude or ChatGPT models yet'}${notes?'. '+notes:''} ${providerSignInButtons(kind,models,report)}`:providerSignInText(kind,models,report);};
+    el.innerHTML=card?`${st.have.length?esc(st.have.map(p=>planName[p]).join(', ')):'No Claude or ChatGPT models yet'}${notes?'. '+notes:''} ${providerSignInButtons(kind,models,report)}${antigravityNote(kind,models)}`:providerSignInText(kind,models,report);};
   paint(null);
   try{const r=await cachedApi('/api/provider-signins?kind='+encodeURIComponent(kind));if(el.isConnected)paint(r.plans);}catch{/* the model list alone still says enough */}
 }

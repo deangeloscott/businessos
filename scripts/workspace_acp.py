@@ -188,6 +188,11 @@ def run(command,kind,cwd,env,prompt,native_id,model,effort,update,execution):
                 elif ident=='aura-prompt':
                     if execution.interrupt_requested or result.get('stopReason')=='cancelled':raise Stopped()
                     if not final.strip():raise ValueError('The native app finished without a text reply. Check its conversation before retrying.')
+                    # Some apps (Antigravity) report the turn's tokens only here, in ACP's own field names.
+                    turn=result.get('usage') if isinstance(result.get('usage'),dict) else {}
+                    tokens=usage_measure({k:turn[c] for c,k in (('inputTokens','input_tokens'),('outputTokens','output_tokens'),
+                        ('cachedReadTokens','cached_input_tokens'),('cachedWriteTokens','cache_write_tokens')) if c in turn})
+                    if tokens:usage={**usage,**{k:v for k,v in tokens.items() if k not in usage}};update(usage=usage)
                     output={'reply':final,'native_id':native,'usage':usage}
                     if result.get('stopReason') in {'max_tokens','max_turn_requests'}:
                         # Saved as it is, but not passed off as a finished answer.

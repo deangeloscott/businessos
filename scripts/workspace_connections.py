@@ -26,7 +26,8 @@ MODEL_NAMES = {ident: name for ident, name, _, _ in PRESETS if ident in MODEL_PR
 # Saved keys go to every AI app AURA starts, for the AI and its tools. Claude Code is the one app that bills its own
 # requests to a key in its environment instead of the person's subscription, so it gets that key only on its API route.
 # (Codex and Antigravity keep their own sign-in when given a key; Pi, OMP and Hermes name the provider in each model.)
-API_ROUTE = {'claude': 'anthropic'}
+# Antigravity runs one request on the Gemini API when told to for that run (workspace_agents.gemini_settings).
+API_ROUTE = {'claude': 'anthropic', 'antigravity': 'google'}
 # A scheduled task runs Codex as a one-off command, which can use an OpenAI key for that run only, while Codex's own
 # sign-in (shared by every chat) stays as it is.
 TASK_API_ROUTE = {**API_ROUTE, 'codex': 'openai'}

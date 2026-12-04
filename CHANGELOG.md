@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- **Antigravity works like the other apps.** Its 5-hour and weekly plan limits show in the plan gauge, Usage & spend and the AI apps card. Its chats now count their tokens. **Sign in** and **Switch account** open Antigravity's own Google sign-in in your browser, where you choose the account; it finishes by itself, with no code to copy. AURA never switches it automatically, because Google's terms don't say that's allowed. **Google Gemini API** runs an Antigravity chat or task on your Gemini key, and it can be the paid fallback when a plan runs out. It can't stop to ask for approval, so those chats use Auto review or Full access.
+- **A warning when Pi or OMP is signed in with an Antigravity account**, which Google's terms don't allow outside Antigravity. Use a Gemini API key there instead.
+
 ## 0.8.0 Alpha — 2026-12-04
 How each message is paid, money safety, scheduled tasks you can trust unattended, and search that reads inside documents.
 

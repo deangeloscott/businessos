@@ -122,6 +122,12 @@ window.auraTerminal=(()=>{
     const ui=await create();let info;
     try{info=await api('/api/terminal',{business:state.business,action:'start',command:options.command||'shell',chat_id:options.chat_id||'',cols:ui.term.cols,rows:ui.term.rows});}
     catch(error){ui.discard();if(!tabs.size)hide();else select(active);throw error;}
+    if(info.browser_sign_in){
+      // Some sign-ins finish in the browser by themselves, so no terminal opens. Coming back shows the result.
+      ui.discard();if(!tabs.size)hide();else select(active);notice(info.note);state.terminalReturn=null;
+      window.addEventListener('focus',()=>attempt(()=>panelShowing('Accounts & plan limits')?showAccounts(info.app||''):refresh()),{once:true});
+      return null;
+    }
     return attach(info,ui);
   }
   async function attachExisting(id){

@@ -517,6 +517,27 @@ def hermes_accounts(raw):
     return [result]
 
 
+ANTIGRAVITY_WINDOWS={'5h':'5-hour limit','weekly':'Weekly limit'}
+
+
+def antigravity_accounts(raw):
+    """`agy usage --json`: each model group's 5-hour and weekly quota. It names no account, so the row is the one signed in."""
+    data=((raw.get('command') or {}).get('data') or {}) if raw.get('status')=='SUCCESS' else {}
+    groups=[g for g in data.get('groups') or [] if isinstance(g,dict)]
+    if not groups:return []
+    result=account('google',via='Google Antigravity')
+    result['checked_at']=time.time()
+    for group in groups:
+        for bucket in group.get('buckets') or []:
+            remaining=number(bucket.get('remaining_fraction'))
+            if remaining is None:continue
+            name=ANTIGRAVITY_WINDOWS.get(bucket.get('window')) or str(bucket.get('name') or 'Usage')[:80]
+            result['windows'].append({'name':name+(f" ({group['name']})" if len(groups)>1 and group.get('name') else ''),
+                'bucket':str(group.get('name') or 'account')[:80],'used_percent':min(100,max(0,(1-remaining)*100)),
+                'resets_at':timestamp(bucket.get('reset_time'))})
+    return [result]
+
+
 def merge_accounts(rows):
     """One snapshot per confirmed identity. Never add overlapping native/account totals."""
     result={}
@@ -580,12 +601,13 @@ def native_accounts(command, kind, cwd, env):
     from workspace_agents import base_command
     base=base_command(command)
     flags={'creationflags':subprocess.CREATE_NO_WINDOW} if __import__('os').name=='nt' else {}
-    def read(args):
+    def read(args,help=False):
         p=subprocess.run([*base,*args],cwd=cwd,env=env,stdin=subprocess.DEVNULL,capture_output=True,text=True,
                          encoding='utf-8',errors='replace',timeout=25,**flags)
         if p.returncode:raise ValueError('Native usage unavailable')
-        return p.stdout
-    help_text=read(['--help'])
+        # Some apps (Antigravity) print their help to stderr.
+        return p.stdout+p.stderr if help else p.stdout
+    help_text=read(['--help'],True)
     import re
     if kind=='claude':
         if not re.search(r'^\s+auth\s',help_text,re.M):return []
@@ -597,11 +619,12 @@ def native_accounts(command, kind, cwd, env):
         row['note']='Limits show after your next Claude Code reply.'
         return [row]
     if not re.search(r'^\s+usage\s',help_text,re.M):return []
-    usage_help=read(['usage','--help'])
+    usage_help=read(['usage','--help'],True)
     if '--json' not in usage_help:return []
     args=['usage','--json']
     if kind=='omp' and '--no-extensions' in usage_help:args.append('--no-extensions')
     if kind=='omp':return omp_accounts(json.loads(read(args)))
+    if kind=='antigravity':return antigravity_accounts(json.loads(read(args)))
     rows=[]
     # Hermes' JSON command exposes one configured credential per provider, not the whole pool.
     for provider in ('openai-codex','anthropic','openrouter') if '--provider' in usage_help else (None,):

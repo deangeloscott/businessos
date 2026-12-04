@@ -41,7 +41,8 @@ APPS = {
         'other_providers': ['model'], 'provider_sign_in': True},
     'antigravity': {
         'name': 'Google Antigravity', 'short': 'Antigravity', 'command': 'agy', 'print': ['--print'],
-        'update': ['update'], 'resume': ['--conversation', '{id}'], 'project_dir': '.agents', 'plan_provider': 'google',
+        # Its Sign in runs through its chat connection, in the browser, with no terminal (Workspace.browser_sign_in).
+        'sign_in': [], 'update': ['update'], 'resume': ['--conversation', '{id}'], 'project_dir': '.agents', 'plan_provider': 'google',
         'user_dir': lambda env, home: home / '.gemini/config'},
 }
 PLAN_NAMES = {'claude': 'Claude', 'chatgpt': 'ChatGPT'}

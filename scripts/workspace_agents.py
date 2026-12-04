@@ -13,6 +13,25 @@ import workspace_usage
 import workspace_chats
 
 
+def gemini_settings(kind, execution):
+    """Antigravity on the Gemini API for this run only: its own session setting, never saved, with the saved key.
+    (Its chat connection's API sign-in would be saved for every later chat, so these runs use its print mode.)"""
+    if kind=='antigravity' and ((getattr(execution,'connection',None) or {}).get('credential'))=='google':
+        return ['--settings',json.dumps({'modelProvider':'gemini'})]
+    return []
+
+
+def run_permission(kind, execution):
+    """The Gemini API can't stop to ask for approval, so those runs use Antigravity's Auto review unless Full access is chosen."""
+    mode=getattr(execution,'permission','native')
+    return 'auto' if gemini_settings(kind,execution) and mode!='full' else mode
+
+
+def antigravity_print(kind, execution):
+    """Antigravity runs in print mode, not over its chat connection, in its auto mode and on the Gemini API."""
+    return kind=='antigravity' and (getattr(execution,'permission','')=='auto' or bool(gemini_settings(kind,execution)))
+
+
 def base_command(command):
     # Built-in adapters put their print flag after the complete launcher prefix.
     if 'chat' in command:
@@ -472,7 +491,7 @@ def _native_run(command, kind, cwd, env, prompt, native_id, model, effort, updat
             return workspace_hermes.run(command,cwd,env,prompt,native_id,model,effort,update,execution)
         if execution.native_goal and execution.native_goal['protocol']=='hermes-gateway':
             raise ValueError('This Hermes permission or extra setting uses its ACP connection, which does not expose native goals. Use the AI app settings for a native goal, or keep this goal as chat context.')
-    if execution and execution.interactive and kind in {'hermes','antigravity','acp'} and not (kind=='antigravity' and execution.permission=='auto'):
+    if execution and execution.interactive and kind in {'hermes','antigravity','acp'} and not antigravity_print(kind,execution):
         from workspace_acp import run as acp_run
         if execution.native_goal:prompt='/goal '+execution.native_goal['objective']+'\n\n'+prompt
         return acp_run(command,kind,cwd,env,prompt,native_id,model,effort,update,execution)
@@ -540,6 +559,8 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
     else:
         argv += ['--input-format','stream-json','--output-format','stream-json','--model',model]
         if kind=='antigravity' and getattr(execution,'native_agent',''):argv+=['--agent',execution.native_agent]
+        # Before its print flag, which would take the next word as the prompt.
+        argv[len(base_command(command)):len(base_command(command))]=gemini_settings(kind,execution)
         if native_id:argv += ['--conversation',native_id]
         if effort:argv += ['--effort',effort]
         prompt=json.dumps({'event':'user','message':{'content':prompt}})+'\n'
@@ -547,7 +568,7 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
     argv+=extra or []
     if execution:
         from workspace_permissions import arguments
-        argv += arguments(kind,execution.permission)
+        argv += arguments(kind,run_permission(kind,execution))
     final, ident, error='',native_id,''
     request_started=time.time()
     measures, seen_usage, session_cost, context_seen = [], {}, None, None

@@ -550,6 +550,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         self.token = secrets.token_urlsafe(32)
         self.media_token = secrets.token_urlsafe(32)
         self.account_notes = {}
+        self.antigravity_signing_in = None
         self.agent = agent
         self.launch_agent = agent
         self.configured_agent = agent or workspace_custom_agent.load()
@@ -1190,8 +1191,10 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                                           'efforts':model.get('efforts',[]), 'default_effort':model.get('default_effort',''),
                                           'discover_efforts':model.get('discover_efforts',False) and not model.get('efforts_loaded',False),
                                           'credential':'', 'billing_label':billing_label(access,family,choice['name'])}
+                    # Another app signed in with an Antigravity account, which Google's terms don't allow outside Antigravity.
+                    if raw=='google-antigravity' and self.native_kind(choice['id'])!='antigravity':route['antigravity_sign_in']=True
                     row['routes'].append(route)
-                    # Claude Code can also run this model on a saved Anthropic key, for one chat: a second way to pay.
+                    # Claude Code and Antigravity can also run this model on a saved Anthropic or Google key, for one chat: a second way to pay.
                     # Codex can do the same for a scheduled task only (it runs as a one-off command there).
                     key=TASK_API_ROUTE.get(self.native_kind(choice['id']))
                     if key in saved_keys and access!='api':
@@ -1215,7 +1218,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         return {'models':models, 'picker':picker, 'unavailable':unavailable, 'kind':kind}
 
     def billing_choice(self, kind, model, credential='', profile=None, task=False):
-        """How a chosen model is paid, from the app's own model list. Only Claude Code takes an API key for one chat (and
+        """How a chosen model is paid, from the app's own model list. Only Claude Code and Antigravity take an API key for one chat (and
         Codex for one scheduled task); other apps get their keys anyway, so a key named by an older choice is dropped."""
         if not isinstance(credential,str):raise ValueError('Choose a valid model.')
         routes=TASK_API_ROUTE if task else API_ROUTE
@@ -1462,7 +1465,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                             reporting.append({'name':'Codex','note':'Account limits and activity' if account else 'No subscription account reported'})
                         except (ValueError,OSError,subprocess.SubprocessError):
                             reporting.append({'name':'Codex','note':'Couldn’t refresh. Check Codex.'})
-                    for kind in ('omp','hermes','claude'):
+                    for kind in ('omp','hermes','claude','antigravity'):
                         if kind not in connected or kind not in choices:continue
                         try:
                             accounts[kind]=workspace_usage.native_accounts(choices[kind]['argv'],kind,root,self.agent_environment(self.native_choice(kind)))
@@ -1470,7 +1473,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                         except (ValueError,OSError,subprocess.SubprocessError):
                             reporting.append({'name':choices[kind]['name'],'note':'Couldn’t refresh. Check the app.'})
                     for kind in connected:
-                        if kind in {'codex','omp','hermes','claude'}:continue
+                        if kind in {'codex','omp','hermes','claude','antigravity'}:continue
                         reporting.append({'name':next((a['name'] for a in installed_agents() if a['id']==kind),kind),
                             'note':'Reply usage when reported; account limits not exposed'})
                     key=env.get('OPENROUTER_API_KEY')
@@ -1876,7 +1879,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             account={**shown,'switchable':bool(others or (kind=='claude' and own))}
         return {'app':kind,'account':account,
                 'limits':{'windows':windows,'observed_at':row.get('limits_at') or row.get('checked_at')} if row else None,
-                'limits_reported':kind in {'claude','codex','omp','hermes'},
+                'limits_reported':kind in {'claude','codex','omp','hermes','antigravity'},
                 'chat':{k:usage[k] for k in ('input_tokens','output_tokens','cached_input_tokens','context','cost_usd','cost_kind','billing','last') if k in usage}}
 
     def _refresh_codex_limits(self):
@@ -2518,19 +2521,49 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         import workspace_codex
         return workspace_codex.base_command(choice['argv']) if kind=='codex' else workspace_agents.base_command(choice['argv'])
 
+    def browser_sign_in(self,name):
+        """Antigravity's Sign in and Switch account open its own Google sign-in in the browser and finish by themselves:
+        no terminal and no code to copy (workspace_accounts.antigravity_sign_in). Other commands open a terminal."""
+        if name not in {'antigravity-login','antigravity-switch-account'}:return None
+        choice=self.native_choice('antigravity')
+        if not choice or not choice.get('argv'):raise ValueError('Install and connect Google Antigravity first.')
+        note={'browser_sign_in':True,'app':'antigravity','note':'Antigravity opened its sign-in in your browser. Choose the account there; it finishes by itself.'}
+        with self.lock:
+            previous=self.antigravity_signing_in
+            if previous and previous['thread'].is_alive():
+                if not previous['host']:return note  # still signing out; its browser sign-in opens next
+            command=workspace_agents.base_command(list(choice['argv']))
+            folder=workspace_updates.state_dir()/'antigravity-sign-in';folder.mkdir(parents=True,exist_ok=True)
+            attempt={'host':None}
+            def run():
+                try:
+                    workspace_accounts.antigravity_sign_in(command,folder,sign_out=name=='antigravity-switch-account',
+                                                           started=lambda host:attempt.update(host=host))
+                    result={'ok':True,'message':'Antigravity is signed in.'}
+                except (ValueError,OSError,subprocess.SubprocessError) as error:result={'ok':False,'message':str(error)}
+                if self.antigravity_signing_in is attempt:self.account_notes['antigravity']=result
+            attempt['thread']=threading.Thread(target=run,daemon=True,name='aura-antigravity-sign-in')
+            self.antigravity_signing_in=attempt
+            # Pressed again (the tab was closed?): start over, so the browser opens again.
+            if previous and previous['thread'].is_alive():previous['host'].close()
+            attempt['thread'].start()
+        return note
+
     def terminal_title(self,name):return self.TERMINAL_PRESETS.get(name,(None,None,'Terminal'))[2]
 
     def after_terminal_start(self,name,terminal):
         """Adding an account takes one step: Claude's long-lived sign-in is saved as soon as `claude setup-token`
         prints it, so nothing is copied or pasted, and Pi opens straight at its /login. The outcome waits in
         account_notes for the Accounts page."""
+        def settled():
+            # Apps take typed commands once their screen has settled.
+            last,steady,end='',0,time.monotonic()+30
+            while terminal.alive and time.monotonic()<end and steady<3:
+                time.sleep(.5);screen=terminal.screen();steady=steady+1 if screen and screen==last else 0;last=screen
+            return terminal.alive
         if name=='pi-add-account':
             def login():
-                # Pi takes typed commands once its screen has settled.
-                last,steady,end='',0,time.monotonic()+30
-                while terminal.alive and time.monotonic()<end and steady<3:
-                    time.sleep(.5);screen=terminal.screen();steady=steady+1 if screen and screen==last else 0;last=screen
-                if terminal.alive:terminal.write('/login\r')
+                if settled():terminal.write('/login\r')
             threading.Thread(target=login,daemon=True,name='aura-pi-login').start()
         elif name=='claude-add-account':
             # The same Claude Code the Accounts page checks sign-ins with.

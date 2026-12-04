@@ -222,7 +222,7 @@ def main():
     assert usage.cache_observation({'cached_input_tokens':80},1000) is None
     # A missing native usage command must never fall through to a model prompt.
     with patch.object(usage.subprocess,'run') as run:
-        run.return_value=type('Reply',(),{'returncode':0,'stdout':'Options: --help\n'})()
+        run.return_value=type('Reply',(),{'returncode':0,'stdout':'Options: --help\n','stderr':''})()
         assert usage.native_accounts(['omp','--print'],'omp',ROOT,{})==[]
         assert run.call_count==1 and run.call_args.args[0]==['omp','--help']
     # Client period boundaries account for DST instead of assuming server local time.

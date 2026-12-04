@@ -174,7 +174,7 @@ class ChatRun:
                     return (workspace_codex.run(command,native_root,prompt,resumed_id,model,effort,update,env,execution,
                         **({'child_model':assistant['child_model']} if assistant and assistant.get('child_model') else {})) if kind=='codex' else
                         workspace_agents.run(command,kind,native_root,env,prompt,resumed_id,model,effort,update,execution))
-                if kind in {'codex','claude','pi','omp','hermes','antigravity','acp'} and not (kind=='antigravity' and execution.permission=='auto'):
+                if kind in {'codex','claude','pi','omp','hermes','antigravity','acp'} and not workspace_agents.antigravity_print(kind,execution):
                     settings={'command':command,'cwd':str(native_root),'env':env,'model':model,'effort':effort,'permission':execution.permission,
                               'billing_access':execution.connection.get('billing_access',''),
                               'options':execution.native_options,'handler':execution.native_handler,'goal':native_spec,'child_model':(assistant or {}).get('child_model'),'agent_revision':(assistant or {}).get('native_revision')}

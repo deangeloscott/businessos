@@ -27,9 +27,11 @@ SWITCHABLE = {'claude', 'codex'}
 NATIVE = {'omp': 'OMP keeps every account you sign in to and spreads work across them.',
           'hermes': 'Hermes keeps every account you sign in to and moves to the next when one reaches a limit.',
           'pi': 'Pi switches between accounts with pi-multi-account, a third-party extension.',
-          # Google's Antigravity FAQ: automating account rotation "is not supported under consumer plans".
-          'antigravity': 'Antigravity uses one Google account at a time; Google doesn\u2019t support switching automatically. '
-                         'To change it, type /logout in Antigravity and sign in with the other account.'}
+          # Google's Antigravity terms (Dec 2026) allow running agy from other apps but don't say whether switching accounts
+          # automatically is allowed, so AURA only switches when the person presses Switch account.
+          'antigravity': 'Antigravity uses one Google account at a time. Switch account signs Antigravity out on this computer and '
+                         'opens its sign-in, where you choose the other account. AURA doesn\u2019t switch it automatically: Google\u2019s '
+                         'terms don\u2019t say that\u2019s allowed.'}
 CLAUDE_SIGN_IN_DAYS = 365  # how long a `claude setup-token` sign-in lasts
 CLAUDE_TOKEN = re.compile(r'sk-ant-oat\d+-[A-Za-z0-9_\-]+')
 PI_PACKAGE = 'npm:pi-multi-account'
@@ -126,7 +128,7 @@ def set_policy(changes):
             raise ValueError('Choose a supported setting.')
         if key in {'mode'} and value not in MODES or key in {'chats', 'goals'} and value not in ('', *MODES) or \
                 key == 'resume' and value not in RESUME or key == 'backup_app' and (not isinstance(value,str) or len(value)>300) or \
-                key == 'backup_credential' and value not in ('', 'anthropic'):
+                key == 'backup_credential' and value not in ('', *__import__('workspace_connections').API_ROUTE.values()):
             raise ValueError('Choose one of the offered options.')
         data['policy'][key] = value
     _save(data)
@@ -343,6 +345,44 @@ def codex_switch(account_id):
             account['active'] = account['id'] == account_id
     _save(data)
     return public('codex')
+
+
+def antigravity_sign_in(command, folder, sign_out=False, timeout=900, started=None):
+    """Antigravity's own Google sign-in, through its chat connection (ACP `authenticate`). Its screen's /login ends on
+    a page with a code to copy back; this one takes the answer straight back from the browser, so the person only picks
+    the account. AURA never sees the sign-in. Switching first runs Antigravity's own /logout, which only its screen
+    offers, in AURA's own empty folder, so trusting that folder exposes nothing."""
+    import workspace_agents
+    if sign_out:
+        from workspace_terminal import Terminal, plain
+        screen = Terminal(list(command), str(folder), cols=120, rows=30, title='Antigravity sign-out')
+        def settled():
+            # It takes typed commands once its screen has settled.
+            last, steady, end = '', 0, time.monotonic() + 30
+            while screen.alive and time.monotonic() < end and steady < 3:
+                time.sleep(.5); now = screen.screen(); steady = steady + 1 if now and now == last else 0; last = now
+            return screen.alive
+        try:
+            if settled() and '> Yes, I trust this folder' in plain(screen.screen()):
+                screen.write('\r'); settled()
+            if screen.alive:
+                screen.write('/logout\r'); settled()
+        finally:
+            screen.stop()
+        check = subprocess.run([*command, 'usage'], cwd=str(folder), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                               encoding='utf-8', errors='replace', timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if 'sign in' not in (check.stdout + check.stderr).lower():
+            raise ValueError("Antigravity didn't sign out, so its account is unchanged. Switch it in Antigravity itself.")
+    host = workspace_agents.Metadata(command, 'antigravity', str(folder), os.environ.copy())
+    if started:
+        started(host)  # so pressing Sign in again can start over
+    try:
+        host.call('initialize', protocolVersion=1, clientCapabilities={}, clientInfo={'name': 'aura-workspace', 'version': '1'})
+        host.call('authenticate', timeout=timeout, methodId='oauth-personal')
+    except ValueError:
+        raise ValueError("The Antigravity sign-in didn't finish. Press Sign in to try again.") from None
+    finally:
+        host.close()
 
 
 def codex_login(command):
