@@ -27,6 +27,36 @@ def _run(argv, args, env, timeout):
         return ''
     return re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', (done.stdout or '') + '\n' + (done.stderr or ''))
 
+SIGNIN_WARN_DAYS = 5
+
+
+def signin_state(kind, argv, env):
+    """What an app says about its own sign-in, without an AI request: ('out', None) when it is signed out, ('ending',
+    when) when it ends within a few days, otherwise (None, None), including when the app can't say. Claude Code is
+    the only app that reports when its sign-in ends (about four weeks after signing in); Codex and Antigravity say only
+    whether they are signed in, and Pi, OMP and Hermes give no reliable answer, so they aren't asked."""
+    import json, time
+    import workspace_usage
+    # The app's own sign-in, not a saved account or key AURA would hand a single request.
+    env = {k: v for k, v in env.items() if k not in {'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'}}
+    if kind == 'claude':
+        text = _run(argv, ['auth', 'status', '--json'], env, 30)
+        try:
+            status = json.loads(text[text.index('{'):text.rindex('}') + 1])
+        except ValueError:
+            return None, None
+        if status.get('loggedIn') is False:
+            return 'out', None
+        ends = workspace_usage.timestamp(status.get('loginExpiresAt'))
+        if ends and ends <= time.time():
+            return 'out', None
+        return ('ending', ends) if ends and ends - time.time() < SIGNIN_WARN_DAYS * 86400 else (None, None)
+    if kind == 'codex':
+        return ('out', None) if re.search(r'\bnot logged in\b', _run(argv, ['login', 'status'], env, 30), re.I) else (None, None)
+    if kind == 'antigravity':
+        return ('out', None) if re.search(r'please sign in', _run(argv, ['usage'], env, 60), re.I) else (None, None)
+    return None, None
+
 
 def version(argv, env=None):
     """The app's own version string, or None when it does not answer."""
@@ -86,6 +116,30 @@ class AppWatch:
         import workspace_app_updates
         kinds=set(self.preferences.get('connected_apps',{}))|{self.connection_kind}
         return [a for a in self.installed_apps() if a['id'] in workspace_app_updates.APPS and a['id'] in kinds and a.get('argv')]
+
+    SIGNIN_CHECK_EVERY=3600
+
+    def check_signins(self):
+        """Tell the person once when an app's own sign-in has ended, or (Claude Code, the only app that says when) is
+        about to: its chats and scheduled tasks stop until they sign in again. Asked of the app itself, no AI request."""
+        import workspace_app_updates as ups
+        now=time.time()
+        for choice in self.apps_in_use():
+            kind=choice['id']
+            if kind not in {'claude','codex','antigravity'}:continue
+            with self.lock:
+                saved=self.preferences.setdefault('app_versions',{}).setdefault(kind,{})
+                if now-saved.get('signin_checked_at',0)<self.SIGNIN_CHECK_EVERY:continue
+            try:state,ends=ups.signin_state(kind,self.interactive_command(kind,choice),self.agent_environment(choice))
+            except ValueError:continue
+            key=f"{state}:{int(ends or 0)//86400}" if state else ''
+            with self.lock:
+                saved=self.preferences['app_versions'][kind];told=saved.get('signin_told','')
+                saved.update(signin_checked_at=now,signin_told=key);self.save_preferences()
+            if not state or key==told:continue
+            name=ups.APPS[kind]['name']
+            self.app_note(f"{name}’s sign-in ends {time.strftime('%a %d %b',time.localtime(ends))}. Sign in again before then so its chats and scheduled tasks keep running."
+                          if state=='ending' else f"{name} is signed out. Sign in so its chats and scheduled tasks can run.",'app_signin',item_id=kind)
 
     def app_note(self,title,kind,**refs):
         """One line in every business's bell here: app updates belong to the computer, not to one business."""
@@ -158,6 +212,7 @@ class AppWatch:
                         self.save_preferences()
                     if tell:self.app_note(f"{spec['name']} {newer} is available.",'app_update',item_id=kind)
             self.check_retired()
+            self.check_signins()
         finally:self.app_check_lock.release()
 
     def after_app_update(self,kind,choice,old,new):

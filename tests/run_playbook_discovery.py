@@ -2,12 +2,14 @@
 """Protect bounded Playbook/Workflow discovery without testing model semantics."""
 from pathlib import Path
 import json,sys
+from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
 from find_playbooks import find_candidates as find_playbooks
 from find_workflows import find_candidates as find_workflows
 from operating_knowledge import installed_playbooks
 from resolve_workflow import resolve_workflow
+import process_plan
 
 
 def req(condition,message):
@@ -40,6 +42,25 @@ def main():
     req(any(row.get('entry_workflow')=='marketing.assets.webinar' for row in webinar),f'Webinar production Playbook was not discoverable: {webinar}')
     competitors=find_playbooks('Research our competitors and tell us where we can win.',5)
     req(any(row.get('id')=='competitor-research' for row in competitors),f'Competitor Research Playbook was not discoverable: {competitors}')
+
+    # General research is navigation to existing expertise, not a domain-specific route.
+    for question in ('Review scientific evidence on a research question and explain disagreements.',
+                     'Investigate whether a public claim is supported by independent evidence.',
+                     'Compare alternatives for our research project.'):
+        rows=find_playbooks(question,3)
+        req(any(row['id']=='research-investigation' for row in rows),f'General research expertise was not discoverable: {question!r}')
+    with patch.object(process_plan,'workflow_map',side_effect=AssertionError('General research must not preload a procedure library')):
+        research=process_plan.build_process_plan(playbook_id='research-investigation')
+    req(research['entry_workflow'] is None and research['entry_workflow_view'] is None,'General research imposed one mandatory entry method')
+    req(all(wid in registry for _,wid in research['playbook']['routes']),'Research navigation points to missing operating knowledge')
+
+    # Selecting a method parses each authored header once and reuses its path.
+    # This guards the repeated full scan, without using a timing-dependent assertion.
+    with patch.object(process_plan,'read_frontmatter',wraps=process_plan.read_frontmatter) as reads:
+        selected=process_plan.build_process_plan(workflow_id='industry.analysis.evidence-synthesis')
+    paths=[call.args[0] for call in reads.call_args_list]
+    req(len(paths)==len(set(paths)),'Workflow browse view reparsed files to recover a path it already read')
+    req(selected['workflow_view']['path']==registry['industry.analysis.evidence-synthesis']['path'],'Selected research source path changed or was lost')
 
     workflow_cases=[
         ('Compare competitor pricing.','competitor.analysis.pricing','competitor-intelligence'),

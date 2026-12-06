@@ -2,7 +2,7 @@
 
 AURA gives capable AI reusable **Playbooks** and **Workflows** while leaving reasoning, tool choice, orchestration, and execution to the active model/harness. Tell the AI what outcome you want in normal language; you do not need to choose a Playbook or Workflow manually.
 
-This edition currently exposes **46 Playbooks** backed by **478 detailed Workflows**. Playbook count is intentionally much smaller than Workflow count because a Playbook is an end-to-end business job, not every reusable procedure.
+This edition currently exposes **47 Playbooks** backed by **478 detailed Workflows**. Playbook count is intentionally much smaller than Workflow count because a Playbook is an end-to-end business job, not every reusable procedure.
 
 ## The hierarchy
 
@@ -36,10 +36,11 @@ Understand customers, prospects, needs, language, decisions, and experiences fro
 
 ### [Industry Intelligence](docs/playbooks/industry-intelligence.md)
 
-Understand material external developments in the market, regulation, research, technology, and industry.
+Investigate research questions and understand material external developments in the market, regulation, technology, and industry.
 
-**2 Playbooks** in this area.
+**3 Playbooks** in this area.
 
+- **Research and Investigation** — Answer a research question, investigate a public claim, or compare alternatives using relevant evidence. Reuse prior findings, explain material disagreements and unknowns, and preserve what will help later work.
 - **Industry Intelligence** — Discover and evaluate material news, research, regulation, technology, market shifts, and other external changes that could affect the organization.
 - **Industry Rapid Response** — Build a fast, evidence-backed understanding of a time-sensitive external development and its plausible business implications.
 

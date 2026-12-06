@@ -196,10 +196,11 @@ Secure grants, donations, volunteers and investment, and show honestly what the 
 
 ## Industry Intelligence
 
-Understand material external developments in the market, regulation, research, technology, and industry.
+Investigate research questions and understand material external developments in the market, regulation, technology, and industry.
 
 ### Playbooks
 
+- **Research and Investigation** — Answer a research question, investigate a public claim, or compare alternatives using relevant evidence. Reuse prior findings, explain material disagreements and unknowns, and preserve what will help later work.
 - **Industry Intelligence** — Discover and evaluate material news, research, regulation, technology, market shifts, and other external changes that could affect the organization. — common entry `industry.intelligence.ecosystem-radar`
 - **Industry Rapid Response** — Build a fast, evidence-backed understanding of a time-sensitive external development and its plausible business implications. — common entry `industry.analysis.rapid-response`
 

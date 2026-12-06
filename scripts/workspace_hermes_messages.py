@@ -261,6 +261,7 @@ class PhoneMessages:
         elif not kind and item.get('status')=='error':label='Stopped with a problem'
         elif kind=='input':label='Waiting for you'
         elif kind in {'app_problem','service','task_problem'}:label='Problem';title=item.get('title') or title
+        elif kind=='app_signin':label='Sign in needed';title=item.get('title') or title
         elif kind in {'limit','task_limit'}:label='Plan limit';title=item.get('title') or title  # says what happened and what's next
         else:return ''
         try:name=json.loads((workspace_root()/'instances'/item['business_id']/'context/business.json').read_text(encoding='utf-8')).get('name')

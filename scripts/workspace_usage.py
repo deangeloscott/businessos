@@ -32,11 +32,11 @@ def measure(raw, kind='', at=None):
         return {}
     details = raw.get('input_tokens_details') or raw.get('prompt_tokens_details') or {}
     if not isinstance(details, dict):details={}
-    read = number(raw.get('cached_input_tokens', raw.get('cache_read_input_tokens', raw.get('cacheRead', raw.get('cachedContentTokenCount',raw.get('total_cached_tokens',details.get('cached_tokens')))))))
+    read = number(raw.get('cached_input_tokens', raw.get('cache_read_input_tokens', raw.get('cacheRead', raw.get('cachedContentTokenCount',raw.get('total_cached_tokens',raw.get('cache_read_tokens',details.get('cached_tokens'))))))))
     write = number(raw.get('cache_write_tokens', raw.get('cache_creation_input_tokens', raw.get('cacheWrite', details.get('cache_write_tokens')))))
     inp = number(raw.get('input_tokens', raw.get('prompt_tokens', raw.get('input'))))
-    # Pi/OMP and Anthropic report ordinary input separately from cached input.
-    if inp is not None and (kind in {'pi', 'omp', 'claude'} and 'prompt_tokens' not in raw):
+    # Pi/OMP, Anthropic and Antigravity report ordinary input separately from cached input.
+    if inp is not None and (kind in {'pi', 'omp', 'claude', 'antigravity'} and 'prompt_tokens' not in raw):
         inp += (read or 0) + (write or 0)
     result = {k:v for k,v in dict(input_tokens=inp, output_tokens=number(raw.get('output_tokens', raw.get('completion_tokens', raw.get('output')))),
               cached_input_tokens=read, cache_write_tokens=write).items() if v is not None}

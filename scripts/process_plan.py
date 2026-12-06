@@ -14,7 +14,7 @@ def workflow_map():
     out={}
     for path in workflow_files():
         meta,_=read_frontmatter(path);wid=meta.get('id')
-        if wid:out[wid]=meta
+        if wid:out[wid]={**meta,'path':path.relative_to(ROOT).as_posix()}
     return out
 
 
@@ -36,14 +36,13 @@ def resolve_entry(system=None,activity=None,workflow_id=None):
 
 
 def workflow_view(workflow_id,workflows=None):
-    workflows=workflows or workflow_map()
+    if workflows is None:workflows=workflow_map()
     if workflow_id not in workflows:raise ValueError(f'Unknown Workflow {workflow_id}')
     workflow=workflows[workflow_id]
-    return {'workflow_id':workflow_id,'owner_system':workflow.get('owner_system'),'path':next((str(p.relative_to(ROOT)) for p in workflow_files() if read_frontmatter(p)[0].get('id')==workflow_id),None)}
+    return {'workflow_id':workflow_id,'owner_system':workflow.get('owner_system'),'path':workflow.get('path')}
 
 
 def build_process_plan(system=None,activity=None,workflow_id=None,playbook_id=None):
-    workflows=workflow_map()
     if playbook_id:
         playbook=get_playbook(playbook_id)
         if not playbook:raise ValueError(f'Unknown Playbook {playbook_id}')
@@ -51,11 +50,11 @@ def build_process_plan(system=None,activity=None,workflow_id=None,playbook_id=No
         return {
             'playbook':playbook,
             'entry_workflow':entry,
-            'entry_workflow_view':workflow_view(entry,workflows) if entry else None,
+            'entry_workflow_view':workflow_view(entry) if entry else None,
             'rule':'Playbook browse view only. Use the smallest useful set of Workflows or other methods for the real request; the active model/user owns semantic selection, ordering, parallelism, adaptation, tools, external Skills, and execution.'
         }
     entry=resolve_entry(system,activity,workflow_id)
-    return {'entry_workflow':entry,'system':system,'activity':activity,'workflow_view':workflow_view(entry,workflows),'rule':'Workflow browse view only. AURA does not construct a supporting-method or execution graph.'}
+    return {'entry_workflow':entry,'system':system,'activity':activity,'workflow_view':workflow_view(entry),'rule':'Workflow browse view only. AURA does not construct a supporting-method or execution graph.'}
 
 
 def main():

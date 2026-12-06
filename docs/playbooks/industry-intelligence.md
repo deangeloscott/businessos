@@ -1,10 +1,20 @@
 # Industry Intelligence
 
-Understand material external developments in the market, regulation, research, technology, and industry.
+Investigate research questions and understand material external developments in the market, regulation, technology, and industry.
 
 **Ask for the outcome in normal language.** Playbooks below are useful end-to-end frames, not commands the user must select. The model may use their entry Workflows, other AURA Workflows, external Skills, or another sound method.
 
 ## Playbooks
+
+### Research and Investigation
+
+Answer a research question, investigate a public claim, or compare alternatives using relevant evidence. Reuse prior findings, explain material disagreements and unknowns, and preserve what will help later work.
+
+*Try:* “Investigate this question using what we already know and the strongest relevant evidence.”
+
+- [Synthesize evidence across sources](../../systems/industry-intelligence/workflows/analysis/evidence-synthesis/CONTEXT.md)
+- [Investigate support for a claim](../../core/workflows/intelligence/ecosystem/evidence-triangulation/CONTEXT.md)
+- [Assess a pivotal study or report](../../systems/industry-intelligence/workflows/analysis/research-quality/CONTEXT.md)
 
 ### Industry Intelligence
 

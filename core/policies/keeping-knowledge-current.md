@@ -17,7 +17,7 @@ A grants watch is mostly things; a research watch is mostly understanding; a com
 2. **Triage on the cheapest useful signal.** Title, abstract, snippet, opening paragraph, publisher, or who cites it. When an item has no summary, read its opening. Keep borderline items; the full read decides. Dismissed results show what the person does not want. An item skipped wrongly can return when later sources cite it.
 3. **Read only what passed, within a budget.** If more items pass than a proportionate run should read, read the most promising and leave the rest for the next run, recording their links in `coverage.deferred`. Carry each link forward until it is read or deliberately dismissed. Send an empty deferred list when all are resolved. A watch should never exhaust the person's plan or context.
 4. **Update the things.** Apply the collection with stable identities, real coverage and a reason for each material change. Unchanged checks record coverage only.
-5. **Fold into understanding.** For each item that matters, decide what it does to current findings:
+5. **Fold into understanding.** Assess changes against relevant prior conclusions and the watch's purpose; accumulated changes or a new organizational need can make earlier evidence important. For each material item:
    - **supports** or **extends** a finding: add an evidence link (`supports` or `extends`) and refresh `reviewed_at`;
    - **challenges** a finding: add a `contradicts` link; mark the finding `contradicted` when the conflict is material and unresolved;
    - **replaces** a finding: save the new finding with `extensions.businessos.supersedes` naming the old one, and mark the old one `superseded` (it stays as history and leaves ordinary retrieval);
@@ -58,4 +58,4 @@ Do not rewrite the watch's purpose without the person; suggest a change in the r
 
 ## Cadence and cost
 
-Prefer the slowest cadence that stays useful; weekly is a sensible default. Each run happens in its own scheduled session, so it does not use the person's chat context, and a smaller model is often enough for triage. Later work retrieves a few current findings, not the whole history.
+Prefer the slowest cadence that stays useful; weekly is a sensible default. Scheduled work has its own context and costs; retrieve relevant current findings, not whole histories. The host chooses models and tools. Deepen where unresolved questions justify it, without recurring source-count targets.

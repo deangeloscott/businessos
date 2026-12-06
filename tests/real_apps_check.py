@@ -4,7 +4,8 @@ each app's own default model unless you name one. Nothing it does touches your w
 
   python tests/real_apps_check.py                              every connectable app, each on its own default model
   python tests/real_apps_check.py --apps claude,codex          only these apps (the first saves, the rest recall)
-  python tests/real_apps_check.py --model claude=haiku --model codex=gpt-5.6-luna --effort high   AURA's model floor
+  python tests/real_apps_check.py --model claude=haiku --model codex=gpt-5.6-luna --model antigravity=gemini-4-hydrogen --effort high
+                                                               AURA's model floor (apps you don't have are reported and skipped)
 
 Two kinds of result:
   plumbing   connect, reply, stop, continue, recover after AURA is killed mid-reply: AURA's part. These should pass with any model.

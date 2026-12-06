@@ -168,6 +168,29 @@ def main():
             if area.name.lower()=='readme.md':continue
             watch=area.read_text(encoding='utf-8').split('kind: watch',1)
             if len(watch)==2:assert 'Keep what we know current' in watch[1].split('\n  - ',1)[0],area.name
+
+        # A later session can recover a decision's basis and its evidence. Changed
+        # findings identify work to review without reversing the person's decision.
+        basis=finding(bid,'The pilot supports the proposed research method.','supported',made['id'])
+        saved=remember(bid,{'objects':[{'object_type':'DecisionRecord','content':{
+            'decision':'Use the proposed method for the next pilot.','made_by':'Research team',
+            'made_at':'2026-11-01T10:00:00Z','basis_refs':[basis],'status':'current'}}]})
+        decision=saved['objects'][0]['id']
+        from context_plan import build_plan
+        plan=build_plan(bid,'industry.analysis.evidence-synthesis',focus=[decision])
+        assert {decision,basis}<=set(plan['object_refs'])
+        from _common import object_index
+        original=object_index(bid)[basis][0]
+        assert {link['ref'] for link in original['evidence_links']}<=set(plan['object_refs'])
+        assert any(row['object_type']=='SourceRecord' for row in plan['material_inputs']['canonical_inputs'])
+        remember(bid,{'objects':[{'object_ref':basis,'content':{'status':'contradicted'},
+                                  'correction_summary':'Later evidence challenges the pilot finding.'}]})
+        continued=prepare_work('Revisit the method chosen for the next pilot.',bid,focus=[decision])
+        review=continued['retrieval']['correction_review']
+        assert any(row['object_ref']==decision for event in review['events'] for row in event['possible_impacts'])
+        refreshed=build_plan(bid,'industry.analysis.evidence-synthesis',focus=[decision])
+        assert next(row for row in refreshed['object_context'] if row['object_ref']==basis)['status']=='contradicted'
+        assert object_index(bid)[decision][0]['status']=='current'
     print('Knowledge currency passed: sources kept as chosen, upkeep recorded, findings ordered and replaced as history, keepers shown, one change notice per run, reading across workspaces opt-in and read-only, starters current.')
 
 

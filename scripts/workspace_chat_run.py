@@ -138,6 +138,8 @@ class ChatRun:
                 app.observe_app(self.kind,'commands',['/'+str(c.get('name','')).lstrip('/') for c in values['native_commands'] if isinstance(c,dict) and c.get('name')])
             if chat and values.get('native_id'):
                 chat['native_id'] = values['native_id']
+                # Antigravity has no option to leave a chat unsaved, so AURA's test mode deletes its chats afterwards.
+                if self.kind=='antigravity' and getattr(execution,'temporary_chat',False):app.test_chats.add(values['native_id'])
                 try:
                     app.save_preferences()
                 except OSError:

@@ -26,9 +26,9 @@ def aura_own(tool,offered,cwd):
     return None
 
 
-def usage_measure(value):
+def usage_measure(value,kind=''):
     from workspace_usage import measure,number
-    result=measure(value)
+    result=measure(value,kind)
     if number(value.get('used')) is not None:
         result['context']={'tokens':value['used'],**({'window':value['size']} if number(value.get('size')) else {})}
     cost=value.get('cost') or {}
@@ -126,7 +126,7 @@ def run(command,kind,cwd,env,prompt,native_id,model,effort,update,execution):
                     state.setdefault('modes',{})['currentModeId']=value.get('currentModeId');update(native_modes=state['modes'])
                 elif typ=='session_info_update' and value.get('title'):update(native_title=value['title'])
                 elif typ=='notice':notice(execution,update,value.get('message') or value.get('text') or '')
-                elif typ=='usage_update':usage=usage_measure(value);update(usage=usage)
+                elif typ=='usage_update':usage=usage_measure(value,kind);update(usage=usage)
             elif method=='session/request_permission':
                 offered=p.get('options') or [];tool=p.get('toolCall') or {}
                 allow=aura_own(tool,offered,cwd)
@@ -190,7 +190,7 @@ def run(command,kind,cwd,env,prompt,native_id,model,effort,update,execution):
                     if not final.strip():raise ValueError('The native app finished without a text reply. Check its conversation before retrying.')
                     # Some apps (Antigravity) report the turn's tokens only here, in ACP's own field names.
                     turn=result.get('usage') if isinstance(result.get('usage'),dict) else {}
-                    tokens=usage_measure({k:turn[c] for c,k in (('inputTokens','input_tokens'),('outputTokens','output_tokens'),
+                    tokens=usage_measure(kind=kind,value={k:turn[c] for c,k in (('inputTokens','input_tokens'),('outputTokens','output_tokens'),
                         ('cachedReadTokens','cached_input_tokens'),('cachedWriteTokens','cache_write_tokens')) if c in turn})
                     if tokens:usage={**usage,**{k:v for k,v in tokens.items() if k not in usage}};update(usage=usage)
                     output={'reply':final,'native_id':native,'usage':usage}

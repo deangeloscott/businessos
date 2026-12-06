@@ -30,7 +30,7 @@ Every app adds one the same way: **Settings → Accounts & plan limits → Add a
 
 | App | How it switches |
 | --- | --- |
-| Claude Code | AURA runs each chat on the account you choose, using the long-lived sign-in Claude Code's own `claude setup-token` makes. AURA runs it and saves the sign-in itself; it lasts a year, and AURA offers **Sign in again** before it ends. Claude Code's own sign-in is listed too. **Use** picks the account new chats start on; **Switch** on a chat's plan gauge moves just that chat. Same chat, model and context. |
+| Claude Code | AURA runs each chat on the account you choose, using the long-lived sign-in Claude Code's own `claude setup-token` makes. AURA runs it and saves the sign-in itself; it lasts a year, and AURA offers **Sign in again** before it ends. Claude Code's own sign-in is listed too; it lasts about four weeks, and AURA says when it ends a few days before. **Use** picks the account new chats start on; **Switch** on a chat's plan gauge moves just that chat. Same chat, model and context. |
 | Codex | AURA swaps Codex's saved sign-in, as signing out and back in does, and keeps the one in use before adding another. Your chats stay. It also switches the account in your Codex app. Not available when Codex keeps its sign-in in your system keyring. |
 | OMP | Built in: OMP keeps every account you sign in to and spreads work across them. `omp usage` shows each account's limits. |
 | Hermes | Built in: its [credential pool](https://github.com/NousResearch/hermes-agent) moves to the next account at a limit, then to a fallback provider. **Add Claude account** and **Add ChatGPT account** add to it. |

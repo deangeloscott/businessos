@@ -551,6 +551,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         self.media_token = secrets.token_urlsafe(32)
         self.account_notes = {}
         self.antigravity_signing_in = None
+        self.test_chats = set()  # Antigravity chats made in AURA's test mode, deleted when this AURA ends
+        if os.environ.get('AURA_TRANSIENT_NATIVE_TEST')=='1':__import__('atexit').register(self.delete_test_chats)
         self.agent = agent
         self.launch_agent = agent
         self.configured_agent = agent or workspace_custom_agent.load()
@@ -2521,6 +2523,16 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         import workspace_codex
         return workspace_codex.base_command(choice['argv']) if kind=='codex' else workspace_agents.base_command(choice['argv'])
 
+    def delete_test_chats(self):
+        """AURA's test mode keeps test chats out of the person's history. Codex, Claude Code, Pi and OMP have an option to
+        not save a chat; Antigravity doesn't, so its test chats are deleted with its own command when the test ends."""
+        choice=self.native_choice('antigravity') if self.test_chats else None
+        if not choice or not choice.get('argv'):return
+        try:subprocess.run([*workspace_agents.base_command(list(choice['argv'])),'conversations','clean','--yes',*sorted(self.test_chats)],
+                           stdin=subprocess.DEVNULL,capture_output=True,timeout=60,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        except (OSError,subprocess.SubprocessError):pass
+        self.test_chats.clear()
+
     def browser_sign_in(self,name):
         """Antigravity's Sign in and Switch account open its own Google sign-in in the browser and finish by themselves:
         no terminal and no code to copy (workspace_accounts.antigravity_sign_in). Other commands open a terminal."""
@@ -3928,7 +3940,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             command = list(self.agent['argv'])
             kind = protocol_kind
             temporary_chat=native and os.environ.get('AURA_TRANSIENT_NATIVE_TEST')=='1'
-            if temporary_chat and kind not in {'codex','claude','pi','omp'}:
+            if temporary_chat and kind not in {'codex','claude','pi','omp','antigravity'}:
                 raise ValueError('Use a separate test profile for this AI app to keep its chat history isolated.')
             env = self.agent_environment(credential=credential)
             account = (chat or {}).get('account_id') if chat else getattr(self,'_request_account',None)

@@ -108,6 +108,23 @@ try {
   await until(`[...document.querySelectorAll('#file-list [data-file]')].some(file=>file.textContent.includes('browser-export-proof.txt'))`, 'the saved file to appear in Files');
   await evaluate(`document.querySelector('#workspace-file-receipt [data-file]').click()`);
   await until(`document.querySelector('#file-canvas')?.textContent.includes('saved in the workspace')`, 'the saved file to reopen from its receipt');
+  // A recorded run is not proof its sources were checked. Use the actual API
+  // and collection panel so an empty or partial scan cannot look successful.
+  const coverage = await evaluate(`(async()=>{
+    const rows=await api('/api/collections?business='+encodeURIComponent(state.business));
+    const id=rows.items.find(c=>!c.unavailable).id;
+    const labels=[];
+    for(const [run,checked,failed] of [['unconfirmed',[],[]],['partial',['fixture-source-a'],['fixture-source-b']]]){
+      const current=await api('/api/collections?'+new URLSearchParams({business:state.business,id}));
+      await api('/api/collections',{business:state.business,id,action:'apply',revision:current.revision,
+        run_id:'browser-coverage-'+run,status:'complete',coverage:{scope:'Browser coverage fixture',checked,failed},items:[]});
+      await window.auraProjects.openCollection(id);
+      labels.push(document.querySelector('#detail-content .result-coverage')?.textContent);
+    }
+    return labels;
+  })()`);
+  check(coverage[0]?.startsWith('Check recorded'), 'unknown source coverage is not presented as Checked: ' + coverage[0]);
+  check(coverage[1]?.startsWith('Partly checked'), 'partial source coverage remains visible: ' + coverage[1]);
   check(!errors.length, 'no page errors: ' + errors.join(' | '));
   console.log('world browser: ok' + (has3d ? '' : ' (3D unavailable here; layout checked)'));
 } catch (error) { failed = error; }

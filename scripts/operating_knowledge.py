@@ -5,7 +5,7 @@ from _common import installed_modules
 OPERATING_AREAS = {
     'competitor-intelligence': {'title':'Competitive Intelligence','summary':'Understand competitors, substitutes, competitive movement, and supported implications.'},
     'customer-intelligence': {'title':'Customer Intelligence','summary':'Understand customers, prospects, needs, language, decisions, and experiences from appropriate evidence.'},
-    'industry-intelligence': {'title':'Industry Intelligence','summary':'Understand material external developments in the market, regulation, research, technology, and industry.'},
+    'industry-intelligence': {'title':'Industry Intelligence','summary':'Investigate research questions and understand material external developments in the market, regulation, technology, and industry.'},
     'seo-aeo': {'title':'SEO/AEO','summary':'Improve valuable organic discovery across search, answer engines, AI interfaces, local discovery, and related surfaces.'},
     'content-synthesis': {'title':'Content Synthesis','summary':'Turn useful ideas, evidence, and source material into strong audience-appropriate content.'},
     'marketing-synthesis': {'title':'Marketing Synthesis','summary':'Create and improve persuasive strategy, campaigns, offers, and customer-facing marketing assets.'},
@@ -57,6 +57,14 @@ PLAYBOOKS = [
        ('voice of customer','voc','customer language','pains','desires','objections','jobs to be done','customer quotes')),
 
     # Industry Intelligence
+    _p('research-investigation','industry-intelligence','Research and Investigation',
+       'Answer a research question, investigate a public claim, or compare alternatives using relevant evidence. Reuse prior findings, explain material disagreements and unknowns, and preserve what will help later work.',
+       'Investigate this question using what we already know and the strongest relevant evidence.',
+       None,
+       ('research question','scientific research','evidence review','literature review','investigate a claim','independent evidence','compare alternatives','evaluate options','research disclosures'),
+       (('Synthesize evidence across sources','industry.analysis.evidence-synthesis'),
+        ('Investigate support for a claim','core.intelligence.ecosystem.evidence-triangulation'),
+        ('Assess a pivotal study or report','industry.analysis.research-quality'))),
     _p('industry-intelligence','industry-intelligence','Industry Intelligence',
        'Discover and evaluate material news, research, regulation, technology, market shifts, and other external changes that could affect the organization.',
        'What changed in our industry that actually matters to us?',

@@ -456,16 +456,15 @@ def instructions(bid,ident):
     copies_note=('Keep a full copy or snapshot of each source a finding relies on. ' if d.get('source_copies')=='full' else
                  'Keep each source as a stable link with the exact short quotes that support the finding; keep a full copy only when a source is fragile (likely to change or disappear). ')
     return ('\n\n[Aura results]\nCollection: '+ident+'. '+d['purpose']+'\n'+
-            'Read the current collection, its findings and its latest check by executing this argument list (each string is a separate argument): '+json.dumps(argv)+'. '+
-            'Keep what is known current instead of piling up results: revisit links in latest_check.coverage.deferred first, then ask sources for what is new since the last check. Carry unread links forward in coverage.deferred on each apply, triage cheaply, read only what matters within a sensible budget, '+
-            'then fold it into the linked findings (support, challenge, extend or replace them) and add a finding only when it is genuinely new. Most runs change nothing; that is fine. '+
+            'Read current results, findings and the latest check with this argument list: '+json.dumps(argv)+'. '+
+            'Reuse them; check new or changed evidence and unresolved links in latest_check.coverage.deferred within proportionate effort. Carry unread links forward in coverage.deferred until read or deliberately dismissed; send [] when resolved. '+
+            'For evidence that matters, fold it into the linked findings (support, challenge, extend or replace); add only genuinely new findings. Most runs change nothing; that is fine. '+
             copies_note+'When upkeep is due (about monthly), recheck findings past their review date and mark that run with "upkeep": true. '+
-            'Use the helper apply action with JSON on standard input (--input -), the current revision, stable result identities, '+
-            'and a stable native run identity reused on retries. Report only sources actually checked in coverage; a failed or missing source is not evidence that an opportunity disappeared. '+
-            ('Keep dated reports as separate item identities. ' if d['mode']=='series' else 'Update the current entries; preserve user feedback and keep source dates distinct from report time. ')+
-            'Explain material changes and avoid repeating unchanged findings as alerts. '+
+            'Apply JSON on stdin (--input -) with the current revision, stable item IDs and the same native run ID on retries. Record actual source coverage; a failed or missing source does not establish disappearance. '+
+            ('Keep dated reports separate; amend only with a reason. ' if d['mode']=='series' else 'Update current entries, preserving feedback and distinct source dates. ')+
+            'Explain and surface only material changes. '+
             'When results are places, include an address field and, when known, numeric latitude and longitude fields (plus rank when the order matters, yours: true for the business itself, an area GeoJSON polygon for a territory, or radius_km for a service area) so they can be shown on a map. '+
-            'Use actual native scheduling and tools normally. Method: '+str(PRODUCT_ROOT/'core/policies/keeping-knowledge-current.md')+'. Helper examples: '+str(PRODUCT_ROOT/'docs/projects-and-results.md')+'.\n[/Aura results]')
+            'Use native scheduling and tools normally. References when needed: '+str(PRODUCT_ROOT/'core/policies/keeping-knowledge-current.md')+'; '+str(PRODUCT_ROOT/'docs/projects-and-results.md')+'.\n[/Aura results]')
 
 
 def main():

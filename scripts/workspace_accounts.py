@@ -203,8 +203,14 @@ def claude_own(command):
     """The account Claude Code itself is signed in to, which chats use unless they pick a saved one."""
     env = {k: v for k, v in os.environ.items() if k not in {'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY'}}
     status = claude_identity(command, env)
+    if not status:return None
+    # Its sign-in lasts about four weeks; within a few days of the end, the Accounts page says when.
+    from workspace_usage import timestamp
+    from workspace_app_updates import SIGNIN_WARN_DAYS
+    ends = timestamp(status.get('loginExpiresAt'))
     return {'signed_in': status.get('loggedIn') is True, 'email': status.get('email') or '',
-            'plan': status.get('subscriptionType') or ''} if status else None
+            'plan': status.get('subscriptionType') or '', 'ends_at': ends,
+            'ends_soon': bool(ends and ends - time.time() < SIGNIN_WARN_DAYS * 86400)}
 
 
 def add_claude(command, token, nickname=''):

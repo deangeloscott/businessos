@@ -21,27 +21,26 @@ evidence_inputs:
 # Evidence Synthesis and Literature Review
 
 ## Purpose
-Answer a research question from the body of available evidence: find the relevant studies and sources, assess them, and synthesize what they show together.
+Answer a research question using current findings and relevant evidence, investigating gaps that matter.
 
 ## Business Outcome
-A trustworthy, sourced account of what is known, how strongly, where sources disagree, and what remains unknown, which the person can rely on for decisions, writing, grant applications or further research.
+A useful, sourced understanding of findings, disagreements and unknowns for learning, decisions, writing, preparation or further research.
 
 ## Run When
-Use when a question needs a review of many sources rather than one, such as a literature review, evidence brief, background section or state-of-knowledge summary. For judging a single study, use Research Quality Assessment; for ongoing monitoring of new research, use Research Evidence Review.
+Use when a question needs synthesis across sources: an evidence brief, literature review, background section or state-of-knowledge summary. Research Quality Assessment supports a pivotal study; Research Evidence Review supports ongoing monitoring.
 
 ## Process
-1. [AI] Agree the question and its boundaries with the person: population or subject, interventions or factors, comparisons, outcomes, time period, geography, and what the review is for. Decide the depth needed (a quick evidence brief, a rapid review, or a thorough review).
-2. [AI] Plan and record the search: sources (academic databases, preprint servers, government and institutional reports, trusted datasets), search terms, date and language limits, and what will be included or excluded and why. State the shortcuts a faster review takes.
-3. [INTEGRATION] Search, collect candidate sources, and screen them against the inclusion criteria. Keep track of what was found and why each was included or excluded.
-4. [AI] Extract from each included source the key details: design, sample, setting, measures, findings and limitations. Save useful sources with their citation and a one-line finding.
-5. [HYBRID] Assess the strength of evidence for each finding, using Research Quality Assessment where a study is pivotal. Identify papers, reviews and reports based on the same trial, cohort or dataset. Count that evidence once when judging independent corroboration; retain distinct outcomes or follow-up periods where they add information. Weigh consistency across sources, study quality and relevance.
-6. [AI] Synthesize across sources: where findings agree, where they conflict and possible reasons, how strong the overall evidence is for each conclusion, and the important gaps. Do not smooth disagreement into false consensus.
-7. [AI] Write the review in the form the person needs, with citations for every claim, the method and its limitations stated, and conclusions no stronger than the evidence.
+1. [AI] Use the request and relevant context to establish question, purpose and scope. Reuse current findings and sources; clarify only gaps that could materially change the result. Match depth to the job.
+2. [INTEGRATION] Investigate material gaps with the strongest relevant sources and available host tools. Choose sources for the question rather than a fixed list; deepen or stop according to whether further evidence could materially improve the answer enough to justify the cost.
+3. [HYBRID] Extract findings and limitations needed for material claims. For pivotal studies, consider design, sample, measures and applicability; Research Quality Assessment may help. Trace shared trials, cohorts or datasets so repetition does not count as independent corroboration; retain distinct outcomes and follow-up when useful.
+4. [AI] Synthesize support, contradiction and reasons for disagreement, including differing populations, definitions, periods or methods. Keep source claims, interpretation and unresolved questions distinct.
+5. [AI] Produce the requested explanation, comparison or artifact. Cite material factual claims, state consequential limits, and describe the search as needed to understand or reproduce this kind of review.
+6. [HYBRID] Save what materially helps later work: evidence, findings, useful outputs or unresolved questions. Update existing findings rather than duplicating them; preserve important conclusions' basis where useful. Collections and watches are optional.
 
 ## Proportionate Scope
-A quick brief may rest on a handful of strong sources found in an hour; a formal literature review needs a documented search and screening. Say which was done.
+A quick brief needs sufficient evidence and concise material limits. Formal or systematic reviews need the documented search, inclusion criteria and screening history appropriate to their method. Source counts, extraction tables and search logs serve the requested job; they are not universal targets.
 
 ## Verification
-- The question, search approach and inclusion rules are stated.
-- Every claim cites its source; conflicting evidence is reported.
-- Conclusions match the strength of the evidence and limitations are named.
+- The result answers the question at the requested depth, with material claims traceable to evidence.
+- Conflicts and limitations remain visible; conclusions match their support.
+- Formal reviews preserve their required methodology; quick briefs avoid unnecessary paperwork.
