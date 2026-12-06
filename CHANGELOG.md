@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.8.1 Alpha — 2026-12-06
+Sign-in notices for your AI apps, research questions that find research help, and Antigravity working like the other apps.
+
 - **AURA tells you when an AI app needs signing in again.** Claude Code's own sign-in lasts about four weeks; a few days before it ends, the Accounts page and a notice say when, with **Sign in again**. While AURA is open it checks each hour whether Claude Code, Codex or Antigravity is signed out, and says so once in the bell, and on your phone if you use that, so you can sign in before their scheduled tasks run. The notice opens that app's sign-in.
 - **Research questions find research help.** Asking AURA to review the evidence on a question, check whether a claim holds up or compare options now points the AI to AURA's research methods, instead of customer or grant suggestions. Research starters use what AURA already knows instead of asking again, and quick answers skip formal-review paperwork. Opening a method is faster, and a check that looked at no sources no longer says "Checked".
 - **Antigravity works like the other apps.** Its 5-hour and weekly plan limits show in the plan gauge, Usage & spend and the AI apps card. Its chats now count their tokens. **Sign in** and **Switch account** open Antigravity's own Google sign-in in your browser, where you choose the account; it finishes by itself, with no code to copy. AURA never switches it automatically, because Google's terms don't say that's allowed. **Google Gemini API** runs an Antigravity chat or task on your Gemini key, and it can be the paid fallback when a plan runs out. It can't stop to ask for approval, so those chats use Auto review or Full access.
