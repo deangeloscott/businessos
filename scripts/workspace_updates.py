@@ -233,6 +233,54 @@ def restart_needed():
     return _code_check['changed']
 
 
+SOURCE_CHECK_EVERY = 3600  # a Git copy follows its branch, which changes far more often than releases
+
+
+def _git(product, *args, timeout=60):
+    done = subprocess.run(['git', '-C', str(product), *args], capture_output=True, text=True, encoding='utf-8', errors='replace',
+                          timeout=timeout, stdin=subprocess.DEVNULL, **hidden_process())
+    if done.returncode:
+        raise ValueError((done.stderr or done.stdout).strip()[:300] or 'Git did not finish.')
+    return done.stdout.strip()
+
+
+def source_status(product, fetch=False):
+    """A Git copy of AURA (someone running `main` rather than a release): the branch and commit it runs, how many
+    newer commits its branch has, and why AURA can't update it here when it can't. AURA only ever fast-forwards: a
+    copy with changes of its own is left to Git."""
+    info = {'branch': '', 'commit': '', 'date': None, 'behind': 0, 'latest': '', 'changes': [], 'reason': ''}
+    try:
+        info['branch'] = _git(product, 'rev-parse', '--abbrev-ref', 'HEAD')
+        info['commit'], date = _git(product, 'log', '-1', '--format=%h %ct').split()
+        info['date'] = int(date)
+        _git(product, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')
+    except OSError:
+        info['reason'] = 'Install Git to update this copy from AURA, or update it with Git yourself.'
+        return info
+    except (ValueError, subprocess.SubprocessError):
+        info['reason'] = 'This copy isn’t following a branch on GitHub, so update it with Git.'
+        return info
+    if fetch:
+        _git(product, 'fetch', '--quiet', timeout=120)  # raises when offline; the caller says so
+    info['behind'] = int(_git(product, 'rev-list', '--count', 'HEAD..@{u}'))
+    if int(_git(product, 'rev-list', '--count', '@{u}..HEAD')) or _git(product, 'status', '--porcelain', '--untracked-files=no'):
+        info['reason'] = 'This copy has changes of its own, so AURA leaves updating it to Git.'
+    if info['behind']:
+        info['latest'] = _git(product, 'rev-parse', '--short', '@{u}')
+        info['changes'] = _git(product, 'log', '--format=%s', 'HEAD..@{u}').splitlines()[:30]
+    return info
+
+
+def apply_source(updater):
+    """Run while AURA is stopped, so its code never changes under a running AURA: take the branch's newer commits
+    (fast-forward only), then AURA starts again on them. On failure it starts again unchanged and says why."""
+    try:
+        _git(updater.product, 'merge', '--ff-only', '--quiet', '@{u}', timeout=120)
+        updater.save(error='', source_updated=_git(updater.product, 'rev-parse', '--short', 'HEAD'))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        updater.save(error='AURA couldn’t take the latest changes, so it opened as it was: ' + str(error)[:200])
+
+
 class Updater:
     def __init__(self, product, store=None):
         self.product = Path(product).resolve()
@@ -251,6 +299,78 @@ class Updater:
         self.phase_started = None
         self.waiting_for = ''
         self.settling = False
+        self.source = None  # a Git copy's last look at its branch
+        self.source_at = 0
+
+    @property
+    def git(self):
+        return (self.product / '.git').exists()
+
+    def check_due(self):
+        """Whether the background check should look again: a Git copy hourly, a release daily."""
+        if self.git:
+            return time.time() - self.source_at >= SOURCE_CHECK_EVERY
+        saved = read(self.path)
+        return saved.get('policy', 'notify') != 'manual' and time.time() - saved.get('attempted_at', saved.get('checked_at', 0)) >= DAY
+
+    def source_state(self):
+        """state() for a Git copy: the branch's newer commits stand in for a release."""
+        saved = read(self.path)
+        info = self.source or source_status(self.product)
+        self.source = info
+        current = (self.product / 'VERSION').read_text(encoding='utf-8').strip()
+        policy = saved.get('policy', 'notify')
+        n = info['behind']
+        base = PAGE.rsplit('/releases', 1)[0]
+        release = {'version': info['latest'], 'label': f"{n} new change{'s' if n != 1 else ''} on {info['branch']}",
+                   'notes': '\n'.join('- ' + line for line in info['changes']),
+                   'url': f"{base}/compare/{info['commit']}...{info['latest']}"} if n else None
+        skipped = bool(release and saved.get('skipped') == release['version'])
+        visible = bool(release and not skipped and policy != 'manual' and saved.get('later_until', 0) <= time.time())
+        return {'current': current, 'policy': policy, 'checked_at': self.source_at or None, 'release': release,
+                'status': self.status, 'message': self.message or saved.get('error', ''), 'prepared': bool(self.prepared),
+                'progress': None, 'files': None, 'waiting_for': self.waiting_for if self.status == 'ready' else '',
+                'last_update': None, 'pending': self.apply_when_idle, 'notice': visible,
+                'unread': bool(visible and saved.get('read_version') != release['version']),
+                'can_install': bool(release and not info['reason']), 'manual_reason': info['reason'],
+                'rollback': None, 'home_note': '', 'releases_url': PAGE, 'restart_needed': restart_needed(),
+                'source': {'branch': info['branch'], 'commit': info['commit'], 'date': info['date']}}
+
+    def check_source(self, force=False):
+        with self.lock:
+            if (not force and time.time() - self.source_at < SOURCE_CHECK_EVERY) or self.status in BUSY:
+                return
+            self.status, self.message = 'checking', 'Checking for changes…'
+        try:
+            self.source = source_status(self.product, fetch=True)
+            self.message = ''
+        except (OSError, ValueError, subprocess.SubprocessError):
+            self.source = source_status(self.product)
+            self.message = 'Couldn’t check GitHub for changes. Check your internet connection and try again.'
+        finally:
+            self.source_at = time.time()
+            self.status = 'ready' if self.prepared else 'idle'
+
+    def prepare_source(self):
+        """Update now for a Git copy: confirm the newer commits can be taken as they are, then restart when idle. The
+        code itself changes only once AURA has stopped (apply_source)."""
+        with self.lock:
+            self.timings, self.progress, self.phase_started = {}, None, None
+            self.phase('preparing', 'Checking the latest changes…')
+        try:
+            info = source_status(self.product, fetch=True)
+            self.source, self.source_at = info, time.time()
+            if info['reason'] or not info['behind']:
+                raise ValueError(info['reason'] or 'You already have the latest changes.')
+            with self.lock:
+                self.acquire_install()
+                self.prepared = self.product
+                self.apply_when_idle = True
+                self.phase('ready', 'AURA restarts with the latest changes once it’s idle.')
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            with self.lock:
+                self.cancel_pending()
+                self.status, self.message = 'error', str(error)[:300]
 
     def phase(self, status, message=''):
         with self.lock:
@@ -279,6 +399,8 @@ class Updater:
 
     def state(self):
         with self.lock:
+            if self.git:
+                return self.source_state()
             saved = read(self.path)
             current = (self.product / 'VERSION').read_text(encoding='utf-8').strip()
             release = saved.get('release')
@@ -327,6 +449,8 @@ class Updater:
                 lease.close()
 
     def check(self, force=False):
+        if self.git:
+            return self.check_source(force)
         with self.lock:
             saved = read(self.path)
             if not force and (saved.get('policy') == 'manual' or time.time() - saved.get('attempted_at', saved.get('checked_at', 0)) < DAY):
@@ -432,6 +556,8 @@ class Updater:
             self.install_lock = None
 
     def prepare(self):
+        if self.git:
+            return self.prepare_source()
         temporary = None
         release = {}
         with self.lock:

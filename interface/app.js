@@ -796,7 +796,7 @@ function renderNotifications() {
   $('#notification-list').innerHTML=shown.length?shown.map(n=>`<div class="notification-row"><button class="notification-item ${n.read?'':'unread'}" data-notification="${esc(n.id)}" ${state.busy&&n.chat_id&&n.chat_id!==state.chatMeta?.id?'disabled':''}><span class="notification-dot" aria-hidden="true"></span><span><strong>${esc(notificationHeading(n))}</strong>${n.title?'<span class="notification-subject">'+esc(n.title)+'</span>':''}${n.more?'<span class="notification-subject">'+(n.more+1)+' replies</span>':''}<small>${esc(n.agent)} · <time datetime="${new Date(n.at*1000).toISOString()}">${esc(new Date(n.at*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</time>${n.read?'':' · Unread'}</small></span><span aria-hidden="true">→</span></button>${notificationPending(n)?'':`<button type="button" class="notification-clear" data-notification-clear="${esc(n.id)}" aria-label="Clear this notification" title="Clear">×</button>`}</div>`).join(''):'<p class="notification-empty">You’re all caught up. New replies will appear here.</p>';
   if(update?.notice){
     if(!inbox.items.length)$('#notification-list').innerHTML='';
-    $('#notification-list').insertAdjacentHTML('afterbegin',`<button class="notification-item ${update.unread?'unread':''}" data-update-open><span class="notification-dot" aria-hidden="true"></span><span><strong>AURA update available</strong><small>Version ${esc(update.release.version)}</small></span><span aria-hidden="true">→</span></button>`);
+    $('#notification-list').insertAdjacentHTML('afterbegin',`<button class="notification-item ${update.unread?'unread':''}" data-update-open><span class="notification-dot" aria-hidden="true"></span><span><strong>AURA update available</strong><small>${esc(update.release.label||'Version '+update.release.version)}</small></span><span aria-hidden="true">→</span></button>`);
   }
   const supported=!!window.Notification, blocked=supported&&Notification.permission==='denied', enabled=inbox.enabled&&supported&&Notification.permission==='granted';
   $('#notification-system').textContent=enabled?'Mute system alerts':blocked?'System alerts blocked':supported?'Notify me when away':'In-app notifications only';
@@ -1980,9 +1980,11 @@ function renderUpdates() {
   state.updateSignature=signature;
   const release=data.release, busy=['checking','preparing','downloading','verifying','restarting'].includes(data.status);
   const last=data.last_update, complete=last?.outcome==='updated'&&last.version===data.current;
-  $('#update-current').textContent='Installed · '+data.current;
-  $('#update-heading').textContent=release?'AURA '+release.version+' is available':data.checked_at?'You’re up to date':'AURA updates';
-  $('#update-message').textContent=data.waiting_for||data.message||[!busy&&!data.pending&&complete?'Updated to AURA '+data.current+'.':!data.checked_at?'Check for the latest version.':!release?'You have the latest published version.':'',data.home_note||''].filter(Boolean).join(' ');
+  // A Git copy (running main) follows its branch: it names the branch and commit, and newer commits stand in for a release.
+  const source=data.source,day=t=>new Date(t*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  $('#update-current').textContent=source?.commit?`Running ${source.branch} · ${day(source.date)} · ${source.commit}`:'Installed · '+data.current;
+  $('#update-heading').textContent=release?(release.label||'AURA '+release.version+' is available'):data.checked_at?'You’re up to date':'AURA updates';
+  $('#update-message').textContent=data.waiting_for||data.message||[!busy&&!data.pending&&complete?'Updated to AURA '+data.current+'.':!data.checked_at?(source?'Check for the latest changes.':'Check for the latest version.'):!release?(source?.branch?'You have the latest changes on '+source.branch+'.':'You have the latest published version.'):'',data.home_note||''].filter(Boolean).join(' ');
   const progress=$('#update-progress'), size=$('#update-download-size'), transfer=data.progress, files=data.files;
   progress.hidden=!transfer&&!files;size.hidden=!transfer;
   if(files){progress.max=files.total;progress.value=files.done;}
@@ -2000,8 +2002,8 @@ function renderUpdates() {
   if(release){
     const highlights=release.notes.split('\n').filter(l=>/^\s*[-*] /.test(l)).slice(0,5).map(l=>l.replace(/^\s*[-*] /,'').replaceAll('**',''));
     $('#update-highlights').innerHTML=highlights.map(l=>'<li>'+esc(l)+'</li>').join('');
-    $('#update-notes').textContent=release.notes||'See the release page for details.';
-    $('#update-release-link').href=release.url;
+    $('#update-notes').textContent=release.notes||(source?'See the changes on GitHub.':'See the release page for details.');
+    $('#update-release-link').href=release.url;$('#update-release-link').textContent=source?'View changes ↗':'View release ↗';$('#update-skip').textContent=source?'Skip these changes':'Skip this version';
   }
   $('#update-install').hidden=!data.can_install;
   $('#update-install').disabled=busy||data.pending;

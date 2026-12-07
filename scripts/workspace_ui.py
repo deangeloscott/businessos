@@ -4256,7 +4256,7 @@ def main():
                         running = updater.operation and updater.operation.is_alive()
                     if not running:
                         saved = workspace_updates.read(updater.path)
-                        if saved.get('policy', 'notify') != 'manual' and time.time() - saved.get('attempted_at', saved.get('checked_at', 0)) >= workspace_updates.DAY:
+                        if saved.get('policy', 'notify') != 'manual' and updater.check_due():
                             updater.start(updater.check)
                         elif (saved.get('policy') == 'auto' and updater.state()['notice'] and
                               updater.state()['can_install'] and updater.status == 'idle' and not updater.prepared and
@@ -4273,7 +4273,9 @@ def main():
                                 updater.status, updater.message = 'error', 'Move your workspace outside the app folder before updating. Use Settings → Your workspaces.'
                                 continue
                             updater.phase('restarting', 'Restarting AURA…')
-                            app.update_restart = True
+                            # A Git copy takes its newer commits once stopped, then starts again as a restart does.
+                            if updater.git:app.source_update = app.restart_requested = True
+                            else:app.update_restart = True
                             app.restart_business = getattr(app, 'update_business', args.business_id or '')
                             update_stop.set()
                             server.shutdown()
@@ -4311,6 +4313,8 @@ def main():
             print(time.strftime('%Y-%m-%d %H:%M:%S') + ' AURA stopped: ' +
                   ('update' if getattr(app, 'update_restart', False) else getattr(app, 'close_reason', 'closed')), flush=True)
         instance.close()
+    if getattr(app, 'source_update', False):
+        workspace_updates.apply_source(app.updates)
     if getattr(app, 'update_restart', False):
         workspace_updates.handoff(app.updates, workspace_root(), app.restart_business, server.server_port, app.launch_extra)
     elif getattr(app, 'restart_requested', False):

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Running `main` updates like a release.** A Git copy of AURA shows the branch and commit it runs in **Settings → Startup & updates**, checks hourly for newer commits, and offers **Update now** (or updates by itself when idle, if you choose). It takes them while AURA restarts, never under a running AURA. A copy with changes of its own is left to Git.
 - **Clear notifications.** Each notice in Activity has an **×**, and **Clear all** empties the list. A notice for something still waiting on you stays until it's handled. Notices also say what they are (Sign in needed, App update, New in your app, Saved), instead of most reading "Reply ready".
 - **Changing your mind about a second Codex account no longer signs you out.** Codex's own sign-in removes the current account as it starts. If you cancel, close the browser, leave it unfinished for ten minutes or close AURA, AURA now puts your account back. While Codex is signed out, the Accounts page offers **Sign in** and your saved accounts instead of a dead end, and it shows the account Codex is using.
 - **Accounts look the same for every app.** One **Add account** button each. Hermes's opens its own account menu, so any provider Hermes supports can be added, not only Claude and ChatGPT. Antigravity, which holds one account at a time, keeps **Switch account**, and shows **Sign in** when it's signed out.
