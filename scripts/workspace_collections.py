@@ -462,7 +462,7 @@ def instructions(bid,ident):
             copies_note+'When upkeep is due (about monthly), recheck findings past their review date and mark that run with "upkeep": true. '+
             'Apply JSON on stdin (--input -) with the current revision, stable item IDs and the same native run ID on retries. Record actual source coverage; a failed or missing source does not establish disappearance. '+
             ('Keep dated reports separate; amend only with a reason. ' if d['mode']=='series' else 'Update current entries, preserving feedback and distinct source dates. ')+
-            'Explain and surface only material changes. '+
+            'Explain and surface only material changes; a report may also suggest a related area worth following (a new watch or next thing to learn), never starting one itself. '+
             'When results are places, include an address field and, when known, numeric latitude and longitude fields (plus rank when the order matters, yours: true for the business itself, an area GeoJSON polygon for a territory, or radius_km for a service area) so they can be shown on a map. '+
             'Use native scheduling and tools normally. References when needed: '+str(PRODUCT_ROOT/'core/policies/keeping-knowledge-current.md')+'; '+str(PRODUCT_ROOT/'docs/projects-and-results.md')+'.\n[/Aura results]')
 

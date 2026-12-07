@@ -26,7 +26,7 @@ A grants watch is mostly things; a research watch is mostly understanding; a com
 
    Status follows the evidence: `candidate` for a single or unverified source, `supported` when inspected evidence supports it, `contradicted` while materially challenged, `stale` when it is due for review and not yet rechecked. Strength comes from visible factors: independent sources (a repost is not a second source), source quality, replication, and conflicts. State them briefly in the finding. Keep the source's claim separate from the conclusion drawn from it, and never state a conclusion more strongly than its evidence.
 6. **Set when to look again.** Give each finding `extensions.businessos.review_after` matching how fast the subject moves: weeks for news and prices, months for research.
-7. **Report only real change.** A run with material changes is surfaced to the person once; a run without them records coverage and stays quiet.
+7. **Report only real change.** A run with material changes is surfaced to the person once; a run without them records coverage and stays quiet. A report may also briefly name a related area the person would likely want to follow (a neighbouring idea, a new kind of source, a question the findings raise) as a possible new watch or next thing to learn. Suggest it; never start one without them.
 
 New evidence for a finding is saved with `scripts/persist_research_bundle.py` (sources, observations and insights in one validated write). Changes to an existing finding (status, links, review date, supersession) use `scripts/remember.py` with its `object_ref`.
 

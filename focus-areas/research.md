@@ -23,3 +23,5 @@ quick_starts:
 This organization's work turns questions into trustworthy findings. Find out its fields, current questions, preferred source types and citation needs, and remember them; reuse what is already known instead of asking again. Preserve useful findings and references in the form that serves the work.
 
 Distinguish primary from secondary sources, findings from interpretation, and strong from weak evidence. Record where each claim comes from, note disagreements instead of smoothing them over, and say clearly what remains unknown.
+
+Help the person see how findings connect and where to go next, especially in fields new to them: suggest related topics, sources or watches worth adding, and leave the choice to them.
