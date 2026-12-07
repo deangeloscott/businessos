@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **No more scrolling into empty space below a chat.** In long conversations the page could scroll far past the chat into a blank area; only the conversation scrolls now.
 - **See what each AI app is actually set to.** Each card in **AI apps** shows the app's real permission setting (for example "Full access (app setting)"), read from Claude Code's and Codex's settings and OMP's and Hermes's own config; Pi says it acts without asking. **Auto review** is now offered for Claude Code: it approves safe actions itself and asks about risky ones.
 - **The chat shows where things changed.** Changing a chat's model or permissions adds one quiet line in the conversation at that point, so later you can see why it behaved differently.
 - **Icons sit centred.** The sidebar's collapse and usage buttons and the close buttons on panels were a pixel or two off; every icon-only button is now centred.
