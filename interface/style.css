@@ -1643,3 +1643,7 @@ button[aria-busy=true]{cursor:progress}button[aria-busy=true]::after{content:'';
 .ai-more{display:grid;justify-items:start;gap:6px;margin-top:16px}
 .confirm-dialog p{color:var(--ink);font-size:var(--text-base);line-height:1.6;margin:0 0 20px}.confirm-actions{display:flex;justify-content:flex-end;gap:10px}.confirm-danger{background:var(--danger);border-color:var(--danger)}
 .workspace-row{display:flex;align-items:center;gap:4px}.workspace-row>.row{flex:1;min-width:0}.workspace-forget{flex:none;font-size:var(--text-xs);color:var(--muted);padding:6px 8px}
+/* A change made mid-chat (model, permissions): one quiet centred line between messages. */
+.chat-change{margin:10px auto;text-align:center;font-size:var(--text-xs);color:var(--muted)}.chat-change time{margin-left:6px;color:var(--faint)}
+/* Icon-only buttons centre their icon with the grid, not padding, so an icon a little larger than the padded space (or a border) can't push it off-centre. */
+#sidebar-collapse,#usage-sidebar,button.quiet:has(>svg:only-child){padding:0;place-items:center}

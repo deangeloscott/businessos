@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **See what each AI app is actually set to.** Each card in **AI apps** shows the app's real permission setting (for example "Full access (app setting)"), read from Claude Code's and Codex's settings and OMP's and Hermes's own config; Pi says it acts without asking. **Auto review** is now offered for Claude Code: it approves safe actions itself and asks about risky ones.
+- **The chat shows where things changed.** Changing a chat's model or permissions adds one quiet line in the conversation at that point, so later you can see why it behaved differently.
+- **Icons sit centred.** The sidebar's collapse and usage buttons and the close buttons on panels were a pixel or two off; every icon-only button is now centred.
 - **Permissions say what "Use AI app settings" means.** For Claude Code and Codex the panel shows the app's own current setting (for example "Claude Code is set to Ask for approval"), read from the app's settings; for apps that report their mode, that mode. Choosing **Full access** while any app's chat is waiting on an approval lets it through. The approval option for remembering a choice now reads "Approve and don't ask again for this", and the shield beside the model sits centred.
 - **Fewer approval prompts in Claude Code chats.** AURA's own helper commands now run without asking when Claude Code uses PowerShell (as it does on Windows), and when AURA runs windowless from the Start menu; AI apps are now given the ordinary `python.exe` for helpers. Choosing **Full access** for a running Claude Code chat applies at once and lets through the approval it's waiting on; other apps take a permission change from your next message, and the panel says which.
 - **Starring a model no longer hides the rest.** The model picker in the message box opens on your favorites when you have some, and **Show all models** / **Show favorites** switch between them; starring or unstarring keeps the list you're looking at.

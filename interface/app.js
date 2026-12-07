@@ -2256,7 +2256,9 @@ async function openYourAI(options){
     const x=accounts[0],w=(x.windows||[]).filter(w=>Number.isFinite(w.used_percent)).sort((p,q)=>q.used_percent-p.used_percent)[0];
     return [x.plan?human(x.plan)+' plan':'',w?`${usageWindowName(x,w)} ${Math.round(w.used_percent)}% used`:'',accounts.length>1?accounts.length+' accounts':''].filter(Boolean).join(' · ');
   };
-  const permission=kind=>{const mode=state.data.harness_permissions?.[kind];return !mode||mode==='native'?'Uses the app’s own settings':human(mode);};
+  // What it actually is: AURA's choice for the app, or the app's own setting where it can be read.
+  const permission=kind=>{const mode=state.data.harness_permissions?.[kind],own=versions.get(kind)?.permission;
+    return mode&&mode!=='native'?(state.data.full_access_modes||[]).includes(mode)?'Full access':human(mode):own?own.name+(own.built_in?' (app default)':' (app setting)'):'Uses the app’s own settings';};
   const card=a=>{
     const on=connected.has(a.kind),signin=signInFor(a.kind);
     return `<section class="ai-card" data-ai-card="${esc(a.kind)}"><div class="ai-card-head"><strong>${esc(a.name)}</strong><span class="ai-status" data-ai-status="${esc(a.kind)}">${on?'Checking…':'Not connected yet'}</span></div>
@@ -3355,6 +3357,16 @@ function replyExtras(r){
   return out?`<div class="message-actions reply-extras">${out}</div>`:'';
 }
 document.addEventListener('click',event=>{const b=event.target.closest?.('[data-continue-in]');if(b&&state.chatMeta?.id)attempt(()=>openContinue(state.chatMeta.id,b.dataset.continueIn));});
+// The chat's mid-conversation changes (model, permissions), each placed once: before the first message that came
+// after it, or at the end. One quiet line each.
+function chatChangeSlots(messages){
+  const seconds=v=>typeof v==='number'?v:Date.parse(v)/1000,slots=new Map();
+  for(const c of state.chatMeta?.changes||[]){
+    const index=messages.findIndex(m=>m.at!=null&&seconds(m.at)>c.at),slot=index<0?messages.length:index;
+    slots.set(slot,(slots.get(slot)||'')+`<p class="chat-change" role="note">${esc(c.text)} <time>${esc(clockTime(c.at))}</time></p>`);
+  }
+  return slots;
+}
 function showMessages(latest=false) {
   paintContinuation();
   const failed=!state.busy&&(state.chatMeta?.status==='error'||(!state.chatMeta&&state.liveJob?.status==='error'));
@@ -3367,11 +3379,11 @@ function showMessages(latest=false) {
   if(!state.busy&&state.liveJob&&((state.liveJob.business_id&&state.liveJob.business_id!==state.business)||(state.liveJob.chat_id&&state.liveJob.chat_id!==chat)))state.liveJob=null;
   const follow=conversation.hidden||conversation.dataset.chat!==chat||conversation.scrollHeight-conversation.clientHeight-top<48;
   conversation.hidden=!state.chatMeta&&!state.chat.length&&!state.busy;conversation.dataset.chat=chat;
-  const formatKey=JSON.stringify([chat,state.chat.length,state.data?.connection.name]);
+  const formatKey=JSON.stringify([chat,state.chat.length,state.data?.connection.name,state.chatMeta?.changes?.length||0]);
   if(state.formattedSource!==state.chat||state.formattedKey!==formatKey){
     const started=performance.now();
-    const lastReply=state.chat.findLastIndex(m=>m.role==='assistant');
-    state.formattedHistory=state.chat.map((r,index)=>`<div class="message ${r.role}"><strong>${r.role==='user'?'YOU':esc(r.agent||state.data?.connection.name||'YOUR AGENT')}${r.at?` <time>${esc(clockTime(r.at))}</time>`:''}${r.role==='assistant'&&r.model?` · ${esc(modelDisplay(r.model))}${r.effort?' · '+esc(human(r.effort)):''}`:''}</strong>${r.role==='assistant'?(r.status==='stopped'&&!String(r.text||'').trim()?'<p class="small-note">Stopped before a reply.</p>':chatMarkdown(r.text)):esc(r.text)}${nativeMedia(r.native_media)}${savedFileActions(r.saved_outputs,r.output_destination)}${window.auraCompose?.actions(r,index)||''}${index===lastReply?replyExtras(r):''}</div>`).join('');
+    const lastReply=state.chat.findLastIndex(m=>m.role==='assistant');const changes=chatChangeSlots(state.chat);
+    state.formattedHistory=state.chat.map((r,index)=>`<div class="message ${r.role}"><strong>${r.role==='user'?'YOU':esc(r.agent||state.data?.connection.name||'YOUR AGENT')}${r.at?` <time>${esc(clockTime(r.at))}</time>`:''}${r.role==='assistant'&&r.model?` · ${esc(modelDisplay(r.model))}${r.effort?' · '+esc(human(r.effort)):''}`:''}</strong>${r.role==='assistant'?(r.status==='stopped'&&!String(r.text||'').trim()?'<p class="small-note">Stopped before a reply.</p>':chatMarkdown(r.text)):esc(r.text)}${nativeMedia(r.native_media)}${savedFileActions(r.saved_outputs,r.output_destination)}${window.auraCompose?.actions(r,index)||''}${index===lastReply?replyExtras(r):''}</div>`).map((html,index)=>(changes.get(index)||'')+html).join('')+(changes.get(state.chat.length)||'');
     state.formattedSource=state.chat;state.formattedKey=formatKey;clientPerformance.message_formats++;clientPerformance.message_format_ms+=performance.now()-started;
   }
   const markup=state.formattedHistory;

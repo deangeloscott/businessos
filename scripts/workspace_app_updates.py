@@ -283,6 +283,15 @@ class AppWatch:
             v=versions.get(a['id'],{})
             apps.append({'kind':a['id'],'name':a['name'],'installed':bool(a.get('argv')),'version':v.get('version'),'latest':v.get('latest') if v.get('latest')!=v.get('version') else None,
                          'checked_at':v.get('checked_at'),'problems':v.get('problems',[]),'updated_from':v.get('updated_from'),'update':a['id']+'-update'})
+        # Each app's own permission setting, read side by side (OMP and Hermes are asked through their own command).
+        import threading,workspace_permissions
+        def read(row,choice):
+            try:row['permission']=workspace_permissions.app_setting(row['kind'],str(workspace_root()),(self.option_cache.get(row['kind'],{}) or {}).get('native_modes'),
+                                                                   self.interactive_command(row['kind'],choice))
+            except (OSError,ValueError):pass
+        readers=[threading.Thread(target=read,args=(row,a),daemon=True) for row,a in zip(apps,self.apps_in_use()) if a.get('argv')]
+        for r in readers:r.start()
+        for r in readers:r.join(20)
         return {'apps':apps,'retired':self.retired_choices()}
 
     # ---- Hermes messages: phone chats in AURA, and notices back to the phone -------------------------------------

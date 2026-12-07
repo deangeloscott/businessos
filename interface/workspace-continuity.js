@@ -162,7 +162,7 @@ window.auraContinuity=(()=>{
       $('#permissions-native').textContent=choice?.unrestricted?choice.description:'';$('#permissions-native').hidden=!choice?.unrestricted;
       // "Use AI app settings" says what that is, where AURA can read it, so it isn't a guess.
       const native=(select.value==='inherit'?data.default:select.value)==='native'&&data.app_setting;
-      $('#permissions-app-setting').textContent=native?data.app_setting+' Choose another option here to change it for AURA only.':'';$('#permissions-app-setting').hidden=!native;
+      $('#permissions-app-setting').textContent=native?`${appName(kind)} is set to ${data.app_setting.name}${data.app_setting.built_in?' (its default)':''}.`:'';$('#permissions-app-setting').hidden=!native;
       select.classList.toggle('permission-unrestricted',!!choice?.unrestricted);$('#permissions-native').classList.toggle('permission-warning',!!choice?.unrestricted);
     };paint();select.onchange=paint;bindApp();
     $('#permissions-form').onsubmit=event=>{event.preventDefault();const form=event.currentTarget;attempt(async()=>{

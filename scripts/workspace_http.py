@@ -342,7 +342,7 @@ def handler_for(app):
                     job=app.chat_job(bid,chat['id']) if chat else None
                     reported=({**app.option_cache.get(kind,{}),**{k:v for k,v in (job or {}).items() if k=='native_modes'}}).get('native_modes')
                     self.send(200,{**workspace_permissions.describe(kind,chat.get('permission_mode',default) if chat else default,app.permission_modes(kind,chat)),'default':default,
-                                   'app_setting':workspace_permissions.app_setting(kind,str(workspace_root()),reported),'override':chat.get('permission_mode','') if chat else '', 'last_effective':(job or {}).get('permission_effective')})
+                                   'app_setting':workspace_permissions.app_setting(kind,str(workspace_root()),reported,app.native_command(kind)),'override':chat.get('permission_mode','') if chat else '', 'last_effective':(job or {}).get('permission_effective')})
                 elif route == '/api/documents':
                     with app.lock:owner=copy.copy(app)
                     if query.get('workspace') and query['workspace']!=owner.workspace_path:raise ValueError('The workspace changed. Reopen this file.')
@@ -1343,12 +1343,15 @@ def handler_for(app):
                         chat=next((c for c in app.preferences['chats'] if c['id']==data.get('chat_id') and c['business_id']==bid),None)
                         if data.get('chat_id') and not chat:raise ValueError('Choose a chat in this business.')
                         if chat:kind=chat['agent']
-                        mode=data.get('mode')
+                        mode=data.get('mode');before=chat.get('permission_mode','inherit') if chat else None
                         if chat and mode=='inherit':chat.pop('permission_mode',None)
                         else:
                             workspace_permissions.validate(kind,mode,app.permission_modes(kind,chat))
                             if chat:chat['permission_mode']=mode
                             else:app.preferences.setdefault('harness_permissions',{})[kind]=mode
+                        if chat and mode!=before:
+                            names={c['id']:c['name'] for c in workspace_permissions.choices(kind,app.permission_modes(kind,chat))}
+                            app.note_chat_change(chat,'Permissions set back to the default' if mode=='inherit' else 'Permissions changed to '+('Full access' if mode in workspace_permissions.FULL_ACCESS_MODES else names.get(mode,mode)))
                         app.save_preferences()
                         now=chat and app.apply_chat_permission(bid,chat,'native' if mode=='inherit' else mode)
                         self.send(200,{'saved':True,'applies':now or 'next'})
@@ -1401,6 +1404,8 @@ def handler_for(app):
                             chat['native_settings']=native_settings
                         workspace_usage.invalidate(app.preferences,chat['id'])
                         billing=app.billing_choice(chat['agent'],model['id'],data.get('credential',''),**profile_options)
+                        if (model['id'],effort)!=(chat.get('model'),chat.get('effort','')):
+                            app.note_chat_change(chat,'Model changed to '+' · '.join(filter(None,[model.get('name') or model['id'],str(effort).capitalize()])))
                         chat.update(model=model['id'],effort=effort,connection={**chat.get('connection',{}),'kind':chat['agent'],'model':model['id'],'effort':effort,**billing},model_choice_pending=True)
                         app.save_preferences();self.send(200,{'chat':chat})
                     elif route == '/api/chats/open':

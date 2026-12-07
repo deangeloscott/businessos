@@ -975,6 +975,12 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 'message':context_error or (current or {}).get('detail') or 'Choose an AI app to connect.',
                 'checked_at':time.time()}
 
+    @staticmethod
+    def note_chat_change(chat, text):
+        """A change made to a chat between or during its messages (model, effort, permissions), kept so the conversation
+        can show where it happened."""
+        chat['changes']=[*chat.get('changes',[]),{'at':time.time(),'text':str(text)[:200]}][-50:]
+
     def apply_chat_permission(self, bid, chat, mode):
         """A permission chosen for a chat while it is running. Claude Code takes it at once; other apps from the next
         message. Choosing Full access also lets through what the chat is already waiting to have approved, in any app,
@@ -1137,6 +1143,11 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         self.connection_kind = choice['id']
         self.handoff = False
         self.verified_business = None
+
+    def native_command(self,kind):
+        """The installed app's own command (for asking it about its settings), or None."""
+        choice=self.native_choice(kind)
+        return self.interactive_command(kind,choice) if choice and choice.get('argv') else None
 
     def native_choice(self,kind):
         if kind=='configured' and self.configured_agent:return {'id':'configured',**self.configured_agent}

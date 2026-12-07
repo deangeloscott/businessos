@@ -8,7 +8,7 @@ MODES = {
               ('workspace-write','Workspace access','workspace-write · on-request'),
               ('full','Full access','danger-full-access · never')],
     'claude': [('default','Ask for approval','default'),('acceptEdits','Allow file edits','acceptEdits'),
-               ('plan','Plan only','plan'),('dontAsk','Deny when approval is needed','dontAsk'),
+               ('auto','Auto review','auto'),('plan','Plan only','plan'),('dontAsk','Deny when approval is needed','dontAsk'),
                ('bypassPermissions','Full access','bypassPermissions')],
     'omp': [('always-ask','Ask for approval','always-ask'),('always-ask-cached','Ask and remember','always-ask-cached'),
             ('write','Allow file edits','write'),('yolo','Full access','yolo')],
@@ -44,12 +44,23 @@ CLAUDE_SETTING_NAMES = {'default':'Ask for approval','manual':'Ask for approval'
                         'dontAsk':'Deny when approval is needed','bypassPermissions':'Full access','auto':'Auto review'}
 
 
-def app_setting(kind, cwd=None, reported=None):
-    """What "Use AI app settings" means right now, where the app keeps that somewhere AURA can read: Claude Code's
-    settings files (managed, this workspace's, then the person's), or the mode an app reports over its connection.
-    '' when AURA can't tell. A desktop app's choice for one of its own sessions isn't one of these."""
-    import os, sys
+def app_setting(kind, cwd=None, reported=None, command=None):
+    """What "Use AI app settings" means right now, where the app keeps it somewhere AURA can read: {'name': short
+    name, 'built_in': True when it's the app's own default because nothing was set}, or None when AURA can't tell.
+    Read from Claude Code's settings files (managed, this workspace's, the person's), Codex's config.toml, OMP's and
+    Hermes's own config commands, or the mode an app reports over its connection. A desktop app's choice for one of
+    its own sessions isn't stored in any of these, so it can't be read."""
+    import os, subprocess, sys
     from pathlib import Path
+    def ask(*args):
+        try:
+            done = subprocess.run([*command, *args], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=15,
+                                  stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except (OSError, subprocess.SubprocessError):
+            return ''
+        import re
+        text = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', done.stdout or '').strip()  # some apps colour their answer
+        return text.splitlines()[0].strip() if done.returncode == 0 and text else ''
     if kind == 'claude':
         home = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
         managed = {'win32': Path(os.environ.get('ProgramData', 'C:/ProgramData')) / 'ClaudeCode/managed-settings.json',
@@ -60,23 +71,31 @@ def app_setting(kind, cwd=None, reported=None):
             except (OSError, ValueError, AttributeError):
                 continue
             if mode:
-                return f'Claude Code is set to {CLAUDE_SETTING_NAMES.get(mode, mode)}.'
-        return 'Claude Code is set to Ask for approval (its default).'
+                return {'name': CLAUDE_SETTING_NAMES.get(mode, mode), 'built_in': False}
+        return {'name': 'Ask for approval', 'built_in': True}
     if kind == 'codex':
         import tomllib
         try:
             config = tomllib.loads((Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'config.toml').read_text(encoding='utf-8'))
         except (OSError, ValueError):
             config = {}
-        policy = config.get('approval_policy') or 'on-request'
-        names = {'never': 'never ask for approval', 'on-request': 'ask for approval when it needs to', 'on-failure': 'ask after a command fails',
-                 'untrusted': 'ask before most commands'}
-        return f"Codex is set to {names.get(policy, policy)}{' (its default)' if 'approval_policy' not in config else ''}."
+        policy, sandbox = config.get('approval_policy') or 'on-request', config.get('sandbox_mode') or ''
+        name = ('Full access' if policy == 'never' and sandbox == 'danger-full-access' else
+                {'never': 'Never ask', 'on-request': 'Ask when needed', 'on-failure': 'Ask after a failure', 'untrusted': 'Ask for most commands'}.get(policy, policy))
+        return {'name': name, 'built_in': 'approval_policy' not in config}
+    if kind == 'omp' and command:
+        value = ask('config', 'get', 'tools.approvalMode')
+        return {'name': dict((i, n) for i, n, _ in MODES['omp']).get(value, value), 'built_in': False} if value else None
+    if kind == 'hermes' and command:
+        value = ask('config', 'get', 'approvals.mode')
+        return {'name': {'off': 'Full access', 'smart': 'Ask about risky commands', 'manual': 'Ask for approval'}.get(value, value), 'built_in': False} if value else None
+    if kind == 'pi':
+        return {'name': 'Acts without asking', 'built_in': True}  # Pi has no approval step of its own
     current = (reported or {}).get('currentModeId')
     if current:
         name = next((m.get('name') for m in (reported or {}).get('availableModes') or [] if m.get('id') == current), current)
-        return f'The app is set to {name}.'
-    return ''
+        return {'name': name, 'built_in': False}
+    return None
 
 
 def app_default(preferences, kind):
