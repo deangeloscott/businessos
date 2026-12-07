@@ -1,6 +1,7 @@
 """Read installed harness catalogues; execution and provider routing stay host-owned."""
 import json
 import queue
+import functools
 import subprocess
 import threading
 import time
@@ -43,6 +44,18 @@ def base_command(command):
 
 
 @lru_cache(maxsize=16)
+@functools.lru_cache(maxsize=8)
+def claude_shows_thinking(command):
+    """Whether this Claude Code can include a summary of its thinking in what it sends (--thinking-display summarized),
+    as its own app shows it. Asked once with a value it must reject: one that has the option lists its choices."""
+    try:
+        result=subprocess.run([*command,'--thinking-display','aura-check','--version'],stdin=subprocess.DEVNULL,capture_output=True,
+                              text=True,encoding='utf-8',errors='replace',timeout=10,
+                              **({'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}))
+    except (OSError,subprocess.TimeoutExpired):return False
+    return 'summarized' in (result.stdout+result.stderr)
+
+
 def claude_can_name(command):
     try:
         result=subprocess.run([*command,'--help'],stdin=subprocess.DEVNULL,capture_output=True,
@@ -534,6 +547,8 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
         if getattr(execution,'native_agent',''):argv+=['--agent',execution.native_agent]
         # The last flag only allows a running chat to be switched to Full access when the person chooses it there.
         if interactive:argv += ['--input-format','stream-json','--permission-prompt-tool','stdio','--allow-dangerously-skip-permissions']
+        # Its thinking, summarised, as Claude Code's own app shows it, so the chat's activity can show it too.
+        if claude_shows_thinking(tuple(base_command(command))):argv += ['--thinking-display','summarized']
         if native_id:argv += ['--resume',native_id]
         elif getattr(execution,'temporary_chat',False):argv+=['--no-session-persistence']
         elif getattr(execution,'aura_title','') and claude_can_name(tuple(base_command(command))):
