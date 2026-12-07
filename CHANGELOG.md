@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Fewer approval prompts in Claude Code chats.** AURA's own helper commands now run without asking when Claude Code uses PowerShell (as it does on Windows), and when AURA runs windowless from the Start menu; AI apps are now given the ordinary `python.exe` for helpers. Choosing **Full access** for a running Claude Code chat applies at once and lets through the approval it's waiting on; other apps take a permission change from your next message, and the panel says which.
 - **Starring a model no longer hides the rest.** The model picker in the message box opens on your favorites when you have some, and **Show all models** / **Show favorites** switch between them; starring or unstarring keeps the list you're looking at.
 - **A bigger message box when you want one.** Drag it much taller (up to most of the window) to see more of what you're writing; the page scrolls instead of cutting off what's below it.
 - **Research points you to what's next.** A research watch's report can now suggest a related area worth following (a neighbouring idea, a new kind of source, a question the findings raise) as a possible new watch, without starting it. In research chats your AI also helps you see how findings connect and where to go next, which matters most in fields you're new to.

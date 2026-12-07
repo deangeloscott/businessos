@@ -9,6 +9,14 @@ for _stream in (sys.stdout,sys.stderr):
     if hasattr(_stream,'reconfigure'):_stream.reconfigure(encoding='utf-8')
 
 PRODUCT_ROOT=Path(__file__).resolve().parents[1]
+
+
+def helper_python():
+    """The Python an AI app runs AURA's helpers with: the one AURA runs on, or, when AURA runs windowless on Windows
+    (pythonw.exe, from the Start menu or at sign-in), the ordinary python.exe beside it, which prints what it does."""
+    running=Path(sys.executable)
+    console=running.with_name('python.exe')
+    return console if running.name.lower()=='pythonw.exe' and console.is_file() else running
 _WORKSPACE_ENV='BUSINESSOS_WORKSPACE'
 _WORKSPACE_CONFIG_ENV='BUSINESSOS_WORKSPACE_CONFIG'
 _STATE_NAMESPACES={'instances','runtime','knowledge','attachments'}

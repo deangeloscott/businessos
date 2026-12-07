@@ -211,7 +211,7 @@ ASK_FIRST={'forget','archive_history','setup','init_business','configure_workspa
 # The workspace_* modules AURA's guidance tells the AI to run itself: reading context and the summary, and setting up or
 # changing scheduled tasks on the computer's own scheduler when the person asks for one in a chat.
 AI_HELPERS={'workspace_context','workspace_summary','workspace_os_schedules'}
-_PYTHON=re.compile(r'(?i)^(?:python(?:3(?:\.\d+)?)?|py)(?:\.exe)?$')
+_PYTHON=re.compile(r'(?i)^(?:pythonw?(?:3(?:\.\d+)?)?|py)(?:\.exe)?$')
 _SHELLS={'bash':'posix','sh':'posix','zsh':'posix','pwsh':'powershell','powershell':'powershell'}
 
 
@@ -221,7 +221,8 @@ def python(word):
     if not _PYTHON.match(Path(word).name):return False
     if os.sep not in word and '/' not in word:return True
     found=shutil.which(Path(word).name)
-    return Path(word).is_absolute() and Path(word).resolve() in {Path(sys.executable).resolve(),*([Path(found).resolve()] if found else [])}
+    from _common import helper_python
+    return Path(word).is_absolute() and Path(word).resolve() in {Path(sys.executable).resolve(),helper_python().resolve(),*([Path(found).resolve()] if found else [])}
 
 
 def within(arguments,place):
@@ -301,7 +302,8 @@ def claude_request(event,execution,send):
         if provider(execution,{'id':ident,'method':request.get('subtype'),'params':request},bridge):return
         send({'type':'control_response','response':{'subtype':'error','request_id':ident,'error':'Use the native app for this interaction.'}});return
     original=request.get('input') or {}
-    if request.get('tool_name')=='Bash' and aura_helper(original.get('command'),getattr(execution,'native_cwd',None)):
+    # Claude Code runs commands with Bash, or on Windows with PowerShell; AURA's own helpers run without asking either way.
+    if request.get('tool_name') in {'Bash','PowerShell'} and aura_helper(original.get('command'),getattr(execution,'native_cwd',None),'powershell' if request.get('tool_name')=='PowerShell' else 'posix'):
         reply({'behavior':'allow','updatedInput':original});return
     if request.get('tool_name')=='AskUserQuestion':
         qs=[question(str(i),q.get('question',''),[o['label'] for o in q.get('options',[])],q.get('multiSelect'),True) for i,q in enumerate(original.get('questions',[]))]

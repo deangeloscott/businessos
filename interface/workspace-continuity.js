@@ -163,16 +163,17 @@ window.auraContinuity=(()=>{
       select.classList.toggle('permission-unrestricted',!!choice?.unrestricted);$('#permissions-native').classList.toggle('permission-warning',!!choice?.unrestricted);
     };paint();select.onchange=paint;bindApp();
     $('#permissions-form').onsubmit=event=>{event.preventDefault();const form=event.currentTarget;attempt(async()=>{
-      if(!current(key,ticket,host))return;const button=form.querySelector('button');button.disabled=true;
+      if(!current(key,ticket,host))return;const button=form.querySelector('button');button.disabled=true;let saved=null;
       try{
         if(forChat&&!chat){state.newChatPermission=select.value==='inherit'?null:{kind,mode:select.value};rememberChatDraft();}
         else{
-          await api('/api/permissions',{business:state.business,kind,mode:select.value,...(chat?{chat_id:chat}:{})});
+          saved=await api('/api/permissions',{business:state.business,kind,mode:select.value,...(chat?{chat_id:chat}:{})});
           if(!current(key,ticket,host))return;
           if(chat){if(select.value==='inherit')delete state.chatMeta.permission_mode;else state.chatMeta.permission_mode=select.value;}
           else{state.data.harness_permissions??={};state.data.harness_permissions[kind]=select.value;}
         }
-        if(current(key,ticket,host)){$('#permissions-status').textContent=chat?'Saved.':forChat?'Saved for this new chat.':'Default saved.';renderComposerPermissions();}
+        // A running chat takes the change now where its app allows (Claude Code); otherwise from the next message.
+        if(current(key,ticket,host)){$('#permissions-status').textContent=chat?(saved?.applies==='now'?'Saved. This chat uses it now.':state.busy?'Saved. It applies from your next message.':'Saved.'):forChat?'Saved for this new chat.':'Default saved.';renderComposerPermissions();}
       }finally{if(button.isConnected)button.disabled=false;}
     });};
   }

@@ -1347,7 +1347,9 @@ def handler_for(app):
                             workspace_permissions.validate(kind,mode,app.permission_modes(kind,chat))
                             if chat:chat['permission_mode']=mode
                             else:app.preferences.setdefault('harness_permissions',{})[kind]=mode
-                        app.save_preferences();self.send(200,{'saved':True,'applies':'Next request; running native requests keep their permissions.'})
+                        app.save_preferences()
+                        now=bool(chat) and app.apply_chat_permission(bid,chat,'native' if mode=='inherit' else mode)
+                        self.send(200,{'saved':True,'applies':'now' if now else 'next'})
                     elif route in {'/api/assistants','/api/agents'}:
                         self.send(200,app.assistants(selected(data.get('business')),data))
                     elif route == '/api/chats/personalization':

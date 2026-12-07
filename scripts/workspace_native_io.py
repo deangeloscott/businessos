@@ -351,7 +351,11 @@ def agent_lines(process,kind,prompt,native_id,execution,errors):
             current()
             if kind=='claude':send({'type':'user','session_id':native_id or '','message':{'role':'user','content':[{'type':'text','text':text},*(attachments or [])]},'parent_tool_use_id':None})
             else:execution.control(send,{'type':'steer','message':text,**({'images':attachments} if attachments else {})})
+        def set_permission(mode):
+            current()
+            send({'type':'control_request','request_id':'aura-permission','request':{'subtype':'set_permission_mode','mode':mode}})
         execution.interrupt=interrupt;execution.steer=steer
+        if kind=='claude':execution.set_permission=set_permission
     def retry_check():
         reason=execution.continuation_guard()
         if reason:

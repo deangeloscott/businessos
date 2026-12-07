@@ -532,7 +532,8 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
     elif kind=='claude':
         argv += ['-p','--output-format','stream-json','--verbose']
         if getattr(execution,'native_agent',''):argv+=['--agent',execution.native_agent]
-        if interactive:argv += ['--input-format','stream-json','--permission-prompt-tool','stdio']
+        # The last flag only allows a running chat to be switched to Full access when the person chooses it there.
+        if interactive:argv += ['--input-format','stream-json','--permission-prompt-tool','stdio','--allow-dangerously-skip-permissions']
         if native_id:argv += ['--resume',native_id]
         elif getattr(execution,'temporary_chat',False):argv+=['--no-session-persistence']
         elif getattr(execution,'aura_title','') and claude_can_name(tuple(base_command(command))):

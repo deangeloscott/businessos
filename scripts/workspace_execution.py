@@ -25,6 +25,7 @@ class Execution:
         self.on_started = None
         self.interrupt = None
         self.steer = None
+        self.set_permission = None  # a running chat that can change its permission mode in place (Claude Code)
         self.interrupt_requested = False
         self.native_options = {}
         self.child_model = ''

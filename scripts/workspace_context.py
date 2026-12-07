@@ -359,7 +359,8 @@ def handoff_brief(app,bid,chat_id,returning=False,after=None):
     lines.append('Latest exchanges, oldest first:')
     lines.extend(reversed(blocks))
     import sys
-    helper=f'"{Path(sys.executable).as_posix()}" "{(PRODUCT_ROOT/"scripts/workspace_context.py").as_posix()}"'
+    from _common import helper_python
+    helper=f'"{helper_python().as_posix()}" "{(PRODUCT_ROOT/"scripts/workspace_context.py").as_posix()}"'
     lines.append(f'The whole earlier conversation stays in AURA ({total} messages, the first is 0). If you need a detail from it, read a message with: '
                  f'{helper} message --business-id {bid} --chat {chat_id} --index <n>')
     lines.append('Before changing anything, check the current state yourself. Earlier replies may be out of date, and work they describe may not have taken effect.')

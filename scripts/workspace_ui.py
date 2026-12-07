@@ -30,7 +30,8 @@ import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 
 from _common import (new_id, PRODUCT_ROOT, workspace_root, business_directory, resolve_business,
-                     iter_instance_objects, describe_object, load_registry, os_version, workspace_scope, object_index, is_linked)
+                     iter_instance_objects, describe_object, load_registry, os_version, workspace_scope, object_index, is_linked,
+                     helper_python)
 from remember import remember
 from setup import setup
 import workspace_codex
@@ -963,6 +964,26 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         return {'items':checks, 'ready':ready, 'files_ready':not context_error,
                 'message':context_error or (current or {}).get('detail') or 'Choose an AI app to connect.',
                 'checked_at':time.time()}
+
+    def apply_chat_permission(self, bid, chat, mode):
+        """A permission chosen for a chat while it is running. Claude Code takes it at once, and choosing Full access also
+        lets through what the chat is already waiting to have approved, since that's what the person just chose. Other
+        apps, and going back to the app's own settings, take effect from the next message. True when it applied now."""
+        native=dict((ident,value) for ident,_,value in workspace_permissions.MODES.get('claude',[])).get(mode)
+        if not native or chat.get('agent')!='claude':return False
+        with self.native_sessions.lock:
+            session=self.native_sessions.items.get((str(workspace_root().resolve()),bid,chat['id']))
+            execution=session.active.execution if session and session.active else None
+        if not execution or not getattr(execution,'set_permission',None):return False
+        try:execution.set_permission(native)
+        except (OSError,ValueError):return False
+        execution.permission=mode
+        if mode in workspace_permissions.FULL_ACCESS_MODES:
+            for row in execution.requests.snapshot():
+                if row['status']=='pending' and [q['id'] for q in row['questions']]==['decision'] and                         any(o['value']=='Approve once' for o in row['questions'][0]['options']):
+                    try:execution.requests.answer(row['id'],{'decision':['Approve once']})
+                    except ValueError:pass
+        return True
 
     def waiting_notifications(self, items):
         """Notices for something still waiting on the person (an approval in a chat that is running): these stay in the
@@ -3441,7 +3462,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 # whole turn (about 45k tokens in Claude Code). Later messages in the chat use the short form.
                 +f"AURA's shared guidance ({PRODUCT_ROOT / 'CONTEXT.md'}) follows, so there is no need to read that file:\n<aura-context>\n"
                 +(PRODUCT_ROOT/'CONTEXT.md').read_text(encoding='utf-8').strip()+"\n</aura-context>\n"+
-                f"For Python helpers, the running interpreter is {Path(sys.executable).as_posix()}. "
+                f"For Python helpers, the running interpreter is {helper_python().as_posix()}. "
                 "Quote its full path for your shell; do not assume python3 is installed. The workspace is already set for helpers. Run each AURA helper as its own command (interpreter, the helper's full path, its arguments), not chained with other commands, pipes or redirects; AURA then runs its helpers without asking the person, apart from ones that remove records, set up or move a workspace, or share outside it. "
                 "A simple conversation does not need helper calls.\n"
                 f"Past work in other AI apps: {PRODUCT_ROOT / 'scripts/workspace_context.py'} recall --business-id {bid} --workspace \"{workspace_root()}\" --search <specific query>. "
@@ -3471,7 +3492,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         if action=='create' and kind in computer.APPS:
             # No scheduler of its own that AURA can reach: the computer's scheduler runs it, through AURA's helper. The AI
             # turns the person's timing into the helper's small format; AURA does the rest.
-            helper=f'"{Path(sys.executable).as_posix()}" "{(PRODUCT_ROOT/"scripts/workspace_os_schedules.py").as_posix()}"'
+            helper=f'"{helper_python().as_posix()}" "{(PRODUCT_ROOT/"scripts/workspace_os_schedules.py").as_posix()}"'
             credential=self.billing_choice(kind,model,payload['credential'],task=True).get('credential','') if payload.get('credential') else ''
             if credential:self.connections.require_scheduled_key(self.native_kind(kind),credential)
             text = (f"Please set up a scheduled task on this computer's own scheduler, which will run {app} for it, using AURA's helper:\n"
@@ -3483,7 +3504,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                     f"It's for {business}. Tell me once it's set up, and ask me if anything is unclear.")
             return {'kind':kind,'model':model,'effort':effort,'credential':credential,'text':text[:20000],'title':'Schedule · '+(name or 'new task')[:80]}
         if own.get('scheduler')=='computer' and action=='request':
-            helper=f'"{Path(sys.executable).as_posix()}" "{(PRODUCT_ROOT/"scripts/workspace_os_schedules.py").as_posix()}"'
+            helper=f'"{helper_python().as_posix()}" "{(PRODUCT_ROOT/"scripts/workspace_os_schedules.py").as_posix()}"'
             text = (f"Please change my scheduled task “{name}”, which runs on this computer's own scheduler, using AURA's helper:\n"
                     f"{helper} edit {own['native_id']} with only what changes: --when \"<timing>\", --name \"<name>\", "
                     "--prompt-file \"<a file with the complete new instructions>\", --model <id> or --effort <level>.\n"

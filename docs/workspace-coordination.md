@@ -41,7 +41,10 @@ over its tools.
 
 ## Native permissions and questions
 
-**Permissions** beside the chat model changes that chat's next request. An
+**Permissions** beside the chat model changes that chat's next request; a running
+Claude Code chat takes it at once, and choosing Full access there also lets through
+the approval it is waiting on. AURA's own helper commands never need approval,
+whether Claude Code runs them with Bash or PowerShell. An
 existing chat can inherit the AURA default or use its own choice. **Settings → AI
 permissions** sets the default for each app on this computer/workspace. Defaults
 start at **Use harness settings**. Changes do not alter already running requests,
