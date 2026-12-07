@@ -546,6 +546,16 @@ def imported_session(kind,env,source_id,since):
     return None
 
 
+def approve_once(options):
+    """The option in a native approval that allows just this action ("Approve once", ACP's allow-once), or None."""
+    for option in options:
+        if option['value']=='Approve once':return option['value']
+    for option in options:
+        words=(option['value']+' '+option.get('label','')).lower().replace('_',' ').replace('-',' ')
+        if 'once' in words and any(w in words for w in ('allow','approve','accept','proceed')):return option['value']
+    return None
+
+
 class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneMessages, workspace_services.ServiceWatch):
     def __init__(self, agent=None, interface=None, settings_file=None):
         self.token = secrets.token_urlsafe(32)
@@ -966,24 +976,28 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 'checked_at':time.time()}
 
     def apply_chat_permission(self, bid, chat, mode):
-        """A permission chosen for a chat while it is running. Claude Code takes it at once, and choosing Full access also
-        lets through what the chat is already waiting to have approved, since that's what the person just chose. Other
-        apps, and going back to the app's own settings, take effect from the next message. True when it applied now."""
-        native=dict((ident,value) for ident,_,value in workspace_permissions.MODES.get('claude',[])).get(mode)
-        if not native or chat.get('agent')!='claude':return False
+        """A permission chosen for a chat while it is running. Claude Code takes it at once; other apps from the next
+        message. Choosing Full access also lets through what the chat is already waiting to have approved, in any app,
+        since that's what the person just chose. Returns 'now', 'approved' (waiting approvals let through, the rest
+        from the next message) or 'next'."""
         with self.native_sessions.lock:
             session=self.native_sessions.items.get((str(workspace_root().resolve()),bid,chat['id']))
             execution=session.active.execution if session and session.active else None
-        if not execution or not getattr(execution,'set_permission',None):return False
-        try:execution.set_permission(native)
-        except (OSError,ValueError):return False
-        execution.permission=mode
+        if not execution:return 'next'
+        live=False
+        native=dict((ident,value) for ident,_,value in workspace_permissions.MODES.get('claude',[])).get(mode)
+        if chat.get('agent')=='claude' and native and getattr(execution,'set_permission',None):
+            try:execution.set_permission(native);execution.permission=mode;live=True
+            except (OSError,ValueError):pass
+        approved=0
         if mode in workspace_permissions.FULL_ACCESS_MODES:
             for row in execution.requests.snapshot():
-                if row['status']=='pending' and [q['id'] for q in row['questions']]==['decision'] and                         any(o['value']=='Approve once' for o in row['questions'][0]['options']):
-                    try:execution.requests.answer(row['id'],{'decision':['Approve once']})
-                    except ValueError:pass
-        return True
+                if row['status']!='pending' or len(row['questions'])!=1 or row['questions'][0]['id']!='decision':continue
+                option=approve_once(row['questions'][0]['options'])
+                if not option:continue
+                try:execution.requests.answer(row['id'],{'decision':[option]});approved+=1
+                except ValueError:pass
+        return 'now' if live else 'approved' if approved else 'next'
 
     def waiting_notifications(self, items):
         """Notices for something still waiting on the person (an approval in a chat that is running): these stay in the

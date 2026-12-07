@@ -380,7 +380,7 @@ footer .footer-actions{flex:none;align-items:center}footer #usage-open{font-size
 .chat-tools-menu button{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:8px 10px;border-radius:var(--radius-sm);text-align:left;font-size:var(--text-md);line-height:1.5;color:var(--ink)}
 .chat-tools-menu button svg{width:17px;height:17px;flex:none;color:var(--muted)}.chat-tools-menu button:hover,.chat-tools-menu button:focus-visible{background:var(--hover)}
 #composer-tools[aria-expanded=true]{background:var(--hover);color:var(--ink)}
-.composer-bottom #composer-tools,.composer-bottom #chat-permissions{width:36px;height:36px;padding:8px}
+.composer-bottom #composer-tools,.composer-bottom #chat-permissions{width:36px;height:36px;padding:8px}.composer-bottom #chat-permissions{padding:0;place-items:center}
 .composer-bottom #model-settings{font-size:var(--text-sm);line-height:1.5;min-height:36px;padding:8px 2px}
 input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 #chat-form:has(#request:focus-visible){border-color:var(--accent)}#request:focus-visible{outline:none}
@@ -942,7 +942,7 @@ body.sidebar-collapsed .aura-status{justify-content:center;padding:4px}
 .ai-chip[hidden]{display:none}
 .composer-bottom .ai-chip #model-settings{margin:0;flex:0 1 auto;max-width:min(420px,100%);min-height:32px;padding:4px 4px 4px 12px;font-size:var(--text-sm);color:var(--muted);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ai-chip #model-settings:hover{color:var(--ink)}
-.ai-chip #chat-permissions{width:32px;height:32px;padding:7px;border-radius:var(--radius-full)}
+.ai-chip #chat-permissions{width:32px;height:32px;padding:0;place-items:center;border-radius:var(--radius-full)}.ai-chip #chat-permissions svg{width:18px;height:18px}
 .ai-chip:not(:has(#model-settings:not([hidden]))) {background:none}
 .ai-chip:hover{background:var(--hover)}
 .composer-bottom .ai-chip~#usage-gauge{margin-left:0}

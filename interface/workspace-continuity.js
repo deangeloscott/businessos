@@ -156,10 +156,13 @@ window.auraContinuity=(()=>{
     const geminiApi=forChat&&kind==='antigravity'&&composerConnection().credential==='google',runs=id=>!geminiApi||['auto','full'].includes(id);
     if(!runs(override||data.default))override='auto';
     const off=id=>runs(id)?'':' disabled';
-    host.innerHTML=`<form id="permissions-form" class="form-grid">${appField}<label>${forChat?(chat?'This chat':'This new chat'):'Default for this AI app'}<select id="permissions-mode">${forChat?`<option value="inherit" ${!override?'selected':''}${off(data.default)}>Use default (${esc((data.choices.find(c=>c.id===data.default)?.name||'AI app settings').replace(/^Use /,''))})</option>`:''}${data.choices.filter(c=>!forChat||c.id!=='native'||data.default!=='native'||override==='native').map(c=>`<option value="${esc(c.id)}" ${(forChat?override:data.mode)===c.id?'selected':''}${off(c.id)}>${esc(c.name)}</option>`).join('')}</select></label><p id="permissions-native" class="small-note"></p>${geminiApi?'<p class="small-note">The Gemini API can’t pause to ask, so it uses Auto review or Full access.</p>':kind==='antigravity'?'<p class="small-note">Actions needing approval must be handled in Antigravity.</p>':''}<div class="inline-actions"><button class="primary">Save permissions</button><span id="permissions-status" role="status"></span></div></form>`;
+    host.innerHTML=`<form id="permissions-form" class="form-grid">${appField}<label>${forChat?(chat?'This chat':'This new chat'):'Default for this AI app'}<select id="permissions-mode">${forChat?`<option value="inherit" ${!override?'selected':''}${off(data.default)}>Use default (${esc((data.choices.find(c=>c.id===data.default)?.name||'AI app settings').replace(/^Use /,''))})</option>`:''}${data.choices.filter(c=>!forChat||c.id!=='native'||data.default!=='native'||override==='native').map(c=>`<option value="${esc(c.id)}" ${(forChat?override:data.mode)===c.id?'selected':''}${off(c.id)}>${esc(c.name)}</option>`).join('')}</select></label><p id="permissions-native" class="small-note"></p><p id="permissions-app-setting" class="small-note" hidden></p>${geminiApi?'<p class="small-note">The Gemini API can’t pause to ask, so it uses Auto review or Full access.</p>':kind==='antigravity'?'<p class="small-note">Actions needing approval must be handled in Antigravity.</p>':''}<div class="inline-actions"><button class="primary">Save permissions</button><span id="permissions-status" role="status"></span></div></form>`;
     const select=$('#permissions-mode'),paint=()=>{
       const choice=data.choices.find(c=>c.id===(select.value==='inherit'?data.default:select.value));
       $('#permissions-native').textContent=choice?.unrestricted?choice.description:'';$('#permissions-native').hidden=!choice?.unrestricted;
+      // "Use AI app settings" says what that is, where AURA can read it, so it isn't a guess.
+      const native=(select.value==='inherit'?data.default:select.value)==='native'&&data.app_setting;
+      $('#permissions-app-setting').textContent=native?data.app_setting+' Choose another option here to change it for AURA only.':'';$('#permissions-app-setting').hidden=!native;
       select.classList.toggle('permission-unrestricted',!!choice?.unrestricted);$('#permissions-native').classList.toggle('permission-warning',!!choice?.unrestricted);
     };paint();select.onchange=paint;bindApp();
     $('#permissions-form').onsubmit=event=>{event.preventDefault();const form=event.currentTarget;attempt(async()=>{
@@ -173,7 +176,7 @@ window.auraContinuity=(()=>{
           else{state.data.harness_permissions??={};state.data.harness_permissions[kind]=select.value;}
         }
         // A running chat takes the change now where its app allows (Claude Code); otherwise from the next message.
-        if(current(key,ticket,host)){$('#permissions-status').textContent=chat?(saved?.applies==='now'?'Saved. This chat uses it now.':state.busy?'Saved. It applies from your next message.':'Saved.'):forChat?'Saved for this new chat.':'Default saved.';renderComposerPermissions();}
+        if(current(key,ticket,host)){$('#permissions-status').textContent=chat?(saved?.applies==='now'?'Saved. This chat uses it now.':saved?.applies==='approved'?'Saved. What it was waiting on is approved; the rest applies from your next message.':state.busy?'Saved. It applies from your next message.':'Saved.'):forChat?'Saved for this new chat.':'Default saved.';renderComposerPermissions();}
       }finally{if(button.isConnected)button.disabled=false;}
     });};
   }

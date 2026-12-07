@@ -43,7 +43,9 @@ over its tools.
 
 **Permissions** beside the chat model changes that chat's next request; a running
 Claude Code chat takes it at once, and choosing Full access there also lets through
-the approval it is waiting on. AURA's own helper commands never need approval,
+the approval it is waiting on (Full access does this for any app's waiting
+approval). **Use AI app settings** shows the app's own setting where AURA can read
+it (Claude Code's and Codex's settings files, or a mode the app reports). AURA's own helper commands never need approval,
 whether Claude Code runs them with Bash or PowerShell. An
 existing chat can inherit the AURA default or use its own choice. **Settings → AI
 permissions** sets the default for each app on this computer/workspace. Defaults

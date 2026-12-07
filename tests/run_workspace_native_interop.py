@@ -146,7 +146,7 @@ def main():
                 wait(lambda:any(r['status']=='pending' for r in live.requests.snapshot()) or not worker.is_alive())
                 assert worker.is_alive(),result
                 pending=next(r for r in live.requests.snapshot() if r['status']=='pending')
-                answer={'decision':['Approve for this session']} if kind=='codex' else {'decision':['Approve and apply the suggested native rule']} if kind=='claude' else {'answer':['ephemeral-secret']}
+                answer={'decision':['Approve for this session']} if kind=='codex' else {'decision':['Approve and don’t ask again for this']} if kind=='claude' else {'answer':['ephemeral-secret']}
                 live.requests.answer(pending['id'],answer)
                 if kind=='codex':
                     wait(lambda:any(u.get('background_processes') for u in updates));assert worker.is_alive(),'Parent completion killed background work';release.touch()

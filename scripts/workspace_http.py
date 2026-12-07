@@ -340,7 +340,9 @@ def handler_for(app):
                     if chat:kind=chat['agent']
                     default=workspace_permissions.app_default(app.preferences,kind)
                     job=app.chat_job(bid,chat['id']) if chat else None
-                    self.send(200,{**workspace_permissions.describe(kind,chat.get('permission_mode',default) if chat else default,app.permission_modes(kind,chat)),'default':default,'override':chat.get('permission_mode','') if chat else '', 'last_effective':(job or {}).get('permission_effective')})
+                    reported=({**app.option_cache.get(kind,{}),**{k:v for k,v in (job or {}).items() if k=='native_modes'}}).get('native_modes')
+                    self.send(200,{**workspace_permissions.describe(kind,chat.get('permission_mode',default) if chat else default,app.permission_modes(kind,chat)),'default':default,
+                                   'app_setting':workspace_permissions.app_setting(kind,str(workspace_root()),reported),'override':chat.get('permission_mode','') if chat else '', 'last_effective':(job or {}).get('permission_effective')})
                 elif route == '/api/documents':
                     with app.lock:owner=copy.copy(app)
                     if query.get('workspace') and query['workspace']!=owner.workspace_path:raise ValueError('The workspace changed. Reopen this file.')
@@ -1348,8 +1350,8 @@ def handler_for(app):
                             if chat:chat['permission_mode']=mode
                             else:app.preferences.setdefault('harness_permissions',{})[kind]=mode
                         app.save_preferences()
-                        now=bool(chat) and app.apply_chat_permission(bid,chat,'native' if mode=='inherit' else mode)
-                        self.send(200,{'saved':True,'applies':'now' if now else 'next'})
+                        now=chat and app.apply_chat_permission(bid,chat,'native' if mode=='inherit' else mode)
+                        self.send(200,{'saved':True,'applies':now or 'next'})
                     elif route in {'/api/assistants','/api/agents'}:
                         self.send(200,app.assistants(selected(data.get('business')),data))
                     elif route == '/api/chats/personalization':

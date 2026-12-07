@@ -40,6 +40,45 @@ DESCRIPTIONS = {
 }
 
 
+CLAUDE_SETTING_NAMES = {'default':'Ask for approval','manual':'Ask for approval','acceptEdits':'Allow file edits','plan':'Plan only',
+                        'dontAsk':'Deny when approval is needed','bypassPermissions':'Full access','auto':'Auto review'}
+
+
+def app_setting(kind, cwd=None, reported=None):
+    """What "Use AI app settings" means right now, where the app keeps that somewhere AURA can read: Claude Code's
+    settings files (managed, this workspace's, then the person's), or the mode an app reports over its connection.
+    '' when AURA can't tell. A desktop app's choice for one of its own sessions isn't one of these."""
+    import os, sys
+    from pathlib import Path
+    if kind == 'claude':
+        home = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
+        managed = {'win32': Path(os.environ.get('ProgramData', 'C:/ProgramData')) / 'ClaudeCode/managed-settings.json',
+                   'darwin': Path('/Library/Application Support/ClaudeCode/managed-settings.json')}.get(sys.platform, Path('/etc/claude-code/managed-settings.json'))
+        for path in [managed, *([Path(cwd) / '.claude/settings.local.json', Path(cwd) / '.claude/settings.json'] if cwd else []), home / 'settings.json']:
+            try:
+                mode = (json.loads(path.read_text(encoding='utf-8')).get('permissions') or {}).get('defaultMode')
+            except (OSError, ValueError, AttributeError):
+                continue
+            if mode:
+                return f'Claude Code is set to {CLAUDE_SETTING_NAMES.get(mode, mode)}.'
+        return 'Claude Code is set to Ask for approval (its default).'
+    if kind == 'codex':
+        import tomllib
+        try:
+            config = tomllib.loads((Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'config.toml').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            config = {}
+        policy = config.get('approval_policy') or 'on-request'
+        names = {'never': 'never ask for approval', 'on-request': 'ask for approval when it needs to', 'on-failure': 'ask after a command fails',
+                 'untrusted': 'ask before most commands'}
+        return f"Codex is set to {names.get(policy, policy)}{' (its default)' if 'approval_policy' not in config else ''}."
+    current = (reported or {}).get('currentModeId')
+    if current:
+        name = next((m.get('name') for m in (reported or {}).get('availableModes') or [] if m.get('id') == current), current)
+        return f'The app is set to {name}.'
+    return ''
+
+
 def app_default(preferences, kind):
     return preferences.get('harness_permissions', {}).get(kind, 'native')
 
