@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- **Clear notifications.** Each notice in Activity has an **×**, and **Clear all** empties the list. A notice for something still waiting on you stays until it's handled. Notices also say what they are (Sign in needed, App update, New in your app, Saved), instead of most reading "Reply ready".
+- **Changing your mind about a second Codex account no longer signs you out.** Codex's own sign-in removes the current account as it starts. If you cancel, close the browser, leave it unfinished for ten minutes or close AURA, AURA now puts your account back. While Codex is signed out, the Accounts page offers **Sign in** and your saved accounts instead of a dead end, and it shows the account Codex is using.
+- **Accounts look the same for every app.** One **Add account** button each. Hermes's opens its own account menu, so any provider Hermes supports can be added, not only Claude and ChatGPT. Antigravity, which holds one account at a time, keeps **Switch account**, and shows **Sign in** when it's signed out.
+- **Connecting an app in AI apps happens on its card.** **Connect** checks the app and shows it ready, with its own default model, without a setup window. It no longer switches your chat to that app or starts a new chat; choose an app for a chat in the message box. Changing an app's models there doesn't switch your chat either.
+- **API keys ask before removing a key,** and say when saving one would replace the key you already saved.
+
 ## 0.8.1 Alpha — 2026-12-06
 Sign-in notices for your AI apps, research questions that find research help, and Antigravity working like the other apps.
 

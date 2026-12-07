@@ -281,22 +281,39 @@ def _codex_identity(raw):
     return {'account': tokens.get('account_id') or '', 'email': claims.get('email', ''), 'plan': plan}
 
 
-def codex_supported():
-    config = codex_home() / 'config.toml'
+def codex_keyring():
+    """Codex set to keep its sign-in in the system keyring, where AURA can't save or switch it."""
     try:
-        text = config.read_text(encoding='utf-8')
+        text = (codex_home() / 'config.toml').read_text(encoding='utf-8')
     except OSError:
-        text = ''
-    if re.search(r'(?m)^\s*cli_auth_credentials_store\s*=\s*"(keyring|auto)"', text):
+        return False
+    return bool(re.search(r'(?m)^\s*cli_auth_credentials_store\s*=\s*"(keyring|auto)"', text))
+
+
+CODEX_SIGNED_OUT = 'Codex is signed out.'
+
+
+def codex_supported():
+    if codex_keyring():
         return False, 'Codex keeps its sign-in in your system keyring, so AURA cannot switch it. Switch accounts in Codex instead.'
     auth = codex_home() / 'auth.json'
     try:
         raw = json.loads(auth.read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        return False, 'Sign in to Codex first.'
+        return False, CODEX_SIGNED_OUT
     if not (raw.get('tokens') or {}).get('account_id'):
         return False, 'Codex is signed in with an API key, not a ChatGPT account.'
     return True, ''
+
+
+def codex_own():
+    """The ChatGPT account Codex is signed in to now (email and plan only), whether or not AURA has saved it."""
+    if not codex_supported()[0]:
+        return None
+    raw = json.loads((codex_home() / 'auth.json').read_text(encoding='utf-8'))
+    identity = _codex_identity(raw)
+    saved = any(a['app'] == 'codex' and a.get('account') == identity['account'] for a in load()['accounts'])
+    return {'email': identity['email'], 'plan': identity['plan'], 'saved': saved}
 
 
 def codex_capture(nickname=''):
@@ -334,23 +351,44 @@ def codex_switch(account_id):
         raise ValueError('That Codex account is no longer saved.')
     if (codex_home() / 'auth.lock').exists() and time.time() - (codex_home() / 'auth.lock').stat().st_mtime < 30:
         raise ValueError('Codex is updating its sign-in right now. Try again in a moment.')
-    codex_capture()
+    if codex_keyring():
+        raise ValueError(codex_supported()[1])
+    if (codex_home() / 'auth.json').exists():  # signed out, there's nothing current to keep
+        codex_capture()
     record = Vault().read().get(account_id) or {}
     if not record.get('auth'):
         raise ValueError('That Codex account needs to be signed in again.')
+    _codex_write(account_id, record['auth'])
+    return public('codex')
+
+
+def _codex_write(account_id, text):
+    """Make a saved sign-in Codex's own, and mark it the account in use."""
     auth = codex_home() / 'auth.json'
     temporary = auth.with_suffix('.aura-tmp')
     # Readable by this person only, as Codex keeps it: the file holds their sign-in.
     temporary.unlink(missing_ok=True)
     with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w', encoding='utf-8') as output:
-        output.write(record['auth'])
+        output.write(text)
     temporary.replace(auth)
     data = load()
     for account in data['accounts']:
         if account['app'] == 'codex':
             account['active'] = account['id'] == account_id
     _save(data)
-    return public('codex')
+
+
+def codex_restore(account_id):
+    """Put back the account Codex was using before a sign-in that didn't finish. Codex's own sign-in removes the
+    current one as it starts, so stopping partway would otherwise leave Codex signed out. Only when Codex still
+    has no sign-in: one made in the meantime, here or in Codex, is kept."""
+    if not account_id or (codex_home() / 'auth.json').exists():
+        return False
+    record = Vault().read().get(account_id) or {}
+    if not record.get('auth'):
+        return False
+    _codex_write(account_id, record['auth'])
+    return True
 
 
 def antigravity_sign_in(command, folder, sign_out=False, timeout=900, started=None):
@@ -392,7 +430,13 @@ def antigravity_sign_in(command, folder, sign_out=False, timeout=900, started=No
 
 
 def codex_login(command):
-    """Start Codex's own browser sign-in for another account; the current account is saved first."""
-    codex_capture()
-    return subprocess.Popen([*command, 'login'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    """Start Codex's own browser sign-in. The current account is saved first and returned, so it can be put back
+    with codex_restore if the sign-in doesn't finish (Codex removes it as the sign-in starts)."""
+    previous = None
+    if (codex_home() / 'auth.json').exists():
+        previous = codex_capture()['id']
+    elif codex_keyring():
+        raise ValueError(codex_supported()[1])
+    process = subprocess.Popen([*command, 'login'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    return process, previous

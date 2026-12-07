@@ -551,6 +551,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         self.media_token = secrets.token_urlsafe(32)
         self.account_notes = {}
         self.antigravity_signing_in = None
+        self.codex_signing_in = None  # a Codex sign-in waiting in the browser: closing AURA puts the earlier account back
+        __import__('atexit').register(lambda: self.codex_signing_in and self.codex_signin_stop())
         self.test_chats = set()  # Antigravity chats made in AURA's test mode, deleted when this AURA ends
         if os.environ.get('AURA_TRANSIENT_NATIVE_TEST')=='1':__import__('atexit').register(self.delete_test_chats)
         self.agent = agent
@@ -962,10 +964,17 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 'message':context_error or (current or {}).get('detail') or 'Choose an AI app to connect.',
                 'checked_at':time.time()}
 
+    def waiting_notifications(self, items):
+        """Notices for something still waiting on the person (an approval in a chat that is running): these stay in the
+        list until handled, so clearing never hides unfinished work."""
+        running = {j.get('chat_id') for j in self.running_jobs(None)}
+        return {n['id'] for n in items if n.get('kind') == 'input' and n.get('status') == 'needs_input' and n.get('chat_id') in running}
+
     def notifications(self, bid):
         items = [n for n in self.preferences['notification_items'] if n['business_id'] == bid]
         titles = {c['id']: c['title'] for c in self.preferences['chats'] if c['business_id'] == bid and (c.get('title_edited') or c.get('title_generated'))}
-        return {'items': [{**n, 'title': n.get('title') or titles.get(n['chat_id'], 'Your chat')} for n in items], 'unread': sum(not n['read'] for n in items),
+        waiting = self.waiting_notifications(items)
+        return {'items': [{**n, 'title': n.get('title') or titles.get(n['chat_id'], 'Your chat'), 'pending': n['id'] in waiting} for n in items], 'unread': sum(not n['read'] for n in items),
                 'enabled': self.preferences.get('notifications') is True}
 
     # Each style brings its own accents; the first is its default.
@@ -2490,7 +2499,9 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                       'hermes-gateway-setup':('hermes',['gateway','setup'],'Hermes messages setup'),'hermes-gateway-start':('hermes',['gateway','start'],'Start Hermes messages'),
                       'hermes-gateway-stop':('hermes',['gateway','stop'],'Stop Hermes messages'),
                       # Adding an account: AURA finishes these itself (see after_terminal_start).
-                      'claude-add-account':('claude',['setup-token'],'Add a Claude account'),'pi-add-account':('pi',[],'Add a Pi account')}
+                      'claude-add-account':('claude',['setup-token'],'Add a Claude account'),'pi-add-account':('pi',[],'Add a Pi account'),
+                      # Hermes's own account menu: it lists every provider it supports and asks which.
+                      'hermes-add-account':('hermes',['auth'],'Add a Hermes account')}
 
     def provider_signins(self,kind):
         """What an app reports about its own plan sign-ins beyond its model list (OMP: sign-ins that stopped working)."""
@@ -2830,13 +2841,25 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         if action=='claude_add':result=workspace_accounts.add_claude(base('claude'),data.get('token'),data.get('nickname'))
         elif action=='codex_capture':workspace_accounts.codex_capture(data.get('nickname',''));result=workspace_accounts.public('codex')
         elif action=='codex_login':
-            with self.lock:codex_idle();process=workspace_accounts.codex_login(base('codex'))
+            with self.lock:
+                codex_idle()
+                self.codex_signin_stop()  # an earlier sign-in still waiting gives way to this one
+                process,previous=workspace_accounts.codex_login(base('codex'))
+                attempt=self.codex_signing_in={'process':process,'previous':previous}
             def finish():
-                try:
-                    if process.wait(timeout=900)==0:workspace_accounts.codex_capture(data.get('nickname',''))
-                except (subprocess.SubprocessError,OSError,ValueError):pass
+                try:code=process.wait(timeout=600)
+                except subprocess.TimeoutExpired:code=None
+                with self.lock:
+                    if self.codex_signing_in is attempt:self.codex_signing_in=None
+                    try:
+                        if code==0:workspace_accounts.codex_capture(data.get('nickname',''))
+                        else:self.codex_signin_stop(attempt)
+                    except (OSError,ValueError):pass
             threading.Thread(target=finish,daemon=True).start()
             result={**workspace_accounts.public('codex'),'note':'Codex opened its sign-in in your browser. Sign in with the other account; it appears here when done.'}
+        elif action=='codex_cancel':
+            with self.lock:self.codex_signin_stop()
+            result=workspace_accounts.public('codex')
         elif action=='codex_switch':result=switch_codex(data.get('id'))
         elif action=='claude_default':result=workspace_accounts.set_claude_default(data.get('id') or '')
         elif action=='rename':result=workspace_accounts.rename(data.get('id'),data.get('nickname'))
@@ -2870,10 +2893,21 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if done.returncode:raise ValueError('Pi could not install the extension. Try `pi install '+workspace_accounts.PI_PACKAGE+'` in a terminal.')
             result=workspace_accounts.public()
         elif action=='list':
+            # Whether Antigravity is signed in, asked of it while the rest is read (its answer takes a second or two).
+            agy=next((a for a in installed_agents() if a['id']=='antigravity' and a['argv']),None);agy_state={}
+            def agy_check():
+                try:agy_state['state']=workspace_app_updates.signin_state('antigravity',self.interactive_command('antigravity',agy),self.agent_environment(agy))[0]
+                except (OSError,ValueError,subprocess.SubprocessError):pass
+            checking=threading.Thread(target=agy_check,daemon=True) if agy and not self.antigravity_signing_in else None
+            if checking:checking.start()
             result={**workspace_accounts.public(),'histories':self.app_histories(),'note':self.account_notes.pop(data.get('app') or '',None)}
             result['continue_options']=self.plan_fallbacks()
             try:result['claude_own']=workspace_accounts.claude_own(base('claude'))
             except ValueError:pass  # Claude Code isn't installed
+            try:result['codex_own']=workspace_accounts.codex_own()
+            except (OSError,ValueError):pass
+            if checking:
+                checking.join(20);result['antigravity_signed_out']=agy_state.get('state')=='out'
         else:raise ValueError('Choose an account action.')
         supported,reason=workspace_accounts.codex_supported()
         pi=None
@@ -2884,7 +2918,21 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                                       stdin=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)).stdout
                 pi={'installed':'pi-multi-account' in listed}
             except (OSError,subprocess.SubprocessError):pi=None
-        return {**result,'codex_supported':supported,'codex_reason':reason,'pi':pi}
+        return {**result,'codex_supported':supported,'codex_reason':reason,'codex_signed_out':reason==workspace_accounts.CODEX_SIGNED_OUT,
+                'codex_signing_in':bool(self.codex_signing_in),'pi':pi}
+
+    def codex_signin_stop(self,attempt=None):
+        """End a Codex sign-in that is still waiting (the person stopped, started another, or AURA is closing) and put
+        back the account Codex had before it began. Call with the lock held."""
+        attempt=attempt or self.codex_signing_in
+        if not attempt:return
+        if self.codex_signing_in is attempt:self.codex_signing_in=None
+        process=attempt['process']
+        if process.poll() is None:
+            process.kill()
+            try:process.wait(timeout=10)
+            except subprocess.TimeoutExpired:pass
+        workspace_accounts.codex_restore(attempt['previous'])
 
     def limit_options(self, bid, chat_id=None, app_kind=None):
         """What the user can do when the chat's app is near or at a plan limit."""

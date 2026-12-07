@@ -350,7 +350,9 @@ async function showAccounts(app=''){
   const continueRows=(data.continue_options||[]).map(r=>({...r,value:r.app+'|'+r.credential})),continueNow=p.backup_app?p.backup_app+'|'+(p.backup_credential||''):'';
   const modes=current=>option('ask','Ask me',current)+option('auto','Automatically',current)+option('off','Don’t switch',current);
   const day=t=>new Date(t*1000).toLocaleDateString([],{month:'short',day:'numeric',year:'numeric'});
-  const row=a=>`<div class="glance-row account-row"><span><strong>${esc(a.nickname)}</strong><br><small class="row-meta">${esc([a.active&&'In use',a.app==='claude'&&a.id===data.claude_default&&'Default',a.email!==a.nickname&&a.email,a.plan&&human(a.plan),a.renew&&a.expires_at&&'Sign-in ends '+day(a.expires_at)].filter(Boolean).join(' · '))}</small></span><span class="inline-actions">${a.renew?`<button type="button" class="text-button" data-terminal-run="claude-add-account">Sign in again</button>`:''}${a.app==='codex'&&!a.active?`<button type="button" class="text-button" data-account-switch="${esc(a.id)}">Use</button>`:''}${a.app==='claude'&&a.id!==data.claude_default?`<button type="button" class="text-button" data-claude-default="${esc(a.id)}">Use</button>`:''}<button type="button" class="text-button" data-account-rename="${esc(a.id)}">Rename</button><button type="button" class="text-button" data-account-remove="${esc(a.id)}">Remove</button></span></div>`;
+  // A saved Codex account isn't in use while Codex is signed out or between sign-ins.
+  const inUse=a=>a.active&&!(a.app==='codex'&&(data.codex_signed_out||data.codex_signing_in));
+  const row=a=>`<div class="glance-row account-row"><span><strong>${esc(a.nickname)}</strong><br><small class="row-meta">${esc([inUse(a)&&'In use',a.app==='claude'&&a.id===data.claude_default&&'Default',a.email!==a.nickname&&a.email,a.plan&&human(a.plan),a.renew&&a.expires_at&&'Sign-in ends '+day(a.expires_at)].filter(Boolean).join(' · '))}</small></span><span class="inline-actions">${a.renew?`<button type="button" class="text-button" data-terminal-run="claude-add-account">Sign in again</button>`:''}${a.app==='codex'&&!inUse(a)&&!data.codex_signing_in?`<button type="button" class="text-button" data-account-switch="${esc(a.id)}">Use</button>`:''}${a.app==='claude'&&a.id!==data.claude_default?`<button type="button" class="text-button" data-claude-default="${esc(a.id)}">Use</button>`:''}<button type="button" class="text-button" data-account-rename="${esc(a.id)}">Rename</button><button type="button" class="text-button" data-account-remove="${esc(a.id)}">Remove</button></span></div>`;
   // Every app adds an account the same way: one button that runs the app's own sign-in, and AURA keeps the result.
   // Where the app keeps its accounts itself, the line says so; Antigravity uses one account at a time.
   const installed=new Set((state.data.connection.choices||[]).filter(c=>c.available).map(c=>c.id));
@@ -361,11 +363,19 @@ async function showAccounts(app=''){
   const appSections=[
     // Claude Code's own sign-in is an account too: the one chats use unless they pick a saved one.
     section('claude',(data.claude_own?`<div class="glance-row account-row"><span><strong>${esc(data.claude_own.signed_in?data.claude_own.email||'Claude Code sign-in':'Not signed in')}</strong><br><small class="row-meta">${esc(['Claude Code’s own sign-in',!data.claude_default&&'Default',data.claude_own.plan&&human(data.claude_own.plan),data.claude_own.ends_soon&&'Sign-in ends '+day(data.claude_own.ends_at)].filter(Boolean).join(' · '))}</small></span>${!data.claude_own.signed_in||data.claude_own.ends_soon?`<span class="inline-actions"><button type="button" class="text-button" data-terminal-run="claude-login">${data.claude_own.signed_in?'Sign in again':'Sign in'}</button></span>`:data.claude_default?'<span class="inline-actions"><button type="button" class="text-button" data-claude-default="">Use</button></span>':''}</div>`:'')+(saved('claude')?saved('claude')+'<p class="small-note">New chats use the default. Switch on a chat’s plan gauge changes just that chat.</p>':'<p class="small-note">Add another Claude account to continue on it when one reaches its limit.</p>')+add('data-terminal-run="claude-add-account"')+failed),
-    section('codex',data.codex_supported?(saved('codex')||'<p class="small-note">Add another Codex account to continue on it when one reaches its limit.</p>')+add('data-codex-login')+'<p class="small-note">Switching also switches the account in your Codex app and for scheduled Codex tasks on your plan. Your chats stay.</p>':`<p class="small-note">${esc(data.codex_reason)}</p>`),
+    // Codex's own sign-in removes the current one as it starts; AURA puts it back if the new one doesn't finish.
+    section('codex',data.codex_signing_in?`${saved('codex')}<p class="small-note" role="status">Waiting for you to sign in to Codex in your browser. If you’ve changed your mind, Cancel keeps the account you had.</p>${add('data-codex-cancel','Cancel')}`
+      :data.codex_supported?(data.codex_own&&!data.codex_own.saved?`<div class="glance-row account-row"><span><strong>${esc(data.codex_own.email||'Codex sign-in')}</strong><br><small class="row-meta">${esc(['Codex’s own sign-in','In use',data.codex_own.plan&&human(data.codex_own.plan)].filter(Boolean).join(' · '))}</small></span></div>`:'')
+        +(saved('codex')||'<p class="small-note">Add another Codex account to continue on it when one reaches its limit.</p>')+add('data-codex-login')+'<p class="small-note">Switching also switches the account in your Codex app and for scheduled Codex tasks on your plan. Your chats stay.</p>'
+      :data.codex_signed_out?`${saved('codex')}<p class="small-note">Codex is signed out.${data.accounts.some(a=>a.app==='codex')?' Use a saved account, or sign in.':''}</p>${add('data-codex-login','Sign in')}`
+      :`<p class="small-note">${esc(data.codex_reason)}</p>`),
     section('omp',`<p class="small-note">${esc(data.native.omp)}</p>`+add('data-terminal-run="omp-login"')),
-    section('hermes',`<p class="small-note">${esc(data.native.hermes)}</p><div class="inline-actions"><button type="button" class="secondary" data-terminal-run="hermes-login-claude">Add Claude account</button><button type="button" class="secondary" data-terminal-run="hermes-login-chatgpt">Add ChatGPT account</button></div>`),
+    // Hermes's own account menu asks which provider (Claude, ChatGPT, GitHub Copilot and the others it supports).
+    section('hermes',`<p class="small-note">${esc(data.native.hermes)}</p>`+add('data-terminal-run="hermes-add-account"')),
     section('pi',`<p class="small-note">${esc(data.native.pi)}${data.pi?.installed?'':' Add account sets it up.'}</p>`+add(data.pi?.installed?'data-terminal-run="pi-add-account"':'data-pi-add')),
-    section('antigravity',`<p class="small-note">${esc(data.native.antigravity)}</p>`+add('data-terminal-run="antigravity-switch-account"','Switch account'))].join('');
+    // One Google account at a time: switching replaces it rather than adding one.
+    section('antigravity',data.antigravity_signed_out?`<p class="small-note">Antigravity is signed out. ${esc(data.native.antigravity)}</p>`+add('data-terminal-run="antigravity-login"','Sign in')
+      :`<p class="small-note">${esc(data.native.antigravity)}</p>`+add('data-terminal-run="antigravity-switch-account"','Switch account'))].join('');
   details('Accounts & plan limits',`<p class="shell-help">Use more than one subscription. Sign-ins stay protected on this computer.</p>
     <section class="accounts-section"><h3>When a plan limit is reached</h3>
       <label>Continue on another account or app<select data-policy="mode">${modes(p.mode)}</select></label>
@@ -403,7 +413,8 @@ async function showAccounts(app=''){
   host.querySelector('[data-pi-add]')?.addEventListener('click',()=>attempt(async()=>{if(!(await askConfirm('Pi keeps several accounts with pi-multi-account, a third-party extension. Install it through Pi’s installer, then sign in?',{action:'Install and sign in'})))return;notice('Installing in Pi…');await api('/api/accounts',{business:state.business,action:'pi_install'});$('#detail').close();state.terminalReturn=showAccounts;await window.auraTerminal.open({command:'pi-add-account'});notice('');}));
   host.querySelector('[data-codex-login]')?.addEventListener('click',()=>attempt(async()=>{const r=await api('/api/accounts',{business:state.business,action:'codex_login'});notice(r.note||'Sign in with the other account in your browser.');
     // The sign-in happens in the browser; coming back here shows the new account.
-    window.addEventListener('focus',()=>{if(panelShowing('Accounts & plan limits'))attempt(showAccounts);},{once:true});}));
+    window.addEventListener('focus',()=>{if(panelShowing('Accounts & plan limits'))attempt(showAccounts);},{once:true});await showAccounts();}));
+  host.querySelector('[data-codex-cancel]')?.addEventListener('click',()=>attempt(async()=>{await api('/api/accounts',{business:state.business,action:'codex_cancel'});notice('Sign-in cancelled. Codex keeps the account it had.');await showAccounts();}));
   host.querySelectorAll('[data-claude-default]').forEach(b=>b.addEventListener('click',()=>attempt(async()=>{await api('/api/accounts',{business:state.business,action:'claude_default',id:b.dataset.claudeDefault});notice('New Claude chats now use this account.');await showAccounts();})));
   host.querySelectorAll('[data-account-switch]').forEach(b=>b.addEventListener('click',()=>attempt(async()=>{await api('/api/accounts',{business:state.business,action:'codex_switch',id:b.dataset.accountSwitch});notice('Codex now uses this account.');await showAccounts();})));
   host.querySelectorAll('[data-account-rename]').forEach(b=>b.addEventListener('click',()=>attempt(async()=>{const name=prompt('Nickname');if(!name)return;await api('/api/accounts',{business:state.business,action:'rename',id:b.dataset.accountRename,nickname:name});await showAccounts();})));
@@ -656,6 +667,7 @@ function renderConnection() {
   $('#app-connection-message').textContent=state.connectionChecks?.message||'';
   $('#setup-places').hidden=!ready;$('#welcome-model').hidden=!ready||!state.data.connection.connected;
   $('#setup-progress').hidden=!$('#setup-progress').textContent;
+  $('#models-back').hidden=!!state.connectFromCard;
   $('#setup-workspace-location').textContent=state.data.workspace?'Saved in '+state.data.workspace.split(/[\\/]/).filter(Boolean).slice(-2).join(' › '):'';$('#setup-workspace-location').title=state.data.workspace||'';
   const signin=failed&&checks.find(c=>c.id===state.data.connection.selected&&c.signin_required);
   const signInAction=$('#setup-signin');
@@ -759,6 +771,16 @@ function readChatNotices(chatId){
   const business=state.business;if(!chatId||!business||!(state.inbox?.items||[]).some(n=>n.chat_id===chatId&&!n.read))return;
   api('/api/notifications',{business,action:'read',chat_id:chatId}).then(inbox=>{if(business===state.business){state.inbox=inbox;renderNotifications();}}).catch(()=>{});
 }
+/* What each notice is, as its heading. A chat's own reply has no kind. */
+const NOTIFICATION_HEADINGS={usage:'Usage alert',limit:'Plan limit',task_limit:'Scheduled task',task_problem:'Scheduled task problem',goal:'Goal reached',changes:'Watch update',
+  organization:'Workspace ready',input:'Waiting for you',app_signin:'Sign in needed',app_update:'App update',app_new:'New in your app',app_problem:'App needs attention',
+  retired:'Model retired',service:'Service problem',saved:'Saved',phone_chat:'Phone chat'};
+function notificationHeading(n){
+  if(n.kind==='deadline')return n.due_at&&n.due_at*1000<Date.now()?'Deadline passed':'Deadline coming up';
+  return NOTIFICATION_HEADINGS[n.kind]||(n.status==='error'?'Needs your attention':n.kind?'Notice':'Reply ready');
+}
+// Something still waiting on you can't be cleared; it goes once it's handled.
+const notificationPending=n=>!!n.pending;
 function renderNotifications() {
   const inbox=state.inbox||{items:[],unread:0}, update=state.updates, count=inbox.unread+(update?.unread?1:0);
   const signature=JSON.stringify([inbox,update?.notice,update?.unread,update?.release?.version,state.busy,window.Notification?.permission]);
@@ -769,9 +791,9 @@ function renderNotifications() {
   $('#notification-bell').hidden=!state.business&&!update?.notice;
   $('#notification-bell').setAttribute('aria-label',count?`Activity, ${count} unread`:'Activity');
   document.title=count?`(${count}) AURA`:'AURA';
-  $('#notification-read-all').disabled=!count;
+  $('#notification-read-all').disabled=!count;$('#notification-clear-all').disabled=!(inbox.items||[]).some(n=>!notificationPending(n));
   const seenChats=new Map(),shown=[...inbox.items].reverse().filter(n=>{if(n.kind||!n.chat_id)return true;if(seenChats.has(n.chat_id)){seenChats.get(n.chat_id).more++;return false;}n.more=0;seenChats.set(n.chat_id,n);return true;});
-  $('#notification-list').innerHTML=shown.length?shown.map(n=>`<button class="notification-item ${n.read?'':'unread'}" data-notification="${esc(n.id)}" ${state.busy&&n.chat_id&&n.chat_id!==state.chatMeta?.id?'disabled':''}><span class="notification-dot" aria-hidden="true"></span><span><strong>${n.kind==='usage'?'Usage alert':n.kind==='limit'?'Plan limit':n.kind==='task_limit'?'Scheduled task':n.kind==='goal'?'Goal reached':n.kind==='deadline'?(n.due_at&&n.due_at*1000<Date.now()?'Deadline passed':'Deadline coming up'):n.kind==='changes'?'Watch update':n.status==='error'?'Needs your attention':n.kind==='organization'?'Workspace ready':'Reply ready'}</strong>${n.title?'<span class="notification-subject">'+esc(n.title)+'</span>':''}${n.more?'<span class="notification-subject">'+(n.more+1)+' replies</span>':''}<small>${esc(n.agent)} · <time datetime="${new Date(n.at*1000).toISOString()}">${esc(new Date(n.at*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</time>${n.read?'':' · Unread'}</small></span><span aria-hidden="true">→</span></button>`).join(''):'<p class="notification-empty">You’re all caught up. New replies will appear here.</p>';
+  $('#notification-list').innerHTML=shown.length?shown.map(n=>`<div class="notification-row"><button class="notification-item ${n.read?'':'unread'}" data-notification="${esc(n.id)}" ${state.busy&&n.chat_id&&n.chat_id!==state.chatMeta?.id?'disabled':''}><span class="notification-dot" aria-hidden="true"></span><span><strong>${esc(notificationHeading(n))}</strong>${n.title?'<span class="notification-subject">'+esc(n.title)+'</span>':''}${n.more?'<span class="notification-subject">'+(n.more+1)+' replies</span>':''}<small>${esc(n.agent)} · <time datetime="${new Date(n.at*1000).toISOString()}">${esc(new Date(n.at*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))}</time>${n.read?'':' · Unread'}</small></span><span aria-hidden="true">→</span></button>${notificationPending(n)?'':`<button type="button" class="notification-clear" data-notification-clear="${esc(n.id)}" aria-label="Clear this notification" title="Clear">×</button>`}</div>`).join(''):'<p class="notification-empty">You’re all caught up. New replies will appear here.</p>';
   if(update?.notice){
     if(!inbox.items.length)$('#notification-list').innerHTML='';
     $('#notification-list').insertAdjacentHTML('afterbegin',`<button class="notification-item ${update.unread?'unread':''}" data-update-open><span class="notification-dot" aria-hidden="true"></span><span><strong>AURA update available</strong><small>Version ${esc(update.release.version)}</small></span><span aria-hidden="true">→</span></button>`);
@@ -2265,10 +2287,21 @@ async function openYourAI(options){
 document.addEventListener('click',event=>{
   const b=event.target.closest('[data-ai-models],[data-ai-permissions],[data-ai-connect]');if(!b)return;
   if(b.hasAttribute('data-ai-permissions')){attempt(()=>window.auraContinuity.permissions(false,b.dataset.aiPermissions));return;}
+  // Connect on a card makes that app ready right here, with its own default model; chats keep the app they use.
+  // Only the very first app becomes the one chats use, since there's nothing else yet.
+  if(b.dataset.aiConnect&&state.data.connection.selected){
+    attempt(async()=>{b.disabled=true;b.textContent='Connecting…';
+      try{await api('/api/connect',{kind:b.dataset.aiConnect,workspace_write:true,select:false});await refresh();notice(appName(b.dataset.aiConnect)+' connected. Choose it for a chat from the message box.');}
+      finally{if(panelShowing('ai-apps'))await openYourAI();}});
+    return;
+  }
+  state.connectFromCard=b.hasAttribute('data-ai-models');
   const kind=b.dataset.aiModels??b.dataset.aiConnect;
   if(kind&&[...($('#agent-choice')?.options||[])].some(o=>o.value===kind))$('#agent-choice').value=kind;
   openConnection(true,b.hasAttribute('data-ai-models')?'models':'connect');
 });
+// Connecting an app or choosing its models happens in its own window: the AI apps page under it shows the result.
+$('#connect-dialog').addEventListener('close',()=>{state.connectFromCard=false;if(panelShowing('ai-apps'))attempt(()=>openYourAI());});
 async function openAppVersions(check=false){
   const data=await api('/api/app-status'+(check?'?check=1':'')),when=t=>t?chatDate(t):'';
   const rows=data.apps.filter(a=>a.installed).map(a=>`<div class="app-version"><div><b>${esc(a.name)}</b><small>${a.version?esc(a.version):'Version not read yet'}${a.latest?` · <span class="app-new">${esc(a.latest)} available</span>`:''}${a.problems?.length?` · <span class="app-problem">after its update, AURA can't ${esc(a.problems.join(' or '))}</span>`:''}</small></div><button type="button" class="secondary compact" data-terminal-run="${esc(a.update)}">Update</button></div>`).join('');
@@ -2477,7 +2510,7 @@ async function showViraltracReport(source='') {
 function apiProviderHelp() {
   const id=$('#api-provider').value, item=apiConnections.find(r=>r.id===id);
   $('#custom-api-fields').hidden=id!=='other';
-  $('#api-provider-help').innerHTML=item?`<a href="${esc(item.url)}" target="_blank" rel="noreferrer">Get or manage your ${esc(item.name)} API key ↗</a>${id==='higgsfield'?'<br>Paste the complete key exactly as copied.':''}`:id==='other'?'Use the environment variable documented by your service.':'';
+  $('#api-provider-help').innerHTML=item?`<a href="${esc(item.url)}" target="_blank" rel="noreferrer">Get or manage your ${esc(item.name)} API key ↗</a>${id==='higgsfield'?'<br>Paste the complete key exactly as copied.':''}${item.saved?`<br>This replaces the ${esc(item.name)} key you saved.`:''}`:id==='other'?'Use the environment variable documented by your service.':'';
 }
 /* "Where was this made?" on AURA's own screens asks the AI apps' records on this computer (see madeIn below). */
 document.addEventListener('click',e=>{
@@ -3515,7 +3548,10 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(button.id==='accounts-settings')await showAccounts();
   if(button.id==='model-api-connections')await showApiConnections('models');
   if(button.id==='back-to-models')$('#detail').close();
-  if(button.dataset.removeApi){await api('/api/connections/remove',{provider:button.dataset.removeApi});state.catalog=null;state.apiChanged=true;await showApiConnections();}
+  if(button.dataset.removeApi){
+    const name=apiConnections.find(r=>r.id===button.dataset.removeApi)?.name||'this';
+    if(!(await askConfirm(`Remove your ${name} key from AURA? To use it again, you’d paste it again.`,{action:'Remove',danger:true})))return;
+    await api('/api/connections/remove',{provider:button.dataset.removeApi});state.catalog=null;state.apiChanged=true;await showApiConnections();}
   if(button.id==='refresh-models'){if(state.modelReload){location.reload();return;}await loadAgentOptions(true);}
   if(button.id==='favorite-model')await toggleFavorite($('#model-choice').value);
   if(button.dataset.favorite)await toggleFavorite(button.dataset.favorite);
@@ -3560,6 +3596,13 @@ document.addEventListener('click',event=>attempt(async()=>{
   if(button.id==='setup-done') await dismissSetup();
   if(button.id==='notification-bell') {if(openAnchoredSurface($('#notification-dialog'),button,{width:400,align:'end'}))await syncNotifications();}
   if(button.id==='notification-read-all') {if(state.business)state.inbox=await api('/api/notifications',{business:state.business,action:'read',all:true});state.updates=await api('/api/updates',{action:'read'});renderNotifications();state.systemAlert?.close();}
+  if(button.id==='notification-clear-all'&&state.business){state.inbox=await api('/api/notifications',{business:state.business,action:'clear',all:true});renderNotifications();state.systemAlert?.close();}
+  if(button.dataset.notificationClear&&state.business){
+    const item=state.inbox.items.find(n=>n.id===button.dataset.notificationClear);if(!item)return;
+    // A chat's replies show as one line, so clearing it clears them all.
+    state.inbox=await api('/api/notifications',{business:state.business,action:'clear',...(!item.kind&&item.chat_id?{chat_id:item.chat_id}:{id:item.id})});renderNotifications();
+    ($('#notification-list .notification-clear')||$('#notification-read-all'))?.focus();return;
+  }
   if(button.dataset.notification) {
     const item=state.inbox.items.find(n=>n.id===button.dataset.notification);if(!item)return;
     if(item.kind==='task_problem'&&item.task_id){$('#notification-dialog').close();if(!state.schedules?.items?.some(t=>t.id===item.task_id))await syncSchedules(true);await scheduleDetails(item.task_id);state.inbox=await api('/api/notifications',{business:state.business,action:'read',id:item.id});renderNotifications();return;}
@@ -3717,7 +3760,12 @@ document.addEventListener('submit',event=>{
     if(form.getAttribute('id')==='support-form'){await sendSupport(form);return;}
     if(form.getAttribute('id')==='usage-settings-form'){await api('/api/usage/settings',{business:state.business,alerts:$('#usage-alerts').checked,budget_usd:$('#usage-budget').value});$('#usage-settings-status').textContent='Saved';$('#usage-alert-summary').textContent=usageBudgetSummary({alerts:$('#usage-alerts').checked,budget_usd:$('#usage-budget').value?Number($('#usage-budget').value):null});state.data.usage_alerts=$('#usage-alerts').checked;checkUsageAlerts();return;}
 
-    if(form.getAttribute('id')==='connect-form') { $('#connect-agent').disabled=true; try { await pickerSave;const route=selectedRoute(),kind=route?.agent||$('#agent-choice').value;await api('/api/connect',{kind,model:route?.model||'',credential:route?.credential||'',effort:$('#effort-choice').value,workspace_write:true});if(kind!==state.data.connection.selected&&state.business){await api('/api/chats/new',{business:state.business});state.chat=[];state.chatMeta=null;showMessages();} const tour=state.tour||!state.data.onboarding.seen;state.connectionChecks=null;state.welcome=null;await refresh();await checkConnections(false);if(tour)finishSetup();else if(state.connectionChecks?.ready)$('#connect-dialog').close();else finishSetup();notice(''); } catch(error){state.modelError=simpleSetupError(humanError(error));} finally {connectionChoice();} return; }
+    if(form.getAttribute('id')==='connect-form') { $('#connect-agent').disabled=true; try { await pickerSave;const route=selectedRoute(),kind=route?.agent||$('#agent-choice').value;
+      // Models opened from an AI apps card: save that app's model and leave chats on the app they use.
+      const keep=!!(state.connectFromCard&&state.data.connection.selected&&kind!==state.data.connection.selected);
+      await api('/api/connect',{kind,model:route?.model||'',credential:route?.credential||'',effort:$('#effort-choice').value,workspace_write:true,select:!keep});
+      if(keep){await refresh();$('#connect-dialog').close();notice(appName(kind)+' model saved.');return;}
+      if(kind!==state.data.connection.selected&&state.business){await api('/api/chats/new',{business:state.business});state.chat=[];state.chatMeta=null;showMessages();} const tour=state.tour||!state.data.onboarding.seen;state.connectionChecks=null;state.welcome=null;await refresh();await checkConnections(false);if(tour)finishSetup();else if(state.connectionChecks?.ready)$('#connect-dialog').close();else finishSetup();notice(''); } catch(error){state.modelError=simpleSetupError(humanError(error));} finally {connectionChoice();} return; }
     if(form.getAttribute('id')==='chat-form') { await submitRequest($('#request').value); return; }
     if(submit)submit.disabled=true;
     try {

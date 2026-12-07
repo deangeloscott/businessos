@@ -1058,6 +1058,24 @@ def handler_for(app):
                             if model and (not chosen or (chosen['efforts'] and effort not in chosen['efforts'] and not app_default) or (not chosen['efforts'] and effort)):
                                 raise ValueError('Choose an available model and its supported effort level.')
                         billing=app.billing_choice(data.get('kind'),model,data.get('credential',''))
+                        kind = data.get('kind')
+                        if (data.get('select') is False and app.connection_kind and not app.handoff and kind != app.connection_kind
+                                and app.native_kind(kind) in NATIVE_AGENTS and kind != 'configured'):
+                            # Connected from AI apps: the app is ready to use, and chats keep the app they use.
+                            choice = next((a for a in ui.installed_agents() if a['id'] == kind and a['argv']), None)
+                            if not choice:
+                                raise ValueError('This app needs a one-time command connection. Copy the setup instructions to your AI app.')
+                            if kind == 'codex':
+                                command = list(choice['argv']); command[-1:-1] = ['--sandbox', 'workspace-write']
+                                attachment = workspace_codex.verify_attachment(command, workspace_root(), workspace_codex.attach(PRODUCT_ROOT, workspace_root()))
+                            else:
+                                attachment = workspace_guidance.attach(kind, PRODUCT_ROOT, workspace_root())
+                            app.preferences['connected_apps'][kind] = {'kind': kind, 'workspace_write': data.get('workspace_write', True) is True,
+                                                                       'model': model, 'model_name': (chosen or {}).get('name', '') if model else '',
+                                                                       'effort': effort, 'attachment': attachment, **billing}
+                            app.save_preferences()
+                            self.send(200, app.connection())
+                            return
                         if data.get('kind') == 'configured' and app.configured_agent:
                             app.agent = app.configured_agent
                             app.connection_kind = 'configured'
@@ -1193,6 +1211,13 @@ def handler_for(app):
                             for item in items:
                                 if data.get('all') is True or item['id'] == data.get('id') or data.get('collection_id') and item.get('collection_id') == data.get('collection_id') or data.get('chat_id') and item.get('chat_id') == data.get('chat_id'):
                                     item['read'] = True
+                        elif action == 'clear':
+                            # Leaves the list for good. Something still waiting on the person stays until it's handled.
+                            waiting = app.waiting_notifications(items)
+                            def gone(item):
+                                if item['id'] in waiting:return False
+                                return data.get('all') is True or item['id'] == data.get('id') or bool(data.get('chat_id')) and not item.get('kind') and item.get('chat_id') == data.get('chat_id')
+                            app.preferences['notification_items'] = [n for n in app.preferences['notification_items'] if n['business_id'] != bid or not gone(n)]
                         elif action == 'claim':
                             now = time.time()
                             # Batch close arrivals, avoid replaying stale alerts, and
@@ -1207,7 +1232,7 @@ def handler_for(app):
                                     app.preferences['notification_sent_at'] = now
                         else:
                             raise ValueError('Choose a notification action.')
-                        if action == 'read' or claimed:
+                        if action in {'read', 'clear'} or claimed:
                             app.save_preferences()
                         self.send(200, {**app.notifications(bid), 'claimed': claimed})
                     elif route == '/api/interface/reset':

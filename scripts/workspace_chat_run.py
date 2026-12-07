@@ -107,7 +107,7 @@ class ChatRun:
                         app.preferences['notification_items'].append({'id':ident,'business_id':bid,'chat_id':chat['id'],
                             'title':request['title'],'kind':'input','agent':app.agent['name'],'status':'needs_input',
                             'at':time.time(),'read':False,'delivered':False})
-                    elif item and request['status']!='pending':item.update(read=True,delivered=True)
+                    elif item and request['status']!='pending':item.update(read=True,delivered=True,status='answered')
             # Plan limits reported during a request (Claude events, Codex notifications).
             if values.get('quota_windows') or values.get('limit_windows'):
                 kind=self.kind;provider=__import__('workspace_apps').APPS.get(kind,{}).get('plan_provider',kind)
