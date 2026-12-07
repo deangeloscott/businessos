@@ -98,6 +98,13 @@ def main():
             interpreter = interpreter.with_name('pythonw.exe')
         argv = [str(interpreter), '-X', 'utf8', '-E', '-s', '-B', str(target / 'scripts/open_aura.py'), *sys.argv[1:]]
         return subprocess.call(argv)
+    # A Git copy (main) keeps no built indexes: it builds them now, and again after its code changes.
+    try:
+        if workspace_updates.ensure_generated(root):
+            print('Built AURA’s indexes for this copy.', flush=True)
+    except ValueError as error:
+        print(str(error), file=sys.stderr, flush=True)
+        return 1
     if not any(a == '--workspace' or a.startswith('--workspace=') for a in sys.argv) and not os.environ.get('BUSINESSOS_WORKSPACE') and not os.environ.get('BUSINESSOS_WORKSPACE_CONFIG'):
         import workspace_catalog
         sys.argv += ['--workspace', str(workspace_catalog.launch_workspace(root))]

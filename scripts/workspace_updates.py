@@ -271,6 +271,32 @@ def source_status(product, fetch=False):
     return info
 
 
+GENERATED = ('workflow-registry.json', 'schema-registry.json', 'workflow-candidate-index.json')
+
+
+def ensure_generated(root):
+    """AURA's indexes (generated/) are built on the computer, not kept in Git. A Git copy builds them as it opens when
+    they're missing, or when its code has moved to another commit since they were built (an update, a git pull).
+    A release brings them. Returns True when it built them."""
+    root = Path(root)
+    head, stamp = '', root / '.git' / 'aura-indexes-built-from'
+    if (root / '.git').is_dir():
+        try:
+            head = _git(root, 'rev-parse', 'HEAD')
+        except (OSError, ValueError, subprocess.SubprocessError):
+            head = ''
+    present = all((root / 'generated' / name).is_file() for name in GENERATED)
+    if present and (not head or (stamp.is_file() and stamp.read_text(encoding='utf-8').strip() == head)):
+        return False
+    done = subprocess.run([sys.executable, str(root / 'scripts/generate_registry.py')], cwd=str(root), capture_output=True, text=True,
+                          encoding='utf-8', errors='replace', timeout=600, stdin=subprocess.DEVNULL, **hidden_process())
+    if done.returncode or not all((root / 'generated' / name).is_file() for name in GENERATED):
+        raise ValueError('AURA couldn’t build its indexes for this copy: ' + ((done.stderr or done.stdout).strip()[-300:] or 'no details'))
+    if head:
+        stamp.write_text(head, encoding='utf-8')
+    return True
+
+
 def apply_source(updater):
     """Run while AURA is stopped, so its code never changes under a running AURA: take the branch's newer commits
     (fast-forward only), then AURA starts again on them. On failure it starts again unchanged and says why."""
