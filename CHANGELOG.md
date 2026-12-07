@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **Each reply's steps sit inside it.** While AURA works, its steps (thinking, tools, delegated work) appear just above the reply being written, newest one open, and the chat stays at the bottom as they arrive. When the reply finishes they fold into **Show steps** at the top of that reply, so you no longer scroll between a conversation at the top and its activity at the bottom. **Full** opens every step with its text; thinking summaries show a one-line preview.
+- **Scroll the chat from anywhere beside it.** On a wide window the blank space either side of the conversation scrolls it too, instead of only the column in the middle.
 - **See what Claude was thinking.** Claude Code chats in AURA now ask for a summary of Claude's thinking, as Claude's own app shows it, so **Thinking** steps in a chat's activity open like the others. Older Claude Code versions without this option are left as they were. Codex chats ask for Codex's reasoning summaries too (unless you chose a summary setting in Codex). Hermes chats show Hermes's reasoning when Hermes is set to send it (display.show_reasoning), instead of its status line or a preview of its reply.
 - **No more scrolling into empty space below a chat.** In long conversations the page could scroll far past the chat into a blank area; only the conversation scrolls now.
 - **See what each AI app is actually set to.** Each card in **AI apps** shows the app's real permission setting (for example "Full access (app setting)"), read from Claude Code's and Codex's settings and OMP's and Hermes's own config; Pi says it acts without asking. **Auto review** is now offered for Claude Code: it approves safe actions itself and asks about risky ones.

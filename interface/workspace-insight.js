@@ -1,43 +1,68 @@
 /* Native activity and reusable references. Display never controls native execution. */
 window.auraInsight=(()=>{
   let chatKey='';
-  let pending='',loaded='',loadedAt=0,data=null,mode='',limit=40,owner='',selectedRequest='',paintKey='',memoryKey='';
+  let pending='',loaded='',loadedAt=0,data=null,mode='',limit=40,owner='',selectedRequest='',shownRequest='',paintKey='',memoryKey='';
+  // Steps the person opened or closed themselves stay that way; the rest follow the view (Full opens all, a running
+  // reply opens its newest step).
+  const userOpen=new Set(),userClosed=new Set();
   const scope=()=>JSON.stringify([state.data?.workspace,state.business,state.chatMeta?.id]);
+  const liveHere=()=>Boolean(state.busy&&state.liveJob&&state.liveJob.chat_id===state.chatMeta?.id);
   function view(){return owner?'full':mode||state.data?.profile?.activity_view||'highlights';}
+  /* A reply's steps sit inside that reply: an earlier reply's open at its top, a running reply's just above the reply
+     being written. The delegated work they started follows them. */
+  function place(){
+    const host=$('#native-activity');if(!host||typeof host.after!=='function')return;  // a page without these (a test's stand-in) keeps them where they are
+    const slot=selectedRequest?document.querySelector(`.reply-steps[data-steps-for="${CSS.escape(selectedRequest)}"]`):null;
+    if(slot){if(host.parentElement!==slot)slot.append(host);}
+    else{const anchor=$('#live-reply');if(anchor&&host.nextElementSibling!==anchor)anchor.before(host);}
+    const delegated=$('#delegated-work');if(delegated&&host.nextElementSibling!==delegated)host.after(delegated);
+    document.querySelectorAll('[data-request-activity]').forEach(b=>{const on=!!slot&&b.dataset.requestActivity===selectedRequest;
+      b.textContent=on?'Hide steps':'Show steps';b.setAttribute('aria-expanded',String(on));});
+  }
   function paint(){
     const host=$('#native-activity');if(!host)return;
-    const fallback=state.liveJob&&state.liveJob.chat_id===state.chatMeta?.id?(state.liveJob.activity||[]).filter(r=>r.text!==state.liveJob.progress).map((r,i)=>({id:'progress-'+i,kind:'commentary',title:r.text,owner:'',text:'',at:r.at})):[];
-    const v=view(),rows=(data?.items?.length?data.items:fallback).filter(r=>(!owner||r.owner===owner)&&(v==='full'||r.kind==='plan'||r.kind==='file'||r.kind==='delegation'||['error','failed','errored'].includes(r.status)||r.kind==='commentary'));
+    const live=liveHere()&&!selectedRequest;
+    const fallback=live?(state.liveJob.activity||[]).filter(r=>r.text!==state.liveJob.progress).map((r,i)=>({id:'progress-'+i,kind:'commentary',title:r.text,owner:'',text:'',at:r.at})):[];
+    const v=view(),rows=(data?.items?.length?data.items:fallback).filter(r=>(!owner||r.owner===owner)&&(v==='full'||r.kind==='plan'||r.kind==='file'||r.kind==='delegation'||['error','failed','errored'].includes(r.status)||r.kind==='commentary'||(r.kind==='thinking'&&r.has_detail)));
     const children=state.liveJob?.chat_id===state.chatMeta?.id?state.liveJob?.subagents:state.chatMeta?.subagents;
     const names=new Map((children||[]).flatMap(c=>[[c.id,c.name],...(c.native_id?[[c.native_id,c.name]]:[])]));
-    const shown=v==='highlights'?rows.slice(-6):rows.slice(-limit);
-    const signature=JSON.stringify([scope(),v,shown,owner,limit,data?.truncated,data?.expired]);if(signature===paintKey)return;paintKey=signature;
-    const opened=new Set([...host.querySelectorAll('details[open]')].map(e=>e.dataset.activityId));
-    host.hidden=!state.chatMeta;
-    host.innerHTML=`<div class="activity-heading"><span>Activity</span><label><span class="sr-only">Activity detail</span><select id="activity-view"><option value="highlights" ${v==='highlights'?'selected':''}>Highlights</option><option value="full" ${v==='full'?'selected':''}>Full</option><option value="off" ${v==='off'?'selected':''}>Off</option></select></label></div>${v==='off'?'':`${owner?'<button class="text-button" type="button" data-activity-all>← All activity</button>':''}<div class="native-activity-list">${shown.map(r=>`<details data-activity-id="${esc(r.id)}" ${opened.has(r.id)||r.kind==='plan'?'open':''}><summary><span>${r.owner?esc(names.get(r.owner)||'Subagent')+' · ':''}${esc(r.title)}</span>${r.status?`<small>${esc(human(r.status))}</small>`:''}</summary>${r.has_detail?`<pre data-activity-detail="${esc(r.id)}">${esc(r.text||'Open to load details.')}</pre>`:''}${r.truncated?'<p class="small-note">Showing an excerpt. Full output remains in the native app.</p>':''}</details>`).join('')}</div>${v==='full'&&rows.length>limit?'<button type="button" class="text-button" data-activity-more>Show earlier activity</button>':''}${data?.expired?'<p class="small-note">These activity details are no longer saved in AURA. Earlier history remains in your AI app.</p>':''}${data?.truncated?'<p class="small-note">Showing recent activity. Older details remain in your AI app.</p>':''}`}`;
-    host.querySelectorAll('details[data-activity-id]').forEach(el=>el.addEventListener('toggle',()=>{if(el.open)attempt(()=>detail(el));}));
+    const shown=v==='highlights'?rows.slice(-6):rows.slice(-limit),newest=shown.at(-1)?.id;
+    const open=r=>!userClosed.has(r.id)&&(userOpen.has(r.id)||r.kind==='plan'||v==='full'||(live&&r.id===newest));
+    const body=r=>(r.input?'Input\n'+r.input+'\n\n':'')+(r.text||'');
+    const signature=JSON.stringify([scope(),v,shown,owner,limit,data?.truncated,data?.expired,shownRequest,live,[...userOpen],[...userClosed]]);if(signature===paintKey)return;paintKey=signature;
+    // Steps arrive after the conversation has kept itself at the bottom; a running reply's keep it there too.
+    const scroller=$('#conversation'),following=live&&scroller&&scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<48;
+    host.hidden=!state.chatMeta||!shownRequest;
+    host.innerHTML=`<div class="activity-heading"><span>${live?'Working':'Steps'}</span><label><span class="sr-only">Activity detail</span><select id="activity-view"><option value="highlights" ${v==='highlights'?'selected':''}>Highlights</option><option value="full" ${v==='full'?'selected':''}>Full</option><option value="off" ${v==='off'?'selected':''}>Off</option></select></label></div>${v==='off'?'':`${owner?'<button class="text-button" type="button" data-activity-all>← All activity</button>':''}<div class="native-activity-list">${shown.map(r=>`<details data-activity-id="${esc(r.id)}" ${open(r)?'open':''} ${r.has_detail&&(!body(r)||r.text_truncated)?'data-needs="1"':''}><summary><span>${r.owner?esc(names.get(r.owner)||'Subagent')+' · ':''}${esc(r.title)}${r.kind==='thinking'&&r.text?`<span class="step-preview"> · ${esc(String(r.text).replace(/\s+/g,' ').replace(/[*_`#]/g,'').trim().slice(0,240))}</span>`:''}</span>${r.status?`<small>${esc(human(r.status))}</small>`:''}</summary>${r.has_detail?`<pre data-activity-detail="${esc(r.id)}">${esc(body(r)||'Open to load details.')}</pre>${r.text_truncated?'<button type="button" class="text-button" data-activity-full>Show all</button>':''}`:''}${r.truncated?'<p class="small-note">Showing an excerpt. Full output remains in the native app.</p>':''}</details>`).join('')}</div>${v==='full'&&rows.length>limit?'<button type="button" class="text-button" data-activity-more>Show earlier activity</button>':''}${data?.expired?'<p class="small-note">These activity details are no longer saved in AURA. Earlier history remains in your AI app.</p>':''}${data?.truncated?'<p class="small-note">Showing recent activity. Older details remain in your AI app.</p>':''}`}`;
+    if(following)scroller.scrollTop=scroller.scrollHeight;
+    host.querySelectorAll('details[data-activity-id]').forEach(el=>el.addEventListener('toggle',()=>{if(el.open&&el.dataset.needs&&!el.querySelector('[data-activity-full]'))attempt(()=>detail(el));}));
+    // A click on a step's title is the person's choice for that step, kept while this reply's steps are shown.
+    host.onclick=e=>{const s=e.target.closest('summary');if(s){const d=s.parentElement,id=d.dataset.activityId;if(d.open){userClosed.add(id);userOpen.delete(id);}else{userOpen.add(id);userClosed.delete(id);}}
+      const full=e.target.closest('[data-activity-full]');if(full){full.remove();attempt(()=>detail(full.closest('details')||host));}};
     $('#activity-view').onchange=()=>attempt(async()=>{
-      const chosen=$('#activity-view').value,prior=view(),key=scope();owner='';mode=chosen;paint();renderDelegationVisibility();
+      const chosen=$('#activity-view').value,prior=view(),key=scope();owner='';mode=chosen;userOpen.clear();userClosed.clear();paint();renderDelegationVisibility();
       try{const profile=await api('/api/profile',{activity_view:chosen});if(key===scope())state.data.profile=profile;}
       catch(error){mode=prior;paint();renderDelegationVisibility();throw error;}
       render();
     });
   }
   async function detail(el){
-    const key=scope(),request=loaded.split('|').at(-1),ident=el.dataset.activityId,revision=data?.revision;if(!request||!el.open||el.dataset.loaded===String(revision))return;
+    const key=scope(),request=loaded.split('|').at(-1),ident=el.dataset.activityId,revision=data?.revision;if(!request||!ident||!el.open||el.dataset.loaded===String(revision))return;
     const result=await api('/api/chat/activity?'+new URLSearchParams({business:state.business,chat_id:state.chatMeta.id,request,item:ident}));
     if(key!==scope()||!el.isConnected||data?.revision!==revision||loaded.split('|').at(-1)!==request)return;const pre=el.querySelector('pre');if(pre)pre.textContent=(result.input?'Input\n'+result.input+'\n\n':'')+(result.text||'');el.dataset.loaded=String(revision);
   }
   function renderDelegationVisibility(){window.auraWork?.renderDelegation();if($('#delegated-work')&&view()==='off')$('#delegated-work').hidden=true;}
   function render(){
     const key=scope();if(chatKey!==key){chatKey=key;selectedRequest='';if($('#memory-feedback'))$('#memory-feedback').hidden=true;}
-    const request=selectedRequest|| (state.liveJob?.chat_id===state.chatMeta?.id?state.liveJob?.trace_id:state.chatMeta?.trace_id);
+    // Shown: the reply the person opened, or the running one. A finished reply's steps fold into its "Show steps".
+    const request=selectedRequest||(liveHere()?state.liveJob?.trace_id||'live':'');
+    if(request!==shownRequest){shownRequest=request;userOpen.clear();userClosed.clear();data=null;loaded='';paintKey='';}
     if(!loaded.startsWith(key+'|')){data=null;owner='';limit=40;paintKey='';loaded='';}
-    paint();renderDelegationVisibility();
-    if(view()==='off'||!request)return;
+    place();paint();renderDelegationVisibility();
+    if(view()==='off'||!request||request==='live')return;
     const id=key+'|'+request;if(pending===id||loaded===id&&(!state.busy||Date.now()-loadedAt<2000))return;
     pending=id;
-    api('/api/chat/activity?'+new URLSearchParams({business:state.business,chat_id:state.chatMeta.id,request,after:loaded===id?String(data?.revision||''):''})).then(result=>{
+    api('/api/chat/activity?'+new URLSearchParams({business:state.business,chat_id:state.chatMeta.id,request,texts:'1',after:loaded===id?String(data?.revision||''):''})).then(result=>{
       if(key!==scope()||pending!==id)return;if(!result.unchanged)data=result;loaded=id;loadedAt=Date.now();paint();
     }).catch(()=>{/* Activity retrieval never interrupts work or approvals. */}).finally(()=>{if(pending===id)pending='';});
   }
@@ -82,7 +107,7 @@ window.auraInsight=(()=>{
   }
   document.addEventListener('click',e=>{
     const b=e.target.closest('[data-activity-more],[data-activity-all],[data-child-activity],[data-memory-action],[data-memory-edit],[data-request-activity],[data-result-collection]');if(!b)return;
-    if(b.dataset.requestActivity){selectedRequest=b.dataset.requestActivity;loaded='';render();$('#native-activity').scrollIntoView({block:'nearest'});}
+    if(b.dataset.requestActivity){selectedRequest=selectedRequest===b.dataset.requestActivity?'':b.dataset.requestActivity;render();}
     if(b.hasAttribute('data-activity-more')){limit+=40;paint();}
     if(b.hasAttribute('data-activity-all')){owner='';paint();}
     if(b.dataset.childActivity){owner=b.dataset.childActivity;paint();$('#native-activity').scrollIntoView({block:'nearest'});}

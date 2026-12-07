@@ -320,7 +320,7 @@ def handler_for(app):
                         execution=app.executions.get(ident);trace=execution.trace if execution else None
                     data=trace.snapshot() if trace else workspace_trace.read(ident)
                     if data.get('business_id',bid)!=bid:raise ValueError('This activity belongs to another business.')
-                    self.send(200,workspace_trace.public(data,query.get('item',''),query.get('after','')))
+                    self.send(200,workspace_trace.public(data,query.get('item',''),query.get('after',''),query.get('texts')=='1'))
                 elif route == '/api/history/version':
                     self.send(200,workspace_history.version(selected(query.get('business')),query.get('id')))
                 elif route == '/api/history':

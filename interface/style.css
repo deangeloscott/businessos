@@ -1647,3 +1647,10 @@ button[aria-busy=true]{cursor:progress}button[aria-busy=true]::after{content:'';
 .chat-change{margin:10px auto;text-align:center;font-size:var(--text-xs);color:var(--muted)}.chat-change time{margin-left:6px;color:var(--faint)}
 /* Icon-only buttons centre their icon with the grid, not padding, so an icon a little larger than the padded space (or a border) can't push it off-centre. */
 #sidebar-collapse,#usage-sidebar,button.quiet:has(>svg:only-child){padding:0;place-items:center}
+/* The whole chat area scrolls, wheel anywhere in it; the conversation stays a centred column and the scrollbar sits at the edge. */
+main.chat-stage #conversation{max-width:none;padding-inline:max(8px,calc((100% - var(--chat-width))/2)) max(18px,calc((100% - var(--chat-width))/2))}
+@media(max-width:600px){main.chat-stage #conversation{padding-inline:2px 12px}}
+/* A reply's steps: one quiet line at its top that opens them in place. */
+.reply-steps{margin:2px 0 6px}.reply-steps .steps-toggle{font-size:var(--text-xs);color:var(--muted);padding:2px 0}.reply-steps .steps-toggle:hover{color:var(--ink)}.reply-steps #native-activity{margin:6px 0 14px}
+.step-preview{color:var(--muted)}
+#native-activity summary{min-width:0}#native-activity summary>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -210,16 +210,26 @@ def read(request_id):
     except FileNotFoundError:return {'request_id':request_id,'items':[],'revision':0,'expired':True}
 
 
-def public(data,item='',after=''):
-    """Small polling response; tool arguments and output load only when expanded."""
+TEXT_PREVIEW=2000  # per step, when the chat shows steps open; longer ones load in full when opened
+
+
+def public(data,item='',after='',texts=False):
+    """Small polling response; tool arguments and output load only when expanded. With texts, the most recent steps
+    carry the start of their text and input too, so a chat showing them open needs no fetch per step."""
     if item:
         row=next((r for r in data['items'] if r['id']==item),None)
         if not row:raise ValueError('This detail is no longer in recent activity. Check the native app.')
         return row
     if str(data['revision'])==str(after):return {'revision':data['revision'],'unchanged':True}
-    return {**data,'items':[{**{k:v for k,v in r.items() if k not in {'text','input'}},
-                           'text':r['text'][:2000] if r['kind'] in {'plan','commentary'} else '',
-                           'has_detail':bool(r['text'] or r.get('input'))} for r in data['items']]}
+    recent={r['id'] for r in data['items'][-60:]} if texts else set()
+    def row(r):
+        text,given=r['text'] or '',r.get('input') or ''
+        out={**{k:v for k,v in r.items() if k not in {'text','input'}},'has_detail':bool(text or given),
+             'text':text[:2000] if r['kind'] in {'plan','commentary'} else ''}
+        if r['id'] in recent:
+            out.update(text=text[:TEXT_PREVIEW],input=given[:TEXT_PREVIEW],text_truncated=len(text)>TEXT_PREVIEW or len(given)>TEXT_PREVIEW)
+        return out
+    return {**data,'items':[row(r) for r in data['items']]}
 
 
 def main():
