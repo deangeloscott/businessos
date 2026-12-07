@@ -4649,7 +4649,7 @@ async function openChatModels(target=null){
   $('#chat-model-title').textContent=target?.title||(state.chatMeta?'Model for this chat':'AI for the new chat');
   if(!openAnchoredSurface($('#chat-model-dialog'),target?.anchor||$('#model-settings'),{width:420,align:target?'start':'end',placement:target?'side':'vertical'}))return;
   if(!target&&state.busy){$('#chat-model-content').innerHTML='<p>Wait for this reply or stop the request before changing its model.</p>';return;}
-  state.chatModelDraft={...c,scope,ticket,target};state.chatModelLimit=60;
+  state.chatModelDraft={...c,scope,ticket,target};state.chatModelLimit=60;state.chatModelView=null;
   const choices=state.data.connection.choices.filter(a=>a.available&&(state.data.connection.apps?.some(x=>x.id===a.id)||a.id===c.kind));
   $('#chat-model-content').innerHTML=`${state.chatMeta||target?`<p class="chat-model-owner">${esc(appName(c.kind))}${target?'':'<small>This conversation stays in its original AI app.</small>'}</p>`:`<label class="model-app-field">AI app<select id="chat-model-app">${choices.map(a=>`<option value="${esc(a.id)}" ${a.id===c.kind?'selected':''}>${esc(a.name)}</option>`).join('')}</select></label>${moreAppsNote()}`}<div id="chat-model-options"><p role="status">Loading this app’s models…</p></div>`;
   if(!state.chatMeta&&!target&&choices.length&&!choices.some(a=>a.id===c.kind))state.chatModelDraft.kind=choices[0].id;
@@ -4724,14 +4724,19 @@ function providerSignIn(kind,models){
   return providerApp(kind)?`<p class="small-note provider-sign-in"><span data-plan-signin="${esc(kind)}"></span> <button type="button" class="text-button" id="chat-model-refresh">Refresh list</button></p>`:'';
 }
 document.addEventListener('click',event=>{if(event.target.closest('#chat-model-refresh')?.id==='chat-model-refresh'&&state.chatModelDraft)attempt(()=>loadChatModelOptions(true));});
+document.addEventListener('click',event=>{if(event.target.closest('#chat-model-view')?.id!=='chat-model-view'||!state.chatModelDraft)return;state.chatModelView=state.chatModelView==='favorites'?'all':'favorites';paintChatModels();$('#chat-model-view')?.focus({preventScroll:true});});
 function paintChatModels(){
   const draft=state.chatModelDraft,q=($('#chat-model-search')?.value||'').trim().toLowerCase(),terms=q.split(/\s+/).filter(Boolean),favorites=new Set(modelPicker().favorites);
   // With no favorites yet, show what the app offers rather than an empty list.
   const starred=state.chatModelOptions.models.some(m=>favorites.has(m.favorite_id));
   const all=state.chatModelOptions.models,showPaid=paidKinds(all).length>1;
   $('#chat-model-paid').innerHTML=paidChips(all,'data-chat-model-paid');$('#chat-model-paid').hidden=!showPaid;
-  const models=paidFilter(all).filter(m=>q?terms.every(term=>(m.name+' '+m.id+' '+m.provider+' '+modelSource(m)).toLowerCase().includes(term)):!starred||favorites.has(m.favorite_id));
-  $('#chat-model-list-label').textContent=q?`${models.length} matching model${models.length===1?'':'s'} · All models`:starred?`Favorites · ${models.length} available in ${appName(draft.kind)}`:`${models.length} model${models.length===1?'':'s'} in ${appName(draft.kind)} · star the ones you use`;
+  // Opens on favorites when there are some; starring or unstarring never changes the list being looked at.
+  state.chatModelView??=starred?'favorites':'all';
+  const onlyFavorites=starred&&state.chatModelView==='favorites';
+  const models=paidFilter(all).filter(m=>q?terms.every(term=>(m.name+' '+m.id+' '+m.provider+' '+modelSource(m)).toLowerCase().includes(term)):!onlyFavorites||favorites.has(m.favorite_id));
+  const viewSwitch=!q&&starred?` <button type="button" class="text-button" id="chat-model-view">${onlyFavorites?'Show all models':'Show favorites'}</button>`:'';
+  $('#chat-model-list-label').innerHTML=esc(q?`${models.length} matching model${models.length===1?'':'s'} · All models`:onlyFavorites?`Favorites · ${models.length} available in ${appName(draft.kind)}`:`${models.length} model${models.length===1?'':'s'} in ${appName(draft.kind)}${starred?'':' · star the ones you use'}`)+viewSwitch;
   $('#chat-model-list').innerHTML=models.slice(0,state.chatModelLimit||60).map(m=>{const favorite=favorites.has(m.favorite_id),selected=sameModelRoute(m,draft),source=showPaid?modelSource(m):'';return `<div class="chat-model-result"><button type="button" class="chat-model-row" data-chat-model="${esc(m.id)}" data-model-key="${esc(m.credential||'')}" aria-pressed="${selected}"><span title="${esc(m.id)}"><strong>${esc(m.name||m.id)}</strong>${source?`<small>${esc(source)}</small>`:''}</span><span aria-hidden="true">${selected?'✓':''}</span></button><button type="button" class="chat-model-star" data-favorite="${esc(m.favorite_id)}" aria-label="${favorite?'Unfavorite':'Favorite'} ${esc(m.name||m.id)}" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}).join('')||`<p class="small-note chat-model-empty">${q?'No matching models. Try another name.':'Search all models and star the ones you use. Favorites are shared with AI settings and your other chats.'}</p>`;
   $('#chat-model-more').hidden=models.length<=(state.chatModelLimit||60);
   const chosen=state.chatModelOptions.models.find(m=>sameModelRoute(m,draft));
@@ -4771,7 +4776,7 @@ document.addEventListener('click',event=>attempt(async()=>{
 document.addEventListener('input',event=>{if(event.target.id==='chat-model-search'){state.chatModelLimit=60;paintChatModels();}});
 document.addEventListener('change',event=>{
   if(event.target.id==='profile-picture-input')attempt(()=>saveProfilePicture(event.target.files[0]));
-  if(event.target.id==='chat-model-app')attempt(async()=>{Object.assign(state.chatModelDraft,{kind:event.target.value,model:'',effort:'',credential:''});delete state.chatModelDraft.native_profile;$('#chat-model-options').innerHTML='<p>Loading models…</p>';await loadChatModelOptions();});
+  if(event.target.id==='chat-model-app')attempt(async()=>{state.chatModelView=null;Object.assign(state.chatModelDraft,{kind:event.target.value,model:'',effort:'',credential:''});delete state.chatModelDraft.native_profile;$('#chat-model-options').innerHTML='<p>Loading models…</p>';await loadChatModelOptions();});
 });
 document.addEventListener('submit',event=>{if(event.target.id==='account-form'){event.preventDefault();attempt(async()=>{const p=await api('/api/profile',{display_name:new FormData(event.target).get('display_name'),working_preferences:new FormData(event.target).get('working_preferences')});state.data.profile=p;applyProfile(p);$('#detail').close();});}});
 // Dismiss floating surfaces only after a complete outside click, never a drag.
