@@ -332,7 +332,11 @@ def _opener(root):
     for name in ('Open AURA.cmd', 'Open AURA.command', 'Open AURA.sh'):
         if (root / name).is_file():
             return [str(root / name)] if name.endswith('.cmd') else ['/bin/sh', str(root / name)]
-    return [str(Path(sys.executable).resolve()), '-X', 'utf8', '-E', '-s', '-B', str(root / 'scripts/open_aura.py')]
+    # A copy run from source (a Git clone of main): the same Python, windowless on Windows like the bundled one.
+    python = Path(sys.executable).resolve()
+    if sys.platform == 'win32' and python.with_name('pythonw.exe').is_file():
+        python = python.with_name('pythonw.exe')
+    return [str(python), '-X', 'utf8', '-E', '-s', '-B', str(root / 'scripts/open_aura.py')]
 
 
 def configure_shortcut(enabled, product):
