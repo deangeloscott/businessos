@@ -53,6 +53,17 @@ def workspace_usage_limits(params):
     return codex_limits(params)
 
 
+def reasoning_summary():
+    """Codex sends a summary of its reasoning only when asked, and the chat's activity shows it as Thinking. Ask for the
+    detailed one, unless the person chose a summary setting in Codex's own config, which then applies."""
+    import os,tomllib
+    from pathlib import Path
+    try:
+        config=tomllib.loads((Path(os.environ.get('CODEX_HOME') or Path.home()/'.codex')/'config.toml').read_text(encoding='utf-8'))
+    except (OSError,ValueError):config={}
+    return {} if 'model_reasoning_summary' in config else {'summary':'detailed'}
+
+
 def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,child_model=''):
     from workspace_codex import base_command, confirm_billing
     from workspace_delegation import Tracker
@@ -88,7 +99,7 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
                 send({'id':'aura-interrupt','method':'turn/interrupt','params':{'threadId':thread,'turnId':turn_id}})
             def steer(text,attachments=None):
                 current()
-                if turn_finished:execution.control(send,{'method':'turn/start','params':{'threadId':thread,'input':[{'type':'text','text':text},*(attachments or [])]}})
+                if turn_finished:execution.control(send,{'method':'turn/start','params':{'threadId':thread,'input':[{'type':'text','text':text},*(attachments or [])],**reasoning_summary()}})
                 else:execution.control(send,{'method':'turn/steer','params':{'threadId':thread,'expectedTurnId':turn_id,'input':[{'type':'text','text':text},*(attachments or [])]}})
             execution.interrupt=interrupt;execution.steer=steer
             update(native_controls={'steer':True,'interrupt':True})
@@ -126,7 +137,7 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
                 instructions=text.strip()[len('/review'):].strip()
                 target={'type':'custom','instructions':instructions} if instructions else {'type':'uncommittedChanges'}
                 send({'id':ident,'method':'review/start','params':{'threadId':thread,'delivery':'inline','target':target}});return
-            turn={'threadId':thread,'input':[{'type':'text','text':text},*(images or [])],**({'model':model} if model else {})}
+            turn={'threadId':thread,'input':[{'type':'text','text':text},*(images or [])],**({'model':model} if model else {}),**reasoning_summary()}
             if effort:turn['effort']=effort
             send({'id':ident,'method':'turn/start','params':turn})
         send({'id':'aura-init','method':'initialize','params':{'clientInfo':{'name':'aura_workspace','version':'1.0'},'capabilities':{'experimentalApi':True},**execution.native_options.get('initialize',{})}})

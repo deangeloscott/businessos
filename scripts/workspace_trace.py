@@ -146,9 +146,9 @@ class Recorder:
             owner=str(v.get('subagent_id') or v.get('agent_id') or '') if typ.startswith('subagent.') else ''
             ident=str(v.get('tool_call_id') or v.get('call_id') or v.get('id') or '')
             ident=ident or str(v.get('tool_id') or '')
-            # thinking.delta is Hermes's status line and wait notices, not reasoning (Hermes says so); reasoning comes as
-            # reasoning.delta/available, sent when Hermes's display.show_reasoning is on.
-            if typ in {'reasoning.delta','reasoning.available','subagent.thinking'}:self.put('thinking','Thinking',v.get('text') or v.get('delta',''),owner=owner,ident='thinking',delta=typ!='reasoning.available')
+            # Only reasoning.delta is Hermes's reasoning (sent when its display.show_reasoning is on). thinking.delta is its
+            # status line and wait notices, and reasoning.available a preview of the model's reply text (Hermes says both).
+            if typ in {'reasoning.delta','subagent.thinking'}:self.put('thinking','Thinking',v.get('text') or v.get('delta',''),owner=owner,ident='thinking',delta=True)
             elif typ in {'tool.start','tool.complete','subagent.tool'}:
                 self.put('tool',v.get('name') or v.get('tool_name') or 'Tool',v.get('result_text') or text(v.get('result')) or v.get('summary') or v.get('tool_preview') or '',owner=owner,ident=ident,status=typ.rsplit('.',1)[-1],inputs=json.dumps(v['args'],ensure_ascii=False) if v.get('args') else '')
                 if isinstance(v.get('todos'),list):self.put('plan','Plan',plan_text(v['todos']),owner=owner,ident='plan')

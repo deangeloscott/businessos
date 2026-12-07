@@ -11,7 +11,7 @@ Two kinds of result:
   plumbing   connect, reply, stop, continue, recover after AURA is killed mid-reply: AURA's part. These should pass with any model.
   model      the fact was saved, and another app found it: depends on the model; read what it did when one fails.
 """
-import argparse,json,os,subprocess,sys,tempfile,threading,time
+import argparse,json,os,re,subprocess,sys,tempfile,threading,time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import Request,urlopen
@@ -22,12 +22,42 @@ RECALL='What is our delivery minimum? Answer from what AURA has saved, with the 
 LONG='Write a detailed 2,000-word guide to running office catering orders.'
 
 
+TEST_FOLDERS=[]  # the check's throwaway folders: Codex chats started in them are archived when the check ends
+
+
+def test_mode(kind):
+    """AURA's test mode, so the check's chats stay out of the person's own app history (Claude Code's projects, Pi's
+    and OMP's sessions; Antigravity's are deleted when the check ends). Codex runs normally, because its unsaved test
+    chats can't be continued or restarted, and its chats are archived afterwards (archive_codex_tests). Hermes has
+    no such option, so its check chat stays in its history."""
+    return {} if kind in {'hermes','codex'} else {'AURA_TRANSIENT_NATIVE_TEST':'1'}
+
+
+def archive_codex_tests():
+    """Archive the Codex chats this check started (those whose folder is one of its throwaway folders), with Codex's own
+    archive, so they leave the person's Codex recents. Archived chats stay recoverable in Codex."""
+    import sqlite3,workspace_codex,workspace_ui
+    store=Path(os.environ.get('CODEX_HOME') or Path.home()/'.codex')/'state_5.sqlite'
+    choice=next((a for a in workspace_ui.installed_agents() if a['id']=='codex' and a.get('argv')),None)
+    if not choice or not store.is_file() or not TEST_FOLDERS:return 0
+    with sqlite3.connect(f'file:{store.as_posix()}?mode=ro',uri=True) as db:rows=db.execute('select id,cwd from threads where archived=0').fetchall()
+    folders=[str(Path(f).resolve()).lower() for f in TEST_FOLDERS];done=0
+    for ident,cwd in rows:
+        place=re.sub(r'^[\\/]{2}\?[\\/]','',str(cwd or '')).lower()  # Codex may record a folder with the \\?\ long-path prefix
+        if place and any(place.startswith(f) for f in folders):
+            try:workspace_codex.rpc(choice['argv'],[('thread/archive',{'threadId':ident})],str(Path.home()),dict(os.environ));done+=1
+            except Exception:pass
+    return done
+
+
 def restart_check(kind,use,timeout,note):
     """A separate AURA killed in the middle of a reply, as a crash or a closed laptop would, then started again: the
     chat should say it was interrupted and continue. Its own throwaway workspace, so nothing shares state."""
     import re,signal,socket
     with tempfile.TemporaryDirectory(prefix='aura-real-restart-') as t:
+        TEST_FOLDERS.append(t)
         base=Path(t);env={**os.environ,'BUSINESSOS_WORKSPACE':str(base/'workspace'),'BUSINESSOS_WORKSPACE_CONFIG':str(base/'pointer.json'),'AURA_STATE_DIR':str(base/'state'),'PYTHONUTF8':'1'}
+        env.update(test_mode(kind))
         subprocess.run([sys.executable,str(ROOT/'scripts/setup.py'),'--organization','Restart check','--json'],env=env,capture_output=True,check=True,timeout=300)
         bid='restart-check';group={'creationflags':subprocess.CREATE_NEW_PROCESS_GROUP} if os.name=='nt' else {'start_new_session':True}
         def start():
@@ -79,7 +109,7 @@ def main():
     ap.add_argument('--timeout',type=int,default=900,help='seconds to wait for one reply (local models can be slow)')
     a=ap.parse_args();models=dict(m.split('=',1) for m in a.model)
     with tempfile.TemporaryDirectory(prefix='aura-real-apps-') as t:
-        base=Path(t)
+        base=Path(t);TEST_FOLDERS.append(t)
         os.environ.update(BUSINESSOS_WORKSPACE=str(base/'workspace'),BUSINESSOS_WORKSPACE_CONFIG=str(base/'pointer.json'),AURA_STATE_DIR=str(base/'state'))
         from setup import setup
         import workspace_ui
@@ -106,6 +136,7 @@ def main():
         try:
             for kind in chosen:
                 if kind not in installed:note(kind,'installed',False,'not installed or has no command on this computer');continue
+                os.environ.pop('AURA_TRANSIENT_NATIVE_TEST',None);os.environ.update(test_mode(kind))
                 started=time.monotonic()
                 try:
                     try:connection=call('/api/connect',{'kind':kind,'model':models.get(kind,''),'effort':a.effort,'workspace_write':True})
@@ -144,6 +175,9 @@ def main():
         finally:
             for running in app.running_jobs():app.stop_chat(bid,running['id'])
             app.native_sessions.close();server.shutdown();server.server_close()
+            app.delete_test_chats()  # Antigravity keeps every chat, so its test chats are deleted with its own command
+            archived=archive_codex_tests()
+            if archived:print(f'Archived {archived} Codex test chat(s), so they stay out of your Codex recents.',flush=True)
         failed=[r for r in rows if r[2]=='FAIL']
         print(f"\n{len(rows)-len(failed)} passed, {len(failed)} failed"+(f" ({sum(r[1].startswith('plumbing') for r in failed)} plumbing)" if failed else ''))
         size=(ROOT/'CONTEXT.md').stat().st_size;print(f'CONTEXT.md is {size:,} bytes; every AI reads it, so keep it lean.')

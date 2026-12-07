@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- **See what Claude was thinking.** Claude Code chats in AURA now ask for a summary of Claude's thinking, as Claude's own app shows it, so **Thinking** steps in a chat's activity open like the others. Older Claude Code versions without this option are left as they were. Hermes chats no longer show Hermes's status line ("reflecting… waiting on…") as thinking; they show its reasoning when Hermes is set to send it.
+- **See what Claude was thinking.** Claude Code chats in AURA now ask for a summary of Claude's thinking, as Claude's own app shows it, so **Thinking** steps in a chat's activity open like the others. Older Claude Code versions without this option are left as they were. Codex chats ask for Codex's reasoning summaries too (unless you chose a summary setting in Codex). Hermes chats show Hermes's reasoning when Hermes is set to send it (display.show_reasoning), instead of its status line or a preview of its reply.
 - **No more scrolling into empty space below a chat.** In long conversations the page could scroll far past the chat into a blank area; only the conversation scrolls now.
 - **See what each AI app is actually set to.** Each card in **AI apps** shows the app's real permission setting (for example "Full access (app setting)"), read from Claude Code's and Codex's settings and OMP's and Hermes's own config; Pi says it acts without asking. **Auto review** is now offered for Claude Code: it approves safe actions itself and asks about risky ones.
 - **The chat shows where things changed.** Changing a chat's model or permissions adds one quiet line in the conversation at that point, so later you can see why it behaved differently.
