@@ -162,7 +162,7 @@ def _persist(bid,bundle,created_paths):
         links += item.get('evidence_links',[]);status=item.get('status') or 'candidate'
         if status in {'supported','active'} and not links:raise ValueError(f'insight {n} status={status} requires supporting observations/evidence')
         iid=item.get('id') or _id('ins',f'{bid}:{seed}:{item.get("statement")}');ext=dict(item.get('extensions',{}));ext.update({k:v for k,v in _method_extensions(workflow_id,method_type,method_ref).items() if k not in ext})
-        ins=_base('Insight',iid,bid,ts);ins.update({'domain':item.get('domain') or domain,'insight_type':item.get('insight_type') or 'research_insight','statement':item.get('statement'),'subject_refs':item.get('subject_refs',[]),'evidence_links':links,'scope':item.get('scope',{}),'status':status,'reviewed_at':item.get('reviewed_at'),'extensions':ext});_validate('Insight',ins);ins_objs.append(ins)
+        ins=_base('Insight',iid,bid,ts);ins.update({'domain':item.get('domain') or domain,'insight_type':item.get('insight_type') or 'research_insight',**({'title':str(item['title']).strip()} if isinstance(item.get('title'),str) and item['title'].strip() else {}),'statement':item.get('statement'),'subject_refs':item.get('subject_refs',[]),'evidence_links':links,'scope':item.get('scope',{}),'status':status,'reviewed_at':item.get('reviewed_at'),'extensions':ext});_validate('Insight',ins);ins_objs.append(ins)
     ins_ids=[i['id'] for i in ins_objs]
 
     cmp_objs=[]
@@ -213,10 +213,10 @@ def main():
   "domain": "competitor-intelligence",
   "sources": [{"source_type":"review_platform","source_reference":"https://...","subject_refs":["cmp_..."],"acquisition_method":"direct_page_read","captured_text":"Exact review text...","rating":1}],
   "observations": [{"statement":"Reviewer reported surprise charges.","subject_refs":["cmp_..."],"source_indexes":[0],"observation_type":"customer_complaint"}],
-  "insights": [{"statement":"Unexpected charges are a recurring concern in the sampled evidence.","subject_refs":["cmp_..."],"observation_indexes":[0],"status":"supported"}]
+  "insights": [{"title":"Surprise charges keep coming up","statement":"Unexpected charges are a recurring concern in the sampled evidence.","subject_refs":["cmp_..."],"observation_indexes":[0],"status":"supported"}]
 }
 
-`workflow_id` is optional and should be supplied only when an AURA Workflow materially framed the research. `domain` is optional semantic classification for durable Insights, not an owner, router, or permission boundary. External Skills, model-created methods, and ad-hoc research may instead use method_type/method_ref or omit method provenance when it is not materially useful.
+An insight's `title` is an optional one-line headline people and AIs can scan; the `statement` keeps the full finding. `workflow_id` is optional and should be supplied only when an AURA Workflow materially framed the research. `domain` is optional semantic classification for durable Insights, not an owner, router, or permission boundary. External Skills, model-created methods, and ad-hoc research may instead use method_type/method_ref or omit method provenance when it is not materially useful.
 
 Observation `extraction_confidence` may be a 0..1 number. Qualitative `low`/`medium`/`high` labels are preserved without inventing numeric precision: the canonical numeric field remains null and the label is retained in AURA extensions.
 

@@ -49,7 +49,7 @@ def _relevant_areas(chosen):
 
 def _knowledge(objects, at, relevant=None):
     labels = dict.fromkeys(('supported', 'unverified', 'challenged', 'needs_review', 'out_of_date'), 0)
-    areas = dict.fromkeys((key for key, _ in AREAS), 0)
+    areas = dict.fromkeys((key for key, _ in AREAS), 0);outside = dict.fromkeys(areas, 0);held = {}
     dated = fresh = total = 0
     for o in objects:
         if o.get('object_type') != 'Insight' or o.get('status') in {'superseded', 'archived'}:continue
@@ -57,11 +57,16 @@ def _knowledge(objects, at, relevant=None):
         review = _time((((o.get('extensions') or {}).get('businessos')) or {}).get('review_after'))
         labels[finding_label(o.get('status'), bool(review and review <= at))] += 1
         if o.get('domain') in areas:areas[o['domain']] += 1
+        refs = (((o.get('extensions') or {}).get('businessos')) or {}).get('collection_refs') or []
+        for ref in refs:held[ref] = held.get(ref, 0) + 1
+        # Findings kept in a collection are shown with it; areas show the rest, so each finding has one obvious home.
+        if not refs and o.get('domain') in outside:outside[o['domain']] += 1
         reviewed = _time(o.get('reviewed_at'))
         if reviewed:
             dated += 1
             if timedelta(0) <= at - reviewed <= timedelta(days=FRESH_DAYS):fresh += 1
-    return {'findings': total, 'by_status': labels, 'by_area': [{'id': key, 'name': name, 'findings': areas[key], 'relevant': relevant is None or key in relevant} for key, name in AREAS],
+    return {'findings': total, 'by_status': labels, 'held': held,
+            'by_area': [{'id': key, 'name': name, 'findings': areas[key], 'outside': outside[key], 'relevant': relevant is None or key in relevant} for key, name in AREAS],
             # How current the findings are, only among those that record when they were last reviewed.
             'reviewed': {'with_date': dated, 'within_days': FRESH_DAYS, 'recent': fresh}}
 
@@ -100,7 +105,7 @@ def _watches(bid, at, days, limit, change_limit, *, documents=None, index=None):
         if row.get('unavailable'):continue
         d = documents[row['id']]
         checks = [c for c in d['checks'] if isinstance(c.get('at'), str)]
-        last = checks[-1] if checks else None
+        last = collections.latest(checks) if checks else None
         watches.append({'id': d['id'], 'name': d['name'], 'kind': 'reports' if d['mode'] == 'series' else 'results', 'current': row['current_count'],
                         'task_linked': d['id'] in linked, 'coverage': (last.get('coverage') or {}).get('status','unknown') if last else None,
                         'last_checked': last['at'] if last else None, 'last_changes': int(last.get('change_count') or 0) if last else 0,
@@ -113,7 +118,8 @@ def _watches(bid, at, days, limit, change_limit, *, documents=None, index=None):
             if position == 0 and len(d['checks']) < 50:continue
             for change in check.get('changes') or []:
                 changes.append({'kind': change.get('kind', 'changed'), 'title': change.get('title', ''), 'reason': str(change.get('reason', ''))[:300],
-                                'at': check['at'], 'collection_id': d['id'], 'collection': d['name'], 'item_id': change.get('id')})
+                                'at': check['at'], 'collection_id': d['id'], 'collection': d['name'], 'item_id': change.get('id'),
+                                **({'finding': change['finding']} if change.get('finding') else {})})
     watches.sort(key=lambda w: w['last_checked'] or '', reverse=True)
     changes.sort(key=lambda c: c['at'], reverse=True)
     return watches[:limit], len(watches), changes[:change_limit], len(changes)
@@ -256,6 +262,14 @@ def summary(bid, at=None, days=7, *, index=None, watches_snapshot=None, document
     focus = [{'id': a['id'], 'name': a['name']} for a in chosen]
     relevant = _relevant_areas(chosen)
     knowledge = _knowledge(objects, at, relevant)
+    held = knowledge.pop('held')
+    try:named = {r['id']: r for r in collections.inventory(bid, index=index)['items'] if not r.get('unavailable')} if held else {}
+    except (OSError, ValueError):named = {}
+    try:projects = {p['id']: p['name'] for p in collections.projects.list_projects(bid)} if held else {}
+    except (OSError, ValueError):projects = {}
+    knowledge['by_collection'] = sorted(({'id': ref, 'name': named[ref]['name'], 'findings': n,
+                                          'project': next((projects[p] for p in named[ref].get('project_refs') or [] if p in projects), '')}
+                                         for ref, n in held.items() if ref in named), key=lambda r: (-r['findings'], r['name'].casefold()))
     attention, attention_total = _attention(objects, 5)
     goals, goals_total = _goals(objects, 6)
     watches, watches_total, changes, changes_total = watches_snapshot or _watches(bid, at, days, 8, 8)
@@ -302,8 +316,9 @@ def text(s):
     if k['findings']:
         parts = [f"{by[key]} {label}" for key, label in (('supported', 'supported'), ('unverified', 'unverified'), ('challenged', 'challenged'), ('needs_review', 'due for review'), ('out_of_date', 'out of date')) if by[key]]
         lines.append(f"What we know: {k['findings']} finding{'' if k['findings'] == 1 else 's'} ({', '.join(parts)}).")
-        known = [f"{a['name']} {a['findings']}" for a in k['by_area'] if a['findings']]
-        if known:lines.append('By area: ' + ', '.join(known) + '.')
+        if k.get('by_collection'):lines.append('By collection: ' + ', '.join(f"{c['name']} {c['findings']}" for c in k['by_collection'][:10]) + '.')
+        known = [f"{a['name']} {a['outside']}" for a in k['by_area'] if a['outside']]
+        if known:lines.append(('Other findings by area: ' if k.get('by_collection') else 'By area: ') + ', '.join(known) + '.')
     if s['changes']:
         lines.append(f"Changed in the last {s['changes_days']} days:")
         lines += [f"- {c['title']} ({c['kind']}{', ' + c['collection'] if c.get('collection') else ''}): {c['reason']}" for c in s['changes']]
@@ -337,6 +352,97 @@ def text(s):
     if s['agents']:lines.append('Agents: ' + ', '.join(a['name'] for a in s['agents']))
     lines.append('Counts are of saved records only. Open a record or collection for its evidence.')
     return '\n'.join(lines)
+
+
+def holdings(bid, *, limit=10, index=None):
+    """What this workspace already holds, in a few lines for an AI starting a chat or a scheduled run: what it is for,
+    kinds and counts, its projects and collections by name with what each holds, and the other workspaces it may read.
+    It says what exists, not what to do; the AI decides what is relevant and looks things up for their content.
+    Bounded on purpose, so a large workspace adds a few hundred tokens, not a page."""
+    from workspace_lifecycle import archived as is_archived
+    index = index if index is not None else object_index(bid)
+    objects = [o for o, _ in index.values() if not is_archived(o)]
+    business = next((o for o in objects if o.get('object_type') == 'Business'), None)
+    if not business:return ''
+    findings = [o for o in objects if o.get('object_type') == 'Insight' and o.get('status') not in {'superseded', 'archived'}]
+    kinds = [('finding', len(findings)),
+             ('decision', sum(o.get('object_type') == 'DecisionRecord' and o.get('status') == 'current' for o in objects)),
+             ('fact', sum(o.get('object_type') == 'BusinessClaim' and o.get('status') in {'approved', 'prohibited'} for o in objects)),
+             ('product or service', sum(o.get('object_type') == 'ProductService' and o.get('status') not in {'retired', 'archived', 'inactive', 'discontinued'} for o in objects)),
+             ('goal', sum(o.get('object_type') == 'Objective' and o.get('status') not in {'completed', 'abandoned', 'archived', 'deleted'} for o in objects)),
+             ('saved file', sum(o.get('object_type') == 'Asset' and not (((o.get('extensions') or {}).get('businessos')) or {}).get('collection') for o in objects)),
+             ('saved source', sum(o.get('object_type') == 'SourceRecord' and o.get('origin') != 'initialization input' for o in objects)),
+             ('own method', sum(o.get('object_type') == 'ProcessExtension' for o in objects))]
+    plural = lambda n, word: f"{n} {word if n == 1 else {'product or service': 'products or services'}.get(word, word + 's')}"
+    about = ' '.join(str(business.get('description') or '').split())
+    lines = [f"{business.get('name') or bid}" + (': ' + (about if len(about) <= 240 else about[:240].rstrip() + '…') if about else '')]
+    counted = [plural(n, word) for word, n in kinds if n]
+    lines.append('- Saved: ' + (', '.join(counted) if counted else 'nothing yet beyond its description') + '.')
+    held = {}
+    for o in findings:
+        for ref in ((o.get('extensions') or {}).get('businessos') or {}).get('collection_refs') or []:held[ref] = held.get(ref, 0) + 1
+    documents = {}
+    try:rows = [r for r in collections.inventory(bid, documents=documents, index=index)['items'] if not r.get('unavailable')]
+    except (OSError, ValueError):rows = []
+    try:named = {p['id']: p['name'] for p in collections.projects.list_projects(bid)}
+    except (OSError, ValueError):named = {}
+    def describe(row, project=''):
+        name = row['name']
+        if project and name.casefold().startswith(project.casefold() + ' · '):name = name[len(project) + 3:]
+        parts = [plural(row['current_count'], 'result') if row['current_count'] else '', plural(held.get(row['id'], 0), 'finding') if held.get(row['id']) else '']
+        sections = [x['name'] for x in ((documents.get(row['id']) or {}).get('outline') or {}).get('sections') or []]
+        if sections:parts.append('sections: ' + ', '.join(sections[:6]) + (' …' if len(sections) > 6 else ''))
+        return name + (' (' + '; '.join(p for p in parts if p) + ')' if any(parts) else ' (empty)')
+    groups = {}
+    for row in rows:
+        project = next((named[p] for p in row.get('project_refs') or [] if p in named), '')
+        groups.setdefault(project, []).append(row)
+    shown = 0
+    for project, members in sorted(groups.items(), key=lambda g: (g[0] == '', g[0].casefold())):
+        members.sort(key=lambda r: (-(r['current_count'] + held.get(r['id'], 0)), r['name'].casefold()))
+        filled = [r for r in members if r['current_count'] or held.get(r['id'])];empty = [r for r in members if r not in filled]
+        room = max(0, limit - shown);listed = filled[:room];shown += len(listed)
+        text = ', '.join(describe(r, project) for r in listed)
+        if empty:text += ('; ' if text else '') + 'not filled yet: ' + ', '.join(describe(r, project).removesuffix(' (empty)') for r in empty[:6]) + (f' and {len(empty) - 6} more' if len(empty) > 6 else '')
+        if len(filled) > len(listed):text += f'; and {len(filled) - len(listed)} more collections'
+        lines.append(f'- {project} project: {text}' if project else f'- Collections: {text}')
+    try:
+        import workspace_reading
+        readable = workspace_reading.readable_workspaces()
+    except (OSError, ValueError, ImportError):readable = []
+    if readable:
+        # What each covers, so a question on its topic is recognised as one it can help with.
+        lines.append('- Other workspaces you may read (read only; say where it came from):')
+        for workspace in readable[:5]:lines.append('  - ' + _covers(workspace))
+    return '\n'.join(lines)
+
+
+def _covers(workspace):
+    """A readable workspace in one line: its name, what it is for, and its main collections."""
+    name = workspace['name']
+    try:
+        from _common import business_directory
+        with workspace_scope(workspace['path']):
+            parts = []
+            for business in business_directory()[:2]:
+                record = next((o for o, _ in object_index(business['id']).values() if o.get('object_type') == 'Business'), {})
+                about = ' '.join(str(record.get('description') or '').split())
+                topics = sorted((r for r in collections.inventory(business['id'])['items'] if not r.get('unavailable')), key=lambda r: -r['current_count'])
+                names = [r['name'].split(' · ', 1)[-1] for r in topics[:6]]
+                parts.append((about[:160] + ('…' if len(about) > 160 else '') if about else '') + (' Topics: ' + ', '.join(names) + ('…' if len(topics) > 6 else '') if names else ''))
+        return name + (': ' + ' '.join(p for p in parts if p).strip() if any(parts) else '')
+    except (OSError, ValueError, KeyError):return name
+
+
+def note(bid):
+    """The lines a chat's first message or a scheduled run gets: what this workspace already holds, and the one lookup
+    that searches all of it. It shows what exists so the AI can judge relevance itself (a question about a topic looks
+    like general knowledge otherwise); it asks for no step and limits nothing."""
+    from _common import PRODUCT_ROOT
+    held = holdings(bid)
+    return (("What this workspace already holds (saved records: a starting point, not a limit; go further whenever the request needs it):\n" + held + "\n" if held else '') +
+            "Look up anything saved (findings, decisions, facts, collections and their results, files, its own methods, AURA's playbooks and workflows, "
+            f"readable workspaces and past chats) in one step: {PRODUCT_ROOT / 'scripts/workspace_context.py'} search --business-id {bid} --workspace \"{workspace_root()}\" --search <words>.\n")
 
 
 def main():

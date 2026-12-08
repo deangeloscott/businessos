@@ -19,7 +19,7 @@ START, END = '<!-- AURA workspace attachment -->', '<!-- /AURA workspace attachm
 def attachment_block(product, workspace):
     """The one managed pointer: go straight to the shared guidance."""
     product = Path(product)
-    return (START + f'\nFor organizational work, read `{product / "CONTEXT.md"}` once. AURA product folder: `{product}`.\n'
+    return (START + f'\nFor organizational work, read `{product / "CONTEXT.md"}` once, unless AURA already gave you its text in this chat. AURA product folder: `{product}`.\n'
             f'Organization workspace: `{workspace}`. Use AURA helpers with BUSINESSOS_WORKSPACE set to this folder. '
             'Resolve the intended business; do not guess across businesses.\n'
             'The user owns this workspace. Customize its optional visual interface in an organization-owned copy, '

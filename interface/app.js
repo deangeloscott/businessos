@@ -164,7 +164,7 @@ function goalAim(latest,target,unit,direction,show=v=>Number(v).toLocaleString()
 function goalInfo(goal){return goal?.extensions?.businessos?.goal||{};}
 function workspaceGoalRecords(includeInactive=false){return rows('Objective').filter(r=>goalInfo(r.data).scope!=='chat'&&!goalInfo(r.data).deleted_at&&(includeInactive||(r.data.status||'active')==='active'));}
 function recordTitle(r){if(r.type!=='MetricObservation')return r.title;const m=(state.data?.records||[]).find(x=>x.ref===r.data.metric_ref);return (m?.title||'Measurement')+(r.data.value!=null?': '+Number(r.data.value).toLocaleString()+(m?.data?.unit&&!['count','rank'].includes(m.data.unit)?' '+m.data.unit:''):'');}
-function recordRow(r,note='') { return `<button class="row" data-record="${esc(r.ref)}"><span class="row-icon">${r.type==='Asset'?'▧':r.type==='Objective'?'↗':'◈'}</span><span class="row-text"><span class="row-title">${esc(recordTitle(r))}</span><span class="row-meta">${note?esc(note):esc(({MetricDefinition:'Measure',Business:'Business details',BusinessClaim:'Fact',ProductService:'Product or service',DecisionRecord:'Decision',Learning:'Lesson',Asset:'Saved file',Objective:goalInfo(r.data).scope==='chat'?'Chat goal':'Business goal',SourceRecord:'Saved source',PreferenceProfile:'Preferences',Observation:'Finding',ProofRecord:'Evidence',MetricObservation:'Measurement'})[r.type]||human(r.type))+(r.data.status&&r.data.status!=='active'?' · '+esc(human(r.data.status)):'')+(r.data.updated_at?' · '+stamp(r.data.updated_at):'')}</span></span><span class="arrow">↗</span></button>`; }
+function recordRow(r,note='') { return `<button class="row" data-record="${esc(r.ref)}"><span class="row-icon">${r.type==='Asset'?'▧':r.type==='Objective'?'↗':'◈'}</span><span class="row-text"><span class="row-title">${esc(recordTitle(r))}</span><span class="row-meta">${note?esc(note):esc(({MetricDefinition:'Measure',Business:'Business details',BusinessClaim:'Fact',ProductService:'Product or service',DecisionRecord:'Decision',Learning:'Lesson',Asset:'Saved file',Objective:goalInfo(r.data).scope==='chat'?'Chat goal':'Business goal',SourceRecord:'Saved source',PreferenceProfile:'Preferences',Insight:'Finding',Observation:'Evidence note',ProofRecord:'Evidence',MetricObservation:'Measurement'})[r.type]||human(r.type))+(r.data.status&&r.data.status!=='active'?' · '+esc(human(r.data.status)):'')+(r.data.updated_at?' · '+stamp(r.data.updated_at):'')}</span></span><span class="arrow">↗</span></button>`; }
 function heading(title, subtitle='') { return `<div class="section-head"><div><h2>${title}</h2>${subtitle?`<p>${subtitle}</p>`:''}</div></div>`; }
 
 async function refresh(light=false,preserveDetails=light) {
@@ -1363,7 +1363,7 @@ async function render() {
   if(!current())return;
   if(state.view==='home') { $('#section-dialog').close();$('#view').innerHTML='';window.auraHQ?.sync();return; }
   $('#detail').close();
-  $('#section-description').textContent=({business:'What AURA knows about your business, and what it doesn’t know yet.',files:'What your AI saved and the files you linked, grouped by project.',work:'Workflows, recipes, skills and tools your AI can reuse, plus the agents that do the work.',tools:'Work your connected AI apps repeat for you.',assistants:'Workflows, recipes, skills and tools your AI can reuse, plus the agents that do the work.'})[state.view]||'';
+  $('#section-description').textContent=({business:'What AURA knows here, and what it doesn’t know yet.',files:'What your AI saved and the files you linked, grouped by project.',work:'Workflows, recipes, skills and tools your AI can reuse, plus the agents that do the work.',tools:'Work your connected AI apps repeat for you.',assistants:'Workflows, recipes, skills and tools your AI can reuse, plus the agents that do the work.'})[state.view]||'';
   $('#page-refresh').disabled=state.view==='work'&&!!state.libraryRefreshing;$('#page-refresh').textContent=$('#page-refresh').disabled?'Refreshing…':'Refresh';
   $('#section-title').textContent=({business:'Knowledge',files:'Files',work:'Library',tools:'Schedules',assistants:'Library'})[state.view];
   if(!$('#section-dialog').open) $('#section-dialog').show();
@@ -2677,7 +2677,7 @@ async function backupSummary() {
   if(plan.excluded.length)$('#backup-link-summary').insertAdjacentHTML('beforeend',`<details><summary>${plan.excluded.length} private, cache, or application items excluded</summary><ul>${plan.excluded.slice(0,12).map(p=>`<li>${esc(p)}</li>`).join('')}</ul></details>`);
 }
 let sharing=null,sharingOpening=null;
-const shareType=type=>({Business:'Business details',SourceRecord:'Saved source',Asset:'Saved file',Objective:'Goal',Observation:'Finding',PreferenceProfile:'Preferences',MetricObservation:'Measurement',ProofRecord:'Evidence'})[type]||human(type);
+const shareType=type=>({Business:'Business details',SourceRecord:'Saved source',Asset:'Saved file',Objective:'Goal',Insight:'Finding',Observation:'Evidence note',PreferenceProfile:'Preferences',MetricObservation:'Measurement',ProofRecord:'Evidence'})[type]||human(type);
 const sharingScope=()=>JSON.stringify([state.data?.workspace,state.business]);
 async function shareApi(action,data={}) {
   const current=sharing,scope=current?.scope;
@@ -4351,6 +4351,8 @@ let searchDetailsTimer;
 const sharedSearchKey=(row,ref=row.object_ref)=>JSON.stringify([row.workspace_path,row.business_id,ref]);
 const searchScope=()=>JSON.stringify([state.data?.workspace,state.business]);
 const searchQuery=()=>$('#shell-search').value.trim().toLowerCase();
+// A word's simple variants meet ("benchmarks" finds "benchmark", "closing" finds "close"); matching stays literal otherwise.
+const wordStem=term=>term.length>4?term.replace(/(ing|ed|es|s)$/,''):term;
 const searchFindingState=status=>({candidate:'Unverified',supported:'Supported',contradicted:'Challenged',stale:'Needs review',superseded:'Replaced'})[status]||'';
 
 function queueSearchDetails(){
@@ -4358,7 +4360,7 @@ function queueSearchDetails(){
   if(!shellSearchData||!searchQuery()||!$('#search-dialog').open)return;
   searchDetailsTimer=setTimeout(()=>{
     void loadSearchDetails('knowledge');
-    if(shellSearchData?.searchContents)void loadSearchDetails('filesSearch');
+    if(shellSearchData?.searchContents||searchQuery().length>=3)void loadSearchDetails('filesSearch');
   },240);
 }
 
@@ -4380,7 +4382,7 @@ async function loadSearchDetails(part,more=false){
   }
   else{
     const terms=q.split(/\s+/);
-    params.set('refs',source.items.filter(i=>i.finding&&terms.every(t=>i.match.includes(t)))
+    params.set('refs',source.items.filter(i=>i.finding&&terms.every(t=>i.match.includes(wordStem(t))))
       .slice(0,100).map(i=>i.id).join(','));
   }
   const current=()=>source===shellSearchData&&source[part]===entry&&scope===searchScope()&&q===searchQuery();
@@ -4458,7 +4460,7 @@ function paintShellSearch(){
   const libraryHits=q?new Map(searchLibrary(source.library.filter(libraryGuidance),q).map((item,index)=>[item.key||item.id,index])):null;
   // Before typing, show your own recent things; the whole Library joins once you type, pick Library, or show favorites.
   const browsing=!q&&shellSearchFilter!=='library'&&!shellSearchFavorites;
-  const matches=items.filter(i=>(i.type==='library'?(q?libraryHits.has(i.id):!browsing):(i.hit||i.shared||terms.every(term=>i.match.includes(term))))&&(!shellSearchFavorites||i.favoriteKeys?.some(k=>favorites.includes(k))));
+  const matches=items.filter(i=>(i.type==='library'?(q?libraryHits.has(i.id):!browsing):(i.hit||i.shared||terms.every(term=>i.match.includes(wordStem(term)))))&&(!shellSearchFavorites||i.favoriteKeys?.some(k=>favorites.includes(k))));
   if(!q)matches.sort((a,b)=>b.at-a.at);
   const rank=i=>{const title=i.titleLower;return q&&title===q?0:q&&title.startsWith(q)?1:q&&terms.every(t=>title.includes(t))?2:i.shared||(i.hit&&!terms.every(t=>i.match.includes(t)))?4:3;};
   if(q)matches.sort((a,b)=>rank(a)-rank(b)||b.at-a.at||a.type.localeCompare(b.type)||(a.type==='library'?libraryHits.get(a.id)-libraryHits.get(b.id):0)||a.titleLower.localeCompare(b.titleLower));
@@ -4467,7 +4469,7 @@ function paintShellSearch(){
   $('#shell-search-filters').innerHTML=Object.entries(shellSearchTypes).map(([type,label])=>`<button type="button" data-search-filter="${type}" aria-pressed="${type===shellSearchFilter}">${label}<span>${type==='all'?matches.length:(browsing&&type==='library'?items:matches).filter(i=>i.type===type).length}</span></button>`).join('')+`<button type="button" data-search-favorites aria-label="Show favorites only" aria-pressed="${shellSearchFavorites}">★ Favorites</button>`;
   if(q.length>=2&&['all','files'].includes(shellSearchFilter)){
     $('#shell-search-filters').insertAdjacentHTML?.('beforeend',
-      !source.searchContents||contents?.error
+      contents?.error||!contents&&q.length<3
         ?'<button type="button" id="search-file-contents">Search file contents</button>'
         :contents?.next_offset!=null&&!contents.pending?'<button type="button" id="search-more-file-contents">Search more files</button>':'');
   }

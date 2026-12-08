@@ -29,6 +29,13 @@ def projects(app,bid):
     archived={p['name'] for p in workspace_projects.list_projects(bid,app.preferences.get('chat_projects',[]),archived=True) if p.get('status')=='archived'}
     saved=workspace_projects.list_projects(bid,app.preferences.get('chat_projects',[]));known={p['name'] for p in saved}
     for chat in items(app,bid):
+        if not chat.get('project') and not chat.get('project_id') and not chat.get('filed_by_creation'):
+            # A chat that created a project goes into it, once; moving it out later is the person's choice and stays.
+            created=next((p for p in saved if p.get('created_in_chat')==chat['id']),None)
+            if created:
+                chat.update(project_id=created['id'],project=created['name'],filed_by_creation=True)
+                try:workspace_projects.bind(bid,'chat',chat['id'],[created['id']],goal_id=chat.get('goal_id',''))
+                except (OSError,ValueError):pass  # the chat still shows in the project; its later outputs just aren't tagged with it
         if chat.get('project_id'):
             matched=next((p for p in saved if p['id']==chat['project_id']),None)
             if matched:chat['project']=matched['name']

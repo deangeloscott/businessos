@@ -10,6 +10,15 @@ REQUEST_CONTEXT = '\n\n<aura-request-context>\n'
 REQUEST_END = '\n</aura-request-context>'
 
 
+def shared_guidance(tagged=False):
+    """AURA's shared guidance with a heading that names it, so an AI that has it doesn't read CONTEXT.md again."""
+    from _common import PRODUCT_ROOT
+    path = PRODUCT_ROOT / 'CONTEXT.md'
+    heading = f"AURA's shared guidance ({path}) follows, so there is no need to read that file:"
+    text = path.read_text(encoding='utf-8').strip()
+    return f'{heading}\n<aura-context>\n{text}\n</aura-context>\n' if tagged else f'{heading}\n{text}'
+
+
 def native_request(prompt, user, separate=False):
     """Keep the actual request first in hosts that preview the first message."""
     suffix = '\nUser request:\n' + user.strip()
@@ -18,10 +27,10 @@ def native_request(prompt, user, separate=False):
     context = prompt[:-len(suffix)]
     shared = ''
     if separate:
-        # Editable preferences, evidence and project scope stay user context.
-        match = re.search(r"\nAURA's shared guidance[^\n]*\n<aura-context>\n(.*?)\n</aura-context>\n", context, re.S)
+        # Editable preferences, evidence and project scope stay user context. The heading goes with the guidance.
+        match = re.search(r"\n(AURA's shared guidance[^\n]*)\n<aura-context>\n(.*?)\n</aura-context>\n", context, re.S)
         if match:
-            shared = match[1]
+            shared = match[1] + '\n' + match[2]
             context = context[:match.start()] + '\n' + context[match.end():]
     return user.strip() + REQUEST_CONTEXT + context.strip() + REQUEST_END, shared
 

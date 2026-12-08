@@ -1654,3 +1654,19 @@ main.chat-stage #conversation{max-width:none;padding-inline:max(8px,calc((100% -
 .reply-steps{margin:2px 0 6px}.reply-steps .steps-toggle{font-size:var(--text-xs);color:var(--muted);padding:2px 0}.reply-steps .steps-toggle:hover{color:var(--ink)}.reply-steps #native-activity{margin:6px 0 14px}
 .step-preview{color:var(--muted)}
 #native-activity summary{min-width:0}#native-activity summary>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A collection's outline: an overview, then sections in reading order, each introducing its basics. */
+.collection-outline,.collection-documents{padding:16px 0 8px;border-bottom:1px solid var(--line)}
+.collection-outline .mini-heading,.collection-documents .mini-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:4px}
+.collection-outline .mini-heading h3,.collection-documents .mini-heading h3{font-size:var(--text-md);margin:0}
+.outline-section{border-top:1px solid var(--line);padding:2px 0}
+.outline-section>summary{cursor:pointer;display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:12px 0;list-style-position:outside}
+.outline-section>summary small{color:var(--muted);font-size:var(--text-xs);flex:none}
+.outline-intro{color:var(--muted);font-size:var(--text-sm);line-height:1.65;margin:0 0 6px}
+.finding-title{font-size:var(--text-lg);line-height:1.4;margin:4px 0 6px}
+.finding-place{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:6px 0}
+.finding-section{display:flex;align-items:center;gap:8px;font-size:var(--text-sm);color:var(--muted)}
+.finding-section select{padding:6px 10px;font-size:var(--text-sm)}
+.outline-editor>summary{cursor:pointer;color:var(--ink);font-size:var(--text-sm);padding:4px 0}
+.outline-edit{border:1px solid var(--line);border-radius:var(--radius-md);padding:12px 14px;margin:0 0 12px;display:grid;gap:10px}
+.outline-edit legend{font-size:var(--text-xs);color:var(--muted);padding:0 4px}
+.outline-edit label{display:grid;font-size:var(--text-sm);color:var(--muted)}

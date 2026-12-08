@@ -95,7 +95,7 @@ window.auraHQ=(()=>{
   }
   /* A section is a heading and its rows: no box around it. Needs you is the one tinted section. */
   const section=(title,body,extra='',cls='')=>`<section class="hq-section ${cls}"><div class="hq-section-head"><h2>${esc(title)}</h2>${extra}</div>${body}</section>`;
-  const open=c=>c.collection_id&&c.item_id?`data-hq-item="${esc(c.item_id)}" data-parent-collection="${esc(c.collection_id)}"`:c.collection_id?`data-collection="${esc(c.collection_id)}"`:`data-record="${esc(c.record)}"`;
+  const open=c=>c.finding?`data-finding="${esc(c.finding)}"`:c.collection_id&&c.item_id?`data-hq-item="${esc(c.item_id)}" data-parent-collection="${esc(c.collection_id)}"`:c.collection_id?`data-collection="${esc(c.collection_id)}"`:`data-record="${esc(c.record)}"`;
   const row=(attrs,title,note='',side='',lead='')=>`<button type="button" class="hq-row" ${attrs}>${lead}<span class="hq-row-text"><strong>${esc(title)}</strong>${note?`<small>${esc(note)}</small>`:''}</span>${side?`<small class="hq-when">${esc(side)}</small>`:''}</button>`;
 
   function dueDate(value){
@@ -161,10 +161,13 @@ window.auraHQ=(()=>{
   function knows(s){
     const k=s.knowledge,parts=STATUS.filter(([id])=>k.by_status[id]);
     // Only gaps that fit this business's focus are offered; the rest wait one click away, so nothing is pushed for its own sake.
-    const lit=k.by_area.filter(a=>a.findings),open=k.by_area.filter(a=>!a.findings&&a.id!=='core'),gaps=open.filter(a=>a.relevant!==false),other=open.filter(a=>a.relevant===false);
+    // Findings kept in a collection are shown with it, grouped by project; areas hold the rest, so each finding has one home.
+    const kept=k.by_collection||[],lit=k.by_area.filter(a=>(a.outside??a.findings)),open=k.by_area.filter(a=>!a.findings&&a.id!=='core'),gaps=open.filter(a=>a.relevant!==false),other=open.filter(a=>a.relevant===false);
     const bar=k.findings?`<div class="hq-bar" role="img" aria-label="${esc(parts.map(([id,label])=>k.by_status[id]+' '+label.toLowerCase()).join(', '))}">${parts.map(([id])=>`<i class="${id}" style="flex:${k.by_status[id]}"></i>`).join('')}</div>
       <div class="hq-counts">${parts.map(([id,label,cls])=>`<span><strong>${k.by_status[id]}</strong><span class="source-chip ${cls}">${esc(label)}</span></span>`).join('')}</div>`:'';
-    const found=lit.length?`${bar}<div class="hq-areas">${lit.map(a=>`<button type="button" class="hq-area lit" data-hq-area="${esc(a.id)}" title="Read these findings"><i aria-hidden="true"></i><span>${esc(a.name)}</span><small>${a.findings}</small></button>`).join('')}</div>`
+    const topics=[...new Set(kept.map(c=>c.project))].map(project=>`${project||kept.length&&lit.length?`<span class="hq-gaps-label">${esc(project||'Collections')}</span>`:''}<div class="hq-areas">${kept.filter(c=>c.project===project).map(c=>`<button type="button" class="hq-area lit" data-collection="${esc(c.id)}" title="Open this collection"><i aria-hidden="true"></i><span>${esc(project&&c.name.startsWith(project+' · ')?c.name.slice(project.length+3):c.name)}</span><small>${c.findings}</small></button>`).join('')}</div>`).join('');
+    const areas=lit.length?`${kept.length?'<span class="hq-gaps-label">Other findings</span>':''}<div class="hq-areas">${lit.map(a=>`<button type="button" class="hq-area lit" data-hq-area="${esc(a.id)}" title="Read these findings"><i aria-hidden="true"></i><span>${esc(a.name)}</span><small>${a.outside??a.findings}</small></button>`).join('')}</div>`:'';
+    const found=kept.length||lit.length?`${bar}${topics}${areas}`
       :'<p class="small-note">Nothing researched yet. What your AI finds, with its sources, collects here.</p>';
     const gap=a=>`<button type="button" class="hq-gap" data-prompt="${esc(AREA_START[a.id])}" title="Prepare a request about ${esc(a.name.toLowerCase())}">${esc(a.name)}</button>`;
     const more=other.length?`<details class="hq-more"><summary>${gaps.length?'Other areas':'Areas not looked into yet'}</summary><div class="hq-gaps">${other.map(gap).join('')}</div></details>`:'';
@@ -174,11 +177,11 @@ window.auraHQ=(()=>{
   function openArea(id){
     const area=data?.knowledge.by_area.find(a=>a.id===id);
     if(!area)return;
-    const findings=state.data.records.filter(r=>r.type==='Insight'&&r.data.domain===id&&!r.data.extensions?.businessos?.archive?.at&&!['superseded','archived'].includes(r.data.status));
+    const findings=state.data.records.filter(r=>r.type==='Insight'&&r.data.domain===id&&!r.data.extensions?.businessos?.archive?.at&&!['superseded','archived'].includes(r.data.status)&&!(r.data.extensions?.businessos?.collection_refs||[]).length);
     const status=f=>f.status==='contradicted'?'Challenged':Date.parse(f.extensions?.businessos?.review_after)<=Date.now()?'Needs review':({candidate:'Unverified',stale:'Out of date',supported:'Supported',active:'Supported'})[f.status]||'Unverified';
     const priority=f=>({'Challenged':0,'Needs review':1})[status(f)]??2;
     findings.sort((a,b)=>priority(a.data)-priority(b.data));
-    details(area.name,findings.map(r=>`<button class="row" data-hq-finding="${esc(r.ref)}" data-area="${esc(id)}"><span class="row-text"><strong>${esc(r.data.statement)}</strong><small class="row-meta">${esc(status(r.data))}</small></span></button>`).join('')+`<button class="secondary" data-prompt="${esc('Review our saved findings about '+area.name+' and recommend a next step.')}">Ask about ${esc(area.name)}</button>`);
+    details(area.name,findings.map(r=>`<button class="row" data-hq-finding="${esc(r.ref)}" data-area="${esc(id)}"><span class="row-text"><strong>${esc(r.data.title||r.data.statement)}</strong><small class="row-meta">${esc(status(r.data))}</small></span></button>`).join('')+`<button class="secondary" data-prompt="${esc('Review our saved findings about '+area.name+' and recommend a next step.')}">Ask about ${esc(area.name)}</button>`);
   }
   // A workspace whose only focus is research is about topics, not a business.
   const researchOnly=()=>{const areas=window.auraFocus?.cached()?.areas||[];return areas.length>0&&areas.every(a=>a.id==='research');};

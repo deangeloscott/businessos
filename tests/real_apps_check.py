@@ -9,7 +9,8 @@ each app's own default model unless you name one. Nothing it does touches your w
 
 Two kinds of result:
   plumbing   connect, reply, stop, continue, recover after AURA is killed mid-reply: AURA's part. These should pass with any model.
-  model      the fact was saved, and another app found it: depends on the model; read what it did when one fails.
+  model      the fact was saved, another app found it, and a question about a topic (not about "our business") found
+             the finding saved on it: depends on the model; read what it did when one fails.
 """
 import argparse,json,os,re,subprocess,sys,tempfile,threading,time
 from http.server import ThreadingHTTPServer
@@ -20,6 +21,19 @@ ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'scripts'))
 FACT='Please remember this for our business: our delivery minimum is 12 people. Save it, then reply with just: saved.'
 RECALL='What is our delivery minimum? Answer from what AURA has saved, with the number only.'
 LONG='Write a detailed 2,000-word guide to running office catering orders.'
+# A topic question gives no hint that anything is saved: the AI should see that the workspace holds a finding on it.
+TOPIC='When does speculative decoding stop being worth it for serving a model? One or two sentences.'
+PLANTED='In our own serving tests, speculative decoding stopped paying off above a batch size of 24.'
+
+
+def plant(bid):
+    """One finding on a topic, in a collection, as a research watch would leave it."""
+    import workspace_collections
+    from remember import remember
+    made=workspace_collections.create(bid,{'key':'model-serving','name':'Model serving','purpose':'How to serve models cheaply.'})
+    remember(bid,{'provenance':{'method':'ad_hoc'},'objects':[{'object_type':'Insight','content':{'domain':'core','insight_type':'research_insight','status':'candidate',
+             'title':'Speculative decoding stops paying off above batch 24','statement':PLANTED,'evidence_links':[],
+             'extensions':{'businessos':{'collection_refs':[made['id']]}}}}]})
 
 
 TEST_FOLDERS=[]  # the check's throwaway folders: Codex chats started in them are archived when the check ends
@@ -113,7 +127,7 @@ def main():
         os.environ.update(BUSINESSOS_WORKSPACE=str(base/'workspace'),BUSINESSOS_WORKSPACE_CONFIG=str(base/'pointer.json'),AURA_STATE_DIR=str(base/'state'))
         from setup import setup
         import workspace_ui
-        bid=setup(organization='Real apps check')['business_id']
+        bid=setup(organization='Real apps check')['business_id'];plant(bid)
         app=workspace_ui.Workspace();app.remember_workspace()
         server=ThreadingHTTPServer(('127.0.0.1',0),workspace_ui.handler_for(app));threading.Thread(target=server.serve_forever,daemon=True).start()
         def call(path,data):
@@ -172,6 +186,12 @@ def main():
                 else:
                     reply=str(job.get('reply') or '')
                     note(kind,'model: found the fact','12' in reply,reply.strip().replace('\n',' ')[:120],started,job)
+                # A topic question, not about "our business": the AI should notice the workspace holds a finding on it.
+                call('/api/chats/new',{'business':bid})
+                started=time.monotonic();topic=wait(call('/api/chat',{'business':bid,'text':TOPIC,'history':[],'connection':use}),a.timeout)
+                answer=str(topic.get('reply') or '')
+                if topic['status']=='complete':note(kind,'model: used saved knowledge','24' in answer,answer.strip().replace('\n',' ')[:120],started,topic)
+                else:note(kind,'plumbing: reply',False,topic.get('error_detail') or topic['status'],started,topic)
         finally:
             for running in app.running_jobs():app.stop_chat(bid,running['id'])
             app.native_sessions.close();server.shutdown();server.server_close()

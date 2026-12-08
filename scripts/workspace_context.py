@@ -1,4 +1,4 @@
-"""Scoped references and reusable visible messages. No inference or implicit dispatch."""
+"""Look up what is saved, scoped references and reusable visible messages. No inference or implicit dispatch."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -73,6 +73,152 @@ def recall(app,bid,query='',project='',assistant='',exclude_chat='',limit=20):
     found.sort(key=lambda r:(r['match_score'],r['at']),reverse=True)
     return {'items':found[:limit],'total':len(found),'business_id':bid,'workspace':str(workspace_root().resolve()),
             'searched_chats':scanned,'query':str(query),'source':'Saved public conversations in this workspace. Matches rank by matching words, then recency. No matches does not mean no history exists. Native-only history must first be opened or refreshed in AURA.'}
+
+
+KIND_NAMES={'Insight':'finding','Observation':'evidence note','SourceRecord':'saved source','DecisionRecord':'decision','BusinessClaim':'fact',
+            'Asset':'saved file','ProductService':'product or service','Objective':'goal','ProcessExtension':'own method','Offer':'offer',
+            'AudienceSegment':'audience','Competitor':'competitor','Opportunity':'opportunity','SourceProfile':'source memory','Learning':'lesson',
+            'AttentionItem':'needs attention','MetricDefinition':'measure','MetricObservation':'measurement','Initiative':'initiative','ProofRecord':'evidence'}
+
+
+def _strong(scored,share=0.5):
+    """Keep matches within reach of the best one, so a single common word doesn't fill the list."""
+    best=max((score for score,*_ in scored),default=0)
+    return [entry for entry in scored if entry[0] and entry[0]>=best*share]
+
+
+def lookup(app,bid,query,limit=8):
+    """One place to look anything up: what this workspace saved (findings, decisions, facts, collections and their
+    results, files, its own methods), AURA's playbooks and workflows, workspaces it may read, and past chats.
+    Grouped by kind and labelled with how to open each. Matching is by shared words, so the AI judges what is relevant.
+    Past chat replies come last: they are what an AI said before, not checked knowledge."""
+    from _common import object_index
+    from _lexical import tokens,document_frequency,weighted_overlap
+    from enter import _saved_work_candidates
+    import workspace_collections as collections
+    query=' '.join(str(query or '').split())
+    if not tokens(query):raise ValueError('Give a few words to look up.')
+    limit=max(1,min(20,int(limit)));index=object_index(bid);cut=lambda text,n=240:(text if len(text)<=n else text[:n].rstrip()+'…')
+    out={'query':query,'business_id':bid}
+    documents={}
+    try:inventory_rows=[r for r in collections.inventory(bid,documents=documents,index=index)['items'] if not r.get('unavailable')]
+    except (OSError,ValueError):inventory_rows=[]
+    names={d['id']:d['name'] for d in documents.values()};where={}
+    for d in documents.values():
+        for ref,sections in collections.placements(d).items():where.setdefault(ref,[]).extend(f"{d['name']} › {s}" for s in sections)
+    saved=[]
+    for row in _saved_work_candidates(query,index,limit*3):
+        obj,_=index[row['object_ref']]
+        if obj.get('object_type')=='Asset' and ((obj.get('extensions') or {}).get('businessos') or {}).get('collection'):continue
+        entry={'kind':KIND_NAMES.get(obj.get('object_type'),obj.get('object_type')),'ref':obj['id'],'open':row['path'],
+               'title':collections.headline(obj) if obj.get('object_type')=='Insight' else cut(row['title'],160)}
+        if obj.get('status'):entry['status']=obj['status']
+        if obj.get('object_type')=='Insight':
+            entry['statement']=cut(' '.join(str(obj.get('statement') or '').split()))
+            held=[names[c] for c in ((obj.get('extensions') or {}).get('businessos') or {}).get('collection_refs') or [] if c in names]
+            if held:entry['collections']=held
+            if obj['id'] in where:entry['sections']=where[obj['id']]
+        if row.get('replacement_refs'):entry['replaced_by']=row['replacement_refs']
+        if row.get('artifact_reference'):entry['file']=row['artifact_reference']
+        saved.append(entry)
+    # Conclusions and what the person decided come before the raw evidence behind them; evidence stays one step away.
+    saved.sort(key=lambda e:e['kind'] in {'evidence note','saved source','evidence'})
+    out['saved']=saved[:limit]
+    # Collections and the results they keep, scored the same way.
+    rows=[]
+    for r in inventory_rows:
+        d=documents.get(r['id'])
+        if not d:continue
+        rows.append({'kind':'collection','text':d['name']+' '+d.get('purpose',''),'row':{'kind':'collection','id':d['id'],'title':d['name'],'results':r['current_count'],
+                     'open':f"workspace_collections.py show --business-id {bid} --id {d['id']}"}})
+        for item in d['items']:
+            if item.get('state')=='superseded':continue
+            fields=' '.join(f'{k} {v}' for k,v in (item.get('fields') or {}).items() if isinstance(v,(str,int,float)))
+            rows.append({'kind':'result','text':item['title']+' '+str(item.get('summary',''))+' '+fields,
+                         'row':{'kind':'result','id':item['id'],'collection':d['name'],'title':cut(item['title'],160),'summary':cut(str(item.get('summary','')),200),
+                                **({'sections':[f"{d['name']} › {s}" for s in collections.placements(d).get(item['id'],[])]} if item['id'] in collections.placements(d) else {}),
+                                'open':f"workspace_collections.py show --business-id {bid} --id {d['id']} --item {item['id']}"}})
+    frequencies=document_frequency(rows,('text',))
+    scored=sorted(((weighted_overlap(query,r['text'],frequencies,len(rows))[0],i,r) for i,r in enumerate(rows)),key=lambda x:(-x[0],x[1]))
+    out['collections']=[r['row'] for score,_,r in _strong([x for x in scored if x[2]['kind']=='collection'])][:4]
+    out['results']=[r['row'] for score,_,r in _strong([x for x in scored if x[2]['kind']=='result'])][:limit]
+    # Files by name and place; their text is searched with find --contents.
+    try:files=[f for f in app.file_inventory(bid,{'q':'','limit':500})['items'] if not f.get('collection_id') and not f.get('asset_id')]
+    except (OSError,ValueError,KeyError):files=[]
+    texts=[{'text':' '.join((f.get('name',''),f.get('saved_title',''),f.get('path','').replace('/',' ').replace('-',' ').replace('_',' ')))} for f in files]
+    frequencies=document_frequency(texts,('text',))
+    ranked=sorted(((weighted_overlap(query,t['text'],frequencies,len(texts))[0],i) for i,t in enumerate(texts)),key=lambda x:(-x[0],x[1]))
+    out['files']=[{'name':files[i]['name'],'open':files[i].get('local_path') or files[i]['path']} for score,i in _strong(ranked)][:5]
+    # Reusable methods: AURA's playbooks, workflows, recipes and skills.
+    # Only methods that share most of the query's meaningful words: one common word is not a match.
+    wanted=set(tokens(query));needed=min(len(wanted),2)
+    def fits(text):return len(weighted_overlap(query,text,{},1)[1])>=needed
+    methods=[]
+    try:
+        from find_playbooks import find_candidates
+        methods+=[{'kind':'playbook','title':p.get('title') or p.get('name') or p.get('id'),'id':p.get('id'),'open':p.get('path') or p.get('id')}
+                  for p in find_candidates(query,3) if fits(' '.join(str(p.get(k) or '') for k in ('title','name','summary','description','id')))]
+    except Exception:pass  # methods are an optional extra here; a broken registry must not hide saved knowledge
+    try:
+        library=[i for i in app.library_snapshot()['items'] if i.get('kind') in {'Workflow','Recipe','Skill'}]
+        texts=[{'text':(i.get('title') or '')+' '+(i.get('description') or '')} for i in library];frequencies=document_frequency(texts,('text',))
+        ranked=sorted(((weighted_overlap(query,t['text'],frequencies,len(texts))[0],i) for i,t in enumerate(texts)),key=lambda x:(-x[0],x[1]))
+        methods+=[{'kind':library[i]['kind'].lower(),'title':library[i].get('title'),'open':library[i].get('path')} for score,i in _strong(ranked[:3]) if fits(texts[i]['text'])]
+    except (OSError,ValueError,KeyError):pass
+    out['methods']=methods
+    try:
+        from workspace_reading import search as other_workspace_search
+        out['other_workspaces']=[{'workspace':r['workspace'],'kind':KIND_NAMES.get(r.get('object_type'),r.get('object_type')),'title':cut(str(r.get('title','')),200),
+                                  **({'status':r['status']} if r.get('status') else {}),'open':r['path']} for r in other_workspace_search(query,6)]
+    except (OSError,ValueError):out['other_workspaces']=[]
+    out['past_chats']=[{'chat':r['id'],'variant':r['variant'],'title':r['label'],'excerpt':cut(r['description'],200),
+                        'open':f"workspace_context.py result --business-id {bid} --chat {r['id']} --variant {r['variant']}"}
+                       for r in {r['id']:r for r in reversed(recall(app,bid,query,limit=12)['items']) if len(weighted_overlap(query,r['label']+' '+r['description'],{},1)[1])>=max(1,(len(wanted)+1)//2)}.values()][:4]
+    out['note']=('Matches share words with the query; judge relevance yourself, and open what matters. Saved knowledge is a starting point, not '
+                 'the limit: go further whenever the request needs it. Past chat replies are what an AI said before, not checked knowledge. '
+                 'Few or no matches is not proof nothing exists: open a collection, try other words, or search file text with find --contents.')
+    return out
+
+
+RELATED_KINDS={'Insight','DecisionRecord','BusinessClaim','ProductService','Objective','Asset','ProcessExtension','Opportunity'}
+
+
+def related(bid,text,limit=4):
+    """Saved findings, decisions and files that clearly share words with a request, here and in workspaces this one
+    may read, named by headline. It shows what exists for this question so the AI can judge it; it decides nothing,
+    and says nothing when nothing clearly matches. A question about a topic looks like general knowledge otherwise."""
+    from _common import object_index
+    from _lexical import tokens
+    from enter import _saved_work_candidates
+    import workspace_collections as collections
+    wanted=set(tokens(text))
+    if len(wanted)<2:return []
+    needed=2 if len(wanted)<=7 else 3
+    def clear(row):return len(row.get('matched_terms') or [])>=needed
+    index=object_index(bid);rows=[]
+    for row in _saved_work_candidates(text,index,limit*4):
+        obj,_=index[row['object_ref']]
+        if obj.get('object_type') not in RELATED_KINDS or not clear(row) or obj.get('status') in {'superseded','archived'}:continue
+        collection=((obj.get('extensions') or {}).get('businessos') or {}).get('collection')
+        kind='collection' if collection else KIND_NAMES.get(obj['object_type'],obj['object_type'])
+        rows.append({'kind':kind,'title':collections.headline(obj) if obj['object_type']=='Insight' else row['title'][:140],'status':obj.get('status') if obj['object_type']=='Insight' else None,'where':''})
+        if len(rows)>=limit:break
+    if len(rows)<limit:
+        try:
+            from workspace_reading import search as other_workspace_search
+            for row in other_workspace_search(text,limit*3):
+                if row.get('object_type') not in RELATED_KINDS or not clear(row) or row.get('status') in {'superseded','archived'}:continue
+                rows.append({'kind':KIND_NAMES.get(row['object_type'],row['object_type']),'title':str(row.get('title',''))[:140],'status':row.get('status') if row.get('object_type')=='Insight' else None,'where':row['workspace']})
+                if len(rows)>=limit:break
+        except (OSError,ValueError):pass
+    return rows
+
+
+def related_note(bid,text):
+    rows=related(bid,text)
+    if not rows:return ''
+    line=lambda r:f"- {r['kind']}: {r['title']}"+(f" ({r['status']})" if r.get('status') else '')+(f" · from {r['where']}" if r['where'] else '')
+    return ('Saved knowledge that shares words with this request (open what looks relevant with the search helper; it may help, or not):\n'+'\n'.join(line(r) for r in rows)+'\n')
 
 
 def inherited(app,bid,chat=None,project='',assistant=None):
@@ -420,7 +566,7 @@ def reusable(app,bid,chat_id,index,expected=None):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=['find','recall','result','resolve','message','handoff'])
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=['search','find','recall','result','resolve','message','handoff'])
     parser.add_argument('--workspace',type=Path,default=workspace_root());parser.add_argument('--business-id',required=True)
     parser.add_argument('--search',default='');parser.add_argument('--kind',default='');parser.add_argument('--input');parser.add_argument('--goal');parser.add_argument('--chat');parser.add_argument('--index',type=int,default=0);parser.add_argument('--json',action='store_true')
     parser.add_argument('--project',default='');parser.add_argument('--assistant',default='');parser.add_argument('--exclude-chat',default='')
@@ -433,7 +579,8 @@ def main():
         if resolve_business(args.business_id)['status']!='resolved':raise ValueError('Choose an existing business.')
         from workspace_ui import Workspace
         app=Workspace()
-        if args.action=='recall':result=recall(app,args.business_id,args.search,args.project,args.assistant,args.exclude_chat)
+        if args.action=='search':result=lookup(app,args.business_id,args.search)
+        elif args.action=='recall':result=recall(app,args.business_id,args.search,args.project,args.assistant,args.exclude_chat)
         elif args.action=='result':result=saved_result(app,args.business_id,args.chat,args.variant,args.request_id)
         elif args.action=='find':
             if args.contents:

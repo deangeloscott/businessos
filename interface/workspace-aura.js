@@ -156,7 +156,7 @@ window.auraView=(()=>{
     if(o.kind==='item'){const it=o.raw;return back+head(o.land.name,o.name)+(o.need?'<p class="world-callout">Due for review.</p>':'')+facts([...Object.entries(it.fields||{}),['First seen',when(it.first_seen)],['Last checked',when(it.last_seen||it.updated_at)],['Sources',it.sources||''],['Changes noticed',o.changes||'']])
       +spark(it.trend)
       +`<div class="world-acts"><button type="button" class="primary" data-collection="${esc(o.land.id)}">Open in ${esc(o.land.name)}</button>${ask(`Tell me what we know about "${o.name}" in our collection "${o.land.name}": what changed most recently and where it came from.`)}</div>`;}
-    if(o.kind==='finding'){const x=o.raw,ref=refOf(x.id)||x.id;return back+head('Finding',x.statement)+`<p class="world-finding-status" data-status="${esc(o.label)}"><span aria-hidden="true">${o.label==='supported'?'●':o.label==='unverified'?'○':o.label==='challenged'?'×':'△'}</span> ${esc(FLABEL[o.label]||o.label)}</p>`+facts([['In',o.land.name],['Since',when(x.at)],['Supporting sources',x.sources||''],['Rests on',(o.tied||[]).map(t=>t.name).join(', ')],['Given to your AI',x.given?count(x.given,'time'):''],['Challenging sources',x.challenges||'']])
+    if(o.kind==='finding'){const x=o.raw,ref=refOf(x.id)||x.id;return back+head('Finding',x.title||x.statement)+(x.title?`<p>${esc(x.statement)}</p>`:'')+`<p class="world-finding-status" data-status="${esc(o.label)}"><span aria-hidden="true">${o.label==='supported'?'●':o.label==='unverified'?'○':o.label==='challenged'?'×':'△'}</span> ${esc(FLABEL[o.label]||o.label)}</p>`+facts([['In',o.land.name],['Since',when(x.at)],['Supporting sources',x.sources||''],['Rests on',(o.tied||[]).map(t=>t.name).join(', ')],['Given to your AI',x.given?count(x.given,'time'):''],['Challenging sources',x.challenges||'']])
       +((x.evidence||[]).length?`<section><h3>Both sides</h3>${x.evidence.map(e=>row('',e.statement,e.relationship==='contradicts'?'Challenges it':'Supports it')).join('')}</section>`:'')
       +`<div class="world-acts">${ref?`<button type="button" class="primary" data-record="${esc(ref)}">Open the finding</button>`:''}${o.label==='challenged'?`<button type="button" class="secondary" data-prompt="${esc(`Two sources disagree about this finding: "${x.statement}". Check both, tell me which holds, and update the finding with what you find.`)}">Settle it</button>`:''}${ask(`Show me the evidence behind this finding and whether it still holds: "${x.statement}"`)}</div>`+origin(f,'finding:'+x.id,{record:x.id});}
     if(o.kind==='goal'){const g=o.raw,ref=refOf(g.id),gaps=goalGaps(f,g);return back+head('Goal',g.name)+(typeof g.target==='number'?`<p>${esc(goalLine(g))}</p><div class="world-meter"><span style="width:${Math.round(goalDone(g)*100)}%"></span></div>`:'')+facts([['Measured by',g.metric||''],['Measurements saved',(g.points||[]).length||''],['Fed by',(g.lands||[]).map(id=>f.lands.find(l=>l.id===id)?.name).filter(Boolean).join(', ')]])+((g.lands||[]).length?'':'<p class="small-note">No collection is linked to this goal yet.</p>')
@@ -305,7 +305,7 @@ window.auraView=(()=>{
     const from=Date.parse(start),end=from+7*864e5,events=[];
     const add=(at,key,title,kind)=>{const time=Date.parse(at);if(time>=from&&time<end)events.push({at,time,key,title,kind});};
     for(const land of feed.lands)for(const item of land.items)add(item.first_seen,'item:'+land.id+'|'+item.id,item.title,'Tracked');
-    for(const f of feed.findings)if(f.label!=='replaced')add(f.at,'finding:'+f.id,f.statement,'Finding');
+    for(const f of feed.findings)if(f.label!=='replaced')add(f.at,'finding:'+f.id,f.title||f.statement,'Finding');
     for(const c of feed.changes)add(c.at,'item:'+c.land+'|'+c.item_id,c.title,'Changed');
     for(const d of feed.decisions)add(d.at,'decision:'+d.id,d.title,'Decision');
     for(const g of feed.goals)for(const point of g.points||[])add(point.at,'goal:'+g.id,g.name+' · '+value(point.value,g.unit),'Measured');
@@ -337,7 +337,7 @@ window.auraView=(()=>{
     head('Places');
     for(const land of f.lands){const c=tint(land.id);
       const events=[...land.items.map(i=>['item',i.first_seen,'Tracked: '+i.title,'item:'+land.id+'|'+i.id]),
-        ...f.findings.filter(x=>x.land===land.id&&x.label!=='replaced').map(x=>['finding',x.at,'Finding: '+x.statement,'finding:'+x.id]),
+        ...f.findings.filter(x=>x.land===land.id&&x.label!=='replaced').map(x=>['finding',x.at,'Finding: '+(x.title||x.statement),'finding:'+x.id]),
         ...f.changes.filter(c=>c.land===land.id).map(c=>['change',c.at,'Changed: '+c.title,'item:'+land.id+'|'+c.item_id])];
       const due=(f.deadlines||[]).filter(d=>d.collection_id===land.id).map(d=>mark('due',d.due,'Due: '+d.title,'item:'+d.collection_id+'|'+d.item_id,c)).join('');
       if(events.length<=45){lane(land.name,'land:'+land.id,events.map(e=>mark(e[0],e[1],e[2],e[3],c)).join('')+due,c);continue;}
@@ -508,7 +508,7 @@ window.auraView=(()=>{
         if(kind==='land'&&land.id!==id)continue;
         if(kind==='item'&&!id.startsWith(land.id+'|'))continue;
         const things=land.items.map(raw=>({kind:'item',id:land.id+'|'+raw.id,name:raw.title,land,raw,need:raw.needs_review,seen:Date.parse(raw.last_seen||raw.first_seen)}));
-        const finds=feed.findings.filter(f=>f.land===land.id&&f.label!=='replaced').map(raw=>({kind:'finding',id:raw.id,name:raw.statement,label:raw.label,raw,land}));
+        const finds=feed.findings.filter(f=>f.land===land.id&&f.label!=='replaced').map(raw=>({kind:'finding',id:raw.id,name:raw.title||raw.statement,label:raw.label,raw,land}));
         if(kind==='land')return {...land,kindOf:'land',things,finds};
         if(kind==='task')return {kind,id,name:task.name,raw:task,land};
         const found=[...things,...finds].find(x=>x.kind===kind&&x.id===id);
@@ -593,8 +593,8 @@ window.auraView=(()=>{
     }
     for(const f of feed.findings){
       if(Date.parse(f.at)>end)continue;
-      if(Date.parse(f.at)>since)changes.push({key:'finding:'+f.id,land:f.land,title:f.statement,detail:f.label==='replaced'?'Finding superseded':'New finding · '+(FLABEL[f.label]||f.label),at:f.at});
-      else if(Date.parse(f.updated_at)>since)changes.push({key:'finding:'+f.id,land:f.land,title:f.statement,detail:'Finding updated · '+(FLABEL[f.label]||f.label),at:f.updated_at});
+      if(Date.parse(f.at)>since)changes.push({key:'finding:'+f.id,land:f.land,title:f.title||f.statement,detail:f.label==='replaced'?'Finding superseded':'New finding · '+(FLABEL[f.label]||f.label),at:f.at});
+      else if(Date.parse(f.updated_at)>since)changes.push({key:'finding:'+f.id,land:f.land,title:f.title||f.statement,detail:'Finding updated · '+(FLABEL[f.label]||f.label),at:f.updated_at});
     }
     for(const c of feed.changes)if(Date.parse(c.at)>since&&Date.parse(c.at)<=end)changes.push({key:'item:'+c.land+'|'+c.item_id,land:c.land,title:c.title,detail:c.reason||c.kind||'Saved details changed',at:c.at});
     for(const g of feed.goals){

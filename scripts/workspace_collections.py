@@ -96,9 +96,12 @@ def linked(obj,ident):
 def findings(bid,ident,limit=30,at=None):
     """Findings and source memory linked to a watch: what its things add up to, newest evidence first within each status."""
     from workspace_lifecycle import archived
-    at=at or datetime.now(timezone.utc);rows=[];sources=[];objects=[]
+    at=at or datetime.now(timezone.utc);rows=[];sources=[];objects=[];documents=[]
     for obj,where in object_index(bid).values():
         if archived(obj) or not linked(obj,ident):continue
+        if obj.get('object_type')=='Asset':
+            # Documents written for this collection, such as a foundations briefing, open from it.
+            documents.append({'id':obj['id'],'title':str(obj.get('business_role') or obj.get('title') or obj['id'])[:200],'location':obj.get('location_reference'),'updated_at':obj.get('updated_at')});continue
         if obj.get('object_type')=='SourceProfile':
             sources.append({'id':obj['id'],'name':obj.get('display_name') or obj.get('subject_name') or obj.get('source_reference') or obj['id'],
                             'watch_status':obj.get('watch_status'),'last_checked_at':obj.get('last_checked_at')});continue
@@ -110,7 +113,7 @@ def findings(bid,ident,limit=30,at=None):
         review=bos.get('review_after')
         try:due=bool(review) and timestamp(review)<=at
         except ValueError:due=False
-        rows.append({'id':obj['id'],'statement':str(obj.get('statement',''))[:800],'record':storage_ref(where),'status':obj.get('status'),'reviewed_at':obj.get('reviewed_at'),
+        rows.append({'id':obj['id'],'title':headline(obj),'statement':str(obj.get('statement',''))[:800],'record':storage_ref(where),'status':obj.get('status'),'reviewed_at':obj.get('reviewed_at'),
                      'review_after':review,'needs_review':due,'updated_at':obj.get('updated_at'),'supersedes':bos.get('supersedes'),
                      'evidence':{'supports':count('supports')+count('derived_from'),'extends':count('extends'),'contradicts':count('contradicts')}})
     from workspace_search import replacement_refs
@@ -125,7 +128,171 @@ def findings(bid,ident,limit=30,at=None):
     current.sort(key=lambda r:str(r.get('updated_at') or ''),reverse=True);current.sort(key=lambda r:FINDING_ORDER.get(r['status'],4))
     replaced=sorted([r for r in rows if r['status']=='superseded'],key=lambda r:r.get('updated_at') or '',reverse=True)
     return {'findings':current[:limit],'findings_total':len(current),'challenged':sum(r['status']=='contradicted' for r in current),
-            'needs_review':sum(r['needs_review'] for r in current),'replaced':replaced[:10],'replaced_total':len(replaced),'source_memory':sources[:20]}
+            'needs_review':sum(r['needs_review'] for r in current),'replaced':replaced[:10],'replaced_total':len(replaced),'source_memory':sources[:20],
+            'documents':sorted(documents,key=lambda r:str(r.get('updated_at') or ''),reverse=True)[:12]}
+
+
+def headline(obj,limit=140):
+    """A finding's one-line headline: its title, or the start of its statement when it has none."""
+    if isinstance(obj.get('title'),str) and obj['title'].strip():return obj['title'].strip()
+    text=' '.join(str(obj.get('statement') or '').split())
+    first=text.split('. ')[0].split(': ')[0]
+    text=first if 12<=len(first)<=limit else text
+    return text if len(text)<=limit else text[:limit].rstrip()+'…'
+
+
+OUTLINE_SECTIONS=15
+
+
+def _known_refs(bid,d):
+    return {i['id'] for i in d['items']}|{o['id'] for o,_ in object_index(bid).values() if o.get('object_type')=='Insight'}
+
+
+def outline_value(bid,d,value):
+    """A collection's own map: a short overview and a few sections in reading order, each with a short introduction and
+    the findings and results it holds. Optional; a small collection needs none. Placement lives here, so a finding linked
+    to several collections can sit in each one's outline without being copied."""
+    if value is None or value=={}:return None
+    if not isinstance(value,dict):raise ValueError('Give the outline as an overview and a list of sections.')
+    sections=value.get('sections',[])
+    if not isinstance(sections,list) or len(sections)>OUTLINE_SECTIONS:raise ValueError(f'Keep the outline to {OUTLINE_SECTIONS} sections or fewer.')
+    known=_known_refs(bid,d);out=[];ids=set();unknown=[]
+    # Entries already in the outline that have since gone (archived, forgotten) drop out quietly; new ones must exist.
+    earlier={r for x in (d.get('outline') or {}).get('sections') or [] for r in x['refs']}
+    for section in sections:
+        if not isinstance(section,dict):raise ValueError('Each section needs a name.')
+        name=string(section.get('name'),'section name',120).strip()
+        sid=string(section.get('id') or 'sec_'+projects.digest([name.casefold()])[:10],'section identity',60).strip()
+        if sid in ids:raise ValueError('Give each section its own name.')
+        ids.add(sid);refs=section.get('refs',[])
+        if not isinstance(refs,list) or len(refs)>500 or any(not isinstance(r,str) for r in refs):raise ValueError("List each section's findings and results by their identities.")
+        unknown+=[r for r in refs if r not in known and r not in earlier]
+        out.append({'id':sid,'name':name,'intro':string(section.get('intro',''),'section introduction',2000,True).strip(),'refs':[r for r in dict.fromkeys(refs) if r in known]})
+    if unknown:raise ValueError('These are not saved findings or results of this collection: '+', '.join(unknown[:5])+('…' if len(unknown)>5 else '')+'. Nothing has been saved.')
+    return {'overview':string(value.get('overview',''),'overview',2000,True).strip(),'sections':out}
+
+
+def place(bid,d,moves):
+    """Move findings or results into one outline section each (by section identity or name); an empty section unplaces."""
+    if not isinstance(moves,list) or len(moves)>500:raise ValueError('Place findings and results as a list of {"ref", "section"}.')
+    sections=(d.get('outline') or {}).get('sections') or []
+    if moves and not sections:raise ValueError('This collection has no outline yet. Suggest one to the person, then save it with configure. Nothing has been saved.')
+    known=_known_refs(bid,d) if moves else set()
+    for move in moves:
+        if not isinstance(move,dict) or not isinstance(move.get('ref'),str):raise ValueError('Place each finding or result as {"ref", "section"}.')
+        if move['ref'] not in known:raise ValueError(f"{move['ref']} is not a saved finding or result of this collection. Nothing has been saved.")
+        target=str(move.get('section') or '').strip()
+        chosen=next((x for x in sections if target and target in {x['id'],x['name']}),None)
+        if target and not chosen:raise ValueError(f'Choose one of these sections for {move["ref"]}: '+', '.join(x['name'] for x in sections)+'. Nothing has been saved.')
+        for x in sections:
+            if move['ref'] in x['refs'] and x is not chosen:x['refs'].remove(move['ref'])
+        if chosen and move['ref'] not in chosen['refs']:chosen['refs'].append(move['ref'])
+
+
+def placements(d):
+    """Which outline sections each finding or result sits in."""
+    out={}
+    for x in (d.get('outline') or {}).get('sections') or []:
+        for ref in x['refs']:out.setdefault(ref,[]).append(x['name'])
+    return out
+
+
+def _url(value):
+    """One form for the same web address, so a result and a finding that cite the same page meet."""
+    from urllib.parse import urlsplit
+    text=str(value or '').strip()
+    if not text.lower().startswith(('http://','https://')):return text.casefold()
+    parts=urlsplit(text);host=parts.netloc.lower().removeprefix('www.')
+    return host+parts.path.rstrip('/')+('?'+parts.query if parts.query else '')
+
+
+def cited_sources(bid,index=None):
+    """Each finding's cited sources (web addresses or references), through its evidence notes and saved sources."""
+    index=index if index is not None else object_index(bid);objects={o['id']:o for o,_ in index.values()};out={}
+    def sources(ref,depth=0):
+        o=objects.get(ref)
+        if not o or depth>2:return set()
+        if o.get('object_type')=='SourceRecord':return {_url(o.get('source_reference'))} if o.get('source_reference') else set()
+        if o.get('object_type')=='Observation':return set().union(set(),*(sources(r,depth+1) for r in o.get('source_refs') or []))
+        return set()
+    for o in objects.values():
+        if o.get('object_type')=='Insight' and o.get('status')!='archived':
+            urls=set().union(set(),*(sources(l.get('ref')) for l in o.get('evidence_links') or [] if isinstance(l,dict)))
+            urls.discard('')
+            if urls:out[o['id']]=urls
+    return out
+
+
+def _documents(bid,index):
+    from workspace_lifecycle import archived
+    out={}
+    for obj,_ in index.values():
+        info=((obj.get('extensions') or {}).get('businessos',{}).get('collection') or {})
+        if obj.get('object_type')!='Asset' or not info.get('id') or archived(obj):continue
+        try:out[info['id']]=read(bid,info['id'])
+        except (OSError,ValueError):continue
+    return out
+
+
+def finding_context(bid,ref):
+    """Where a finding or result sits and what it connects to, so it is never a dead end: the collections and sections
+    that hold it, its neighbours there, and other findings and results that rest on the same sources (where a correction
+    may also belong)."""
+    index=object_index(bid);objects={o['id']:o for o,_ in index.values()};documents=_documents(bid,index);cited=cited_sources(bid,index)
+    mine=set(cited.get(ref,set()));places=[];neighbours=[];shared=[];seen=set()
+    target=objects.get(ref);refs=set(((target or {}).get('extensions') or {}).get('businessos',{}).get('collection_refs') or []) if target else set()
+    for d in documents.values():
+        item=next((i for i in d['items'] if i['id']==ref),None)
+        if item:mine|={_url(s.get('reference')) for s in item.get('source_refs') or []}
+        sections=[x for x in (d.get('outline') or {}).get('sections') or [] if ref in x['refs']]
+        if not (item or d['id'] in refs or sections):continue
+        places.append({'collection_id':d['id'],'collection':d['name'],'revision':revision(d),'sections':[x['name'] for x in sections],
+                       'outline':[{'id':x['id'],'name':x['name']} for x in (d.get('outline') or {}).get('sections') or []]})
+        for x in sections:
+            for other in x['refs']:
+                if other==ref or other in seen:continue
+                o=objects.get(other);i=next((i for i in d['items'] if i['id']==other),None)
+                if o and o.get('status') not in {'superseded','archived'}:neighbours.append({'kind':'finding','id':other,'title':headline(o),'status':o.get('status'),'section':x['name'],'collection_id':d['id']});seen.add(other)
+                elif i and i.get('state')!='superseded':neighbours.append({'kind':'result','id':other,'title':i['title'],'section':x['name'],'collection_id':d['id']});seen.add(other)
+    mine.discard('')
+    if mine:
+        for other,urls in cited.items():
+            if other!=ref and urls&mine and objects[other].get('status') not in {'superseded','archived'}:
+                shared.append({'kind':'finding','id':other,'title':headline(objects[other]),'status':objects[other].get('status'),'shared':len(urls&mine)})
+        for d in documents.values():
+            for item in d['items']:
+                urls={_url(s.get('reference')) for s in item.get('source_refs') or []}
+                if item['id']!=ref and urls&mine and item.get('state')!='superseded':
+                    shared.append({'kind':'result','id':item['id'],'collection_id':d['id'],'collection':d['name'],'title':item['title'],'shared':len(urls&mine)})
+    shared.sort(key=lambda r:-r['shared'])
+    return {'ref':ref,'places':places,'neighbours':neighbours[:12],'shared_sources':shared[:10]}
+
+
+def related_findings(bid,d,limit=80):
+    """Current findings in other collections of the same projects, as headlines: what a run checks before writing a new one."""
+    from workspace_lifecycle import archived
+    mine=set(d.get('project_refs') or [])
+    if not mine:return []
+    index=object_index(bid);others=set();rows=[]
+    for obj,_ in index.values():
+        info=((obj.get('extensions') or {}).get('businessos',{}).get('collection') or {})
+        if obj.get('object_type')=='Asset' and info.get('id') and info['id']!=d['id'] and mine&set(((obj.get('extensions') or {}).get('businessos',{}).get('work') or {}).get('project_refs',[])):others.add(info['id'])
+    for obj,_ in index.values():
+        if obj.get('object_type')!='Insight' or archived(obj) or obj.get('status') in {'superseded','archived'}:continue
+        refs=set(((obj.get('extensions') or {}).get('businessos') or {}).get('collection_refs') or [])
+        if d['id'] in refs or not refs&others:continue
+        rows.append({'id':obj['id'],'title':headline(obj),'status':obj.get('status')})
+    return rows[:limit]
+
+
+def source_dates(d):
+    """When each of the collection's own sources was last checked, so runs can rotate the ones checked least recently."""
+    out=[]
+    for source in d.get('source_refs') or []:
+        name=source.get('source_id') or source['reference']
+        last=next((c['at'] for c in reversed(d['checks']) if name in ((c.get('coverage') or {}).get('checked') or [])),None)
+        out.append({'source':name,'last_checked':last})
+    return out
 
 
 def units(value):
@@ -180,6 +347,11 @@ def configure(bid,ident,data):
     if 'purpose' in data:d['purpose']=string(data['purpose'],'purpose',2000,True)
     if 'source_refs' in data:d['source_refs']=references(data['source_refs'])
     if 'source_copies' in data:d['source_copies']=copies(data['source_copies'])
+    if 'outline' in data:
+        value=outline_value(bid,d,data['outline'])
+        if value:d['outline']=value
+        else:d.pop('outline',None)
+    if 'place' in data:place(bid,d,data['place'])
     if 'units' in data:d['units']=units(data['units'] or {})
     if 'project_refs' in data:
         values=data['project_refs']
@@ -288,14 +460,35 @@ def apply(bid,ident,data):
             if cursor['id'] in seen_chain:raise ValueError('Replacement links cannot form a cycle.')
             seen_chain.add(cursor['id']);cursor=index[cursor['supersedes']]
     cov=coverage(data,d);d['items']=[index[i] for i in order]+[v for k,v in index.items() if k not in set(order)];d['version']+=1;d['updated_at']=now()
+    if 'place' in data:place(bid,d,data['place'])
     if 'upkeep' in data and not isinstance(data['upkeep'],bool):raise ValueError('Upkeep must be true or false.')
+    # Findings this collection holds that were added or changed since its last check count as this run's changes too,
+    # so a week that moved what is known never looks like a quiet one. Nothing is asked of the AI for this.
+    since=d['checks'][-1]['at'] if d['checks'] else d.get('created_at','');item_changes=len(changes)
+    # What each finding says (statement, status, evidence, what it replaces), compared with the last check that kept
+    # it: a new headline or placement is not a change in what is known. Without an earlier record, only new findings count.
+    from workspace_lifecycle import archived
+    seen=next((c['findings_seen'] for c in reversed(d['checks']) if isinstance(c.get('findings_seen'),dict)),None);current={}
+    for obj,_ in object_index(bid).values():
+        if obj.get('object_type')!='Insight' or archived(obj) or not linked(obj,ident):continue
+        current[obj['id']]=projects.digest([obj.get('statement'),obj.get('status'),sorted((l.get('ref'),l.get('relationship')) for l in obj.get('evidence_links') or [] if isinstance(l,dict)),
+                                            ((obj.get('extensions') or {}).get('businessos') or {}).get('supersedes')])[:16]
+        new=obj['id'] not in seen if seen is not None else str(obj.get('created_at') or '')>since
+        if new or seen is not None and seen.get(obj['id'])!=current[obj['id']]:
+            changes.append({'finding':obj['id'],'title':headline(obj),'kind':'finding','reason':('New finding' if new else 'Finding updated')+(' · '+str(obj.get('status')) if obj.get('status') else '')})
     check={'run_id':run_id,'at':now(),'coverage':cov,'changes':changes[:250],'change_count':len(changes),
            'no_change_verified':cov['status']=='complete' and not changes,'changes_truncated':len(changes)>250}
     if data.get('upkeep'):check['upkeep']=True;d['last_upkeep_at']=check['at']
     # The chat, task or agent AURA started this work in, when AURA started it. Nothing is asked of the AI for this.
     by=projects.producer_context(bid)
     if by:check['by']={k:by[k] for k in ('kind','id','app') if k in by}
-    d['checks']=(d['checks']+[check])[-KEPT_CHECKS:]
+    # An edit that checked no source and changed no result (a placement, a quiet correction) is not a check: it keeps
+    # the last real check as the latest, with its coverage and unread links. Finding changes then count in the next one.
+    if cov['checked'] or cov['failed'] or item_changes or data.get('upkeep') or cov['status']=='failed' or not d['checks']:
+        # Only the newest check keeps what each finding said; older ones don't need it.
+        for earlier in d['checks']:earlier.pop('findings_seen',None)
+        check['findings_seen']=current
+        d['checks']=(d['checks']+[check])[-KEPT_CHECKS:]
     receipt={'run_id':run_id,'payload_hash':payload_hash,'version':d['version'],'coverage':cov,'changes':changes[:250],'change_count':len(changes),'no_change_verified':check['no_change_verified']}
     d['receipts'][run_id]=receipt;d['receipts']=dict(list(d['receipts'].items())[-500:])
     saved=persist(bid,d)
@@ -348,11 +541,21 @@ def feedback(bid,ident,data):
     f['at']=now();d['version']+=1;d['updated_at']=now();return persist(bid,d)
 
 
+def latest(checks):
+    """The latest check that looked at something or changed something. An older empty record (a correction saved
+    before edits stopped counting as checks) never hides the last real check."""
+    real=lambda c:(c.get('coverage') or {}).get('checked') or (c.get('coverage') or {}).get('failed') or c.get('change_count') or c.get('upkeep')
+    return next((c for c in reversed(checks) if real(c)),checks[-1] if checks else None)
+
+
 def check_summary(c):
     if not c:return None
     cov=c['coverage'];missing=sorted(set(cov['expected'])-set(cov['checked']))
+    # Places are the collection's own expected sources; pages are everything else read along the way.
+    places=len(set(cov['expected'])&set(cov['checked']))
     return {**{k:c[k] for k in ('run_id','at','change_count','no_change_verified')},'upkeep':bool(c.get('upkeep')),'changes':c.get('changes',[])[:20],
             'coverage':{'status':cov['status'],'checked':len(cov['checked']),'expected':len(cov['expected']),
+                        'places_checked':places,'pages_read':len(set(cov['checked'])-set(cov['expected'])),
                         'deferred':cov.get('deferred',[]),'failed':cov['failed'][:10],'missing':missing[:10],'scope':cov.get('scope',''),'basis':cov['basis']}}
 
 
@@ -399,7 +602,7 @@ def sharing_preview(bid,ident,item_id='',query=''):
     return {'text':header+'\n\n'+'\n\n'.join(blocks),'count':len(rows)}
 
 
-def show(bid,ident,q='',view='current',offset=0,limit=50,at=None,item_id='',history=False):
+def show(bid,ident,q='',view='current',offset=0,limit=50,at=None,item_id='',history=False,related=False):
     d=read(bid,ident)
     if item_id:
         selected=next((effective(i,d['feedback'],at) for i in d['items'] if i['id']==item_id),None)
@@ -411,10 +614,14 @@ def show(bid,ident,q='',view='current',offset=0,limit=50,at=None,item_id='',hist
     def compact(r):
         return {**{k:v for k,v in r.items() if k not in {'fields','reported','summary','source_refs','correction_note','trail'}},'summary':r.get('summary','')[:800],
                 'fields':{k:(v if isinstance(v,(bool,int,float)) or v is None else str(v)[:200]) for k,v in list(r.get('fields',{}).items())[:6]},'excerpt':True,
-                'source_count':len(r.get('source_refs') or []),'checked_at':max((s.get('last_checked_at') or '' for s in r.get('source_refs') or []),default='')}
-    return {**{k:d[k] for k in ('id','name','mode','purpose','project_refs','version','producer','last_upkeep_at','units') if k in d},'source_copies':d.get('source_copies','quotes'),'revision':revision(d),
-            **findings(bid,ident,at=at),
-            'items':[compact(r) for r in rows[offset:offset+limit]],'total':len(rows),'offset':offset,'limit':limit,'latest_check':check_summary(d['checks'][-1]) if d['checks'] else None,
+                'source_count':len(r.get('source_refs') or []),'checked_at':max((s.get('last_checked_at') or '' for s in r.get('source_refs') or []),default=''),
+                **({'sections':where[r['id']]} if r['id'] in where else {})}
+    where=placements(d);known=findings(bid,ident,limit=200,at=at)
+    for row in known['findings']+known['replaced']:
+        if row['id'] in where:row['sections']=where[row['id']]
+    return {**{k:d[k] for k in ('id','name','mode','purpose','project_refs','version','producer','last_upkeep_at','units','outline') if k in d},'source_copies':d.get('source_copies','quotes'),'revision':revision(d),
+            **known,'sources':source_dates(d),**({'related_findings':related_findings(bid,d)} if related else {}),
+            'items':[compact(r) for r in rows[offset:offset+limit]],'total':len(rows),'offset':offset,'limit':limit,'latest_check':check_summary(latest(d['checks'])) if d['checks'] else None,
             'history':[check_summary(c) for c in reversed(d['checks'])] if history else [],'history_count':len(d['checks']),
             'views':shapes(effective(i,d['feedback'],at) for i in d['items']),
             'asset_id':(asset(bid,ident) or {}).get('id'),'location':str(path(bid,ident)),'search_scope':'Saved collection text and fields; linked file bodies and native-only data are not searched.'}
@@ -428,7 +635,19 @@ def brief(result,chars=280):
     out['items']=[{**{k:item[k] for k in ('id','title','fields','display_state','disposition','source_count','checked_at','updated_at','change_reason') if item.get(k) not in (None,'',{},False)},
                    'summary':cut(item.get('summary',''))} for item in result.get('items',[])]
     out['findings']=[{**{k:v for k,v in f.items() if v not in (None,'',False)},'statement':cut(f['statement'])} for f in result.get('findings',[])]
+    if result.get('outline'):
+        out['outline']={'overview':cut(result['outline'].get('overview','')),'sections':[{'id':x['id'],'name':x['name'],'intro':cut(x.get('intro','')),'holds':len(x['refs'])} for x in result['outline']['sections']]}
     out['findings_note']='Statements are shortened; read a finding\'s record file when its full text matters.'
+    out['notes']=[
+        'Saved knowledge is the starting point, not the limit: look wider whenever the purpose needs it.',
+        'Before adding a finding, check the findings above and related_findings. When one already says it, add your evidence to it (and add this collection to its collection_refs) instead of writing a near-copy.',
+        'Give each new finding a one-line title as well as its statement.',
+        'A result update keeps every field you leave out, including its source_refs; send only what changed.',
+        'When a correction changes a fact, update every finding and result that states it, with the evidence for the correction.',
+        'A fact that depends on a future date (a deadline, an expected closing) gets that date as its review_after.',
+        *(['Place new findings and results in the outline with "place": [{"ref": "<id>", "section": "<section id or name>"}] in the same apply. Suggest outline changes to the person rather than making them.'] if result.get('outline') else
+          ["No outline yet. Once there are more than a handful of findings, an outline (a short overview and a few sections in reading order, each with a short introduction) makes the collection easier to learn from: suggest one to the person, and once they agree save it with configure and an input like {\"revision\": \"<current revision>\", \"outline\": {\"overview\": \"...\", \"sections\": [{\"name\": \"...\", \"intro\": \"...\", \"refs\": [\"<finding or result id>\"]}]}}."] if result.get('findings_total',0)>8 else []),
+    ]
     return out
 
 
@@ -444,7 +663,7 @@ def inventory(bid,project='', *, documents=None, index=None):
             d=read(bid,info['id']);rows=[effective(i,d['feedback']) for i in d['items']]
             if documents is not None:documents[d['id']] = d
             out.append({'id':d['id'],'name':d['name'],'mode':d['mode'],'asset_id':obj['id'],'project_refs':d.get('project_refs',[]),'source_copies':d.get('source_copies','quotes'),
-                        'current_count':sum(r['display_state']=='active' and not r['hidden'] for r in rows),'latest_check':check_summary(d['checks'][-1]) if d['checks'] else None})
+                        'current_count':sum(r['display_state']=='active' and not r['hidden'] for r in rows),'latest_check':check_summary(latest(d['checks'])) if d['checks'] else None})
         except (OSError,ValueError):out.append({'id':info['id'],'name':obj.get('business_role','Saved collection'),'unavailable':True})
     return {'items':out}
 
@@ -468,11 +687,11 @@ def instructions(bid,ident):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__,epilog='To read one: list --search <name>, then show --id <id>.');p.add_argument('action',choices=['list','create','show','apply','feedback','configure','instructions']);p.add_argument('--business-id',required=True);p.add_argument('--workspace',type=Path,default=workspace_root());p.add_argument('--id');p.add_argument('--input',default='{}');p.add_argument('--search',default='');p.add_argument('--view',default='current');p.add_argument('--offset',type=int,default=0);p.add_argument('--limit',type=int,default=50);p.add_argument('--item',default='');p.add_argument('--history',action='store_true');p.add_argument('--full',action='store_true',help='Show findings and interface details in full; the default show view is enough to read findings')
+    p=argparse.ArgumentParser(description=__doc__,epilog='To read one: list --search <name>, then show --id <id>.');p.add_argument('action',choices=['list','create','show','apply','feedback','configure','instructions','context']);p.add_argument('--business-id',required=True);p.add_argument('--workspace',type=Path,default=workspace_root());p.add_argument('--id');p.add_argument('--input',default='{}');p.add_argument('--search',default='');p.add_argument('--view',default='current');p.add_argument('--offset',type=int,default=0);p.add_argument('--limit',type=int,default=50);p.add_argument('--item',default='');p.add_argument('--history',action='store_true');p.add_argument('--full',action='store_true',help='Show findings and interface details in full; the default show view is enough to read findings')
     a=p.parse_args()
     with workspace_scope(a.workspace):
         data=json.loads(__import__('sys').stdin.read() if a.input=='-' else a.input)
-        result=inventory(a.business_id) if a.action=='list' else {'instructions':instructions(a.business_id,a.id).strip()} if a.action=='instructions' else (lambda r:r if a.full or a.item or a.history else brief(r))(show(a.business_id,a.id,a.search,a.view,a.offset,a.limit,item_id=a.item,history=a.history)) if a.action=='show' else create(a.business_id,data) if a.action=='create' else apply(a.business_id,a.id,data) if a.action=='apply' else configure(a.business_id,a.id,data) if a.action=='configure' else feedback(a.business_id,a.id,data)
+        result=finding_context(a.business_id,a.item) if a.action=='context' else inventory(a.business_id) if a.action=='list' else {'instructions':instructions(a.business_id,a.id).strip()} if a.action=='instructions' else (lambda r:r if a.full or a.item or a.history else brief(r))(show(a.business_id,a.id,a.search,a.view,a.offset,a.limit,item_id=a.item,history=a.history,related=not(a.full or a.item or a.history))) if a.action=='show' else create(a.business_id,data) if a.action=='create' else apply(a.business_id,a.id,data) if a.action=='apply' else configure(a.business_id,a.id,data) if a.action=='configure' else feedback(a.business_id,a.id,data)
     print(json.dumps(result,ensure_ascii=False))
 
 

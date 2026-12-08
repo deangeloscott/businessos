@@ -108,6 +108,11 @@ def change(bid,data,legacy=()):
         if action!='create' and not old:raise ValueError('This project is no longer available.')
         if old and data.get('revision') is not None and data['revision']!=digest(old):raise ValueError('This project changed. Reopen it before saving.')
         p=dict(old or {'id':'prj_'+secrets.token_hex(10),'business_id':bid,'members':[],'context_refs':[]})
+        if action=='create':
+            # The chat an AI created the project from belongs in it; the interface files that chat there once.
+            try:producer=json.loads(os.environ.get('AURA_PRODUCER','{}'))
+            except ValueError:producer={}
+            if isinstance(producer,dict) and producer.get('kind')=='chat' and producer.get('business_id')==bid and isinstance(producer.get('id'),str):p['created_in_chat']=producer['id'][:200]
         p.setdefault('context_refs',[]);p.setdefault('members',[])
         if action in {'create','edit'}:
             name=project_name(data.get('new_name',data.get('name',p.get('name'))))

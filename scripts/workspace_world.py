@@ -96,6 +96,7 @@ def _world(bid, at=None, app=None):
             # Filling a collection for the first time is not a change; once older checks have fallen off, the first kept one is.
             if position == 0 and len(d["checks"]) < collections.KEPT_CHECKS:continue
             for change in check.get('changes') or []:
+                if change.get('finding'):continue  # findings are drawn as findings; a check only counts them
                 row = {'at': check['at'], 'land': d['id'], 'item_id': change.get('id'), 'kind': change.get('kind', 'changed'), 'reason': str(change.get('reason') or '')[:1000], 'title': str(change.get('title', ''))[:160]}
                 if check.get('by'):row['by'] = check['by']
                 changes.append(row)
@@ -156,7 +157,7 @@ def _world(bid, at=None, app=None):
                          if ids & sources or references & texts][:24]
         details = [detail for link in links[:12] if (detail := evidence_detail(link))]
         sides = [{'relationship': l.get('relationship'), 'statement': str((by_id.get(l.get('ref')) or {}).get('statement') or '')[:240]} for l in links if l.get('relationship') in {'supports', 'derived_from', 'contradicts'}][:6] if o.get('status') == 'contradicted' else []
-        findings.append({'id': o['id'], 'evidence': [s for s in sides if s['statement']], 'items': tied, 'related_items': related_items, 'lands': refs or [land], 'source_details': details, 'given': given_counts['records'].get(o['id'], 0), 'record': o['id'], 'statement': str(o.get('statement', ''))[:300], 'land': land, 'area': domain,
+        findings.append({'id': o['id'], 'evidence': [s for s in sides if s['statement']], 'items': tied, 'related_items': related_items, 'lands': refs or [land], 'source_details': details, 'given': given_counts['records'].get(o['id'], 0), 'record': o['id'], 'title': collections.headline(o), 'statement': str(o.get('statement', ''))[:300], 'land': land, 'area': domain,
                          'label': 'replaced' if replaced else summary.finding_label(o.get('status'), bool(review and review <= at)),
                          'at': o.get('created_at') or o.get('reviewed_at') or o.get('updated_at'), 'updated_at': o.get('updated_at'),
                          'sources': sum(l.get('relationship') in {'supports', 'derived_from', 'extends'} for l in links),

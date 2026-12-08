@@ -104,6 +104,15 @@ def _runner(ident):
     # The scheduler starts without AURA's environment, so a separate settings folder (as previews use) is passed along.
     return [str(quiet if os.name=='nt' and quiet.is_file() else python),str(PRODUCT_ROOT/'scripts/workspace_os_schedules.py'),'run',ident,
             *(['--state',os.environ['AURA_STATE_DIR']] if os.environ.get('AURA_STATE_DIR') else [])]
+def _holdings(task):
+    """What the workspace already holds, read when the task runs (not saved into its text, where it would go stale)."""
+    try:
+        from _common import workspace_scope
+        import workspace_summary
+        with workspace_scope(task['workspace']):return '\n\n'+workspace_summary.note(task['business_id']).strip()
+    except Exception:return ''  # an extra for the AI; the run goes ahead without it
+
+
 def _call(argv,data=None,*,timeout=60):
     try:done=subprocess.run(argv,input=data,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=timeout,**FLAGS)
     except FileNotFoundError:raise ValueError(f"This computer has no {Path(argv[0]).name} to schedule tasks with.") from None
@@ -562,7 +571,7 @@ def run(ident):
         execution.aura_title=(task['name']+' · scheduled')[:80]
         # Apps that title a chat by its first words (Codex here) show the task's name.
         prompt=(f"{task['name']} (scheduled run)\n\nThis is an unattended scheduled run of “{task['name']}” for AURA business {task['business_id']}, with no one watching. "
-                "Check what is already done before acting, and don't repeat anything that already happened.\n\n"+task['prompt'])
+                "Check what is already done before acting, and don't repeat anything that already happened.\n\n"+task['prompt']+_holdings(task))
         if task['app']=='codex':
             sandbox={'full':'danger-full-access','read-only':'read-only','workspace-write':'workspace-write'}.get(execution.permission)
             if sandbox:command[-1:-1]=['--sandbox',sandbox]

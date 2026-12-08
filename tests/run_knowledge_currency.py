@@ -113,7 +113,9 @@ def main():
                                                'items':[{'id':'arxiv:2501.00002','title':'Another paper'},{'id':'arxiv:2501.00003','title':'A third paper'}]})
         app.check_collection_changes();app.check_collection_changes()
         notes=[n for n in app.preferences['notification_items'] if n['kind']=='changes']
-        assert len(notes)==1 and 'Another paper' in notes[0]['title'] and '+1 more' in notes[0]['title'] and notes[0]['collection_id']==made['id'],notes
+        # Findings added or changed since the last check count as this run's changes too (four were added above).
+        assert sum(c['kind']=='finding' for c in third['changes'])==4 and third['change_count']==6,third['changes']
+        assert len(notes)==1 and 'Another paper' in notes[0]['title'] and '+5 more' in notes[0]['title'] and notes[0]['collection_id']==made['id'],notes
         collections.apply(bid,made['id'],{'revision':third['revision'],'run_id':'run-4','status':'complete','coverage':{'scope':'arXiv cs.AI','checked':['arxiv']},'items':[]})
         app.check_collection_changes()
         assert len([n for n in app.preferences['notification_items'] if n['kind']=='changes'])==1,'a run without material changes must stay quiet'
@@ -191,6 +193,56 @@ def main():
         refreshed=build_plan(bid,'industry.analysis.evidence-synthesis',focus=[decision])
         assert next(row for row in refreshed['object_context'] if row['object_ref']==basis)['status']=='contradicted'
         assert object_index(bid)[decision][0]['status']=='current'
+
+        # Knowledge has a shape: headlines, an outline in reading order, findings placed in it, and no dead ends.
+        titled=finding(bid,'Agents that plan first finish more long tasks. Strength: two papers agree.','supported',made['id'])
+        remember(bid,{'objects':[{'object_ref':titled,'content':{'title':'Planning first helps long tasks'}}]})
+        assert collections.headline(object_index(bid)[titled][0])=='Planning first helps long tasks'
+        assert collections.headline({'statement':'Agents that plan first finish more long tasks. Strength: two papers agree.'})=='Agents that plan first finish more long tasks'
+        shown=collections.show(bid,made['id'])
+        rejects(lambda:collections.configure(bid,made['id'],{'revision':shown['revision'],'outline':{'sections':[{'name':'Planning','refs':['ins_missing']}]}}),'Nothing has been saved')
+        rejects(lambda:collections.configure(bid,made['id'],{'revision':shown['revision'],'place':[{'ref':titled,'section':'Planning'}]}),'no outline yet')
+        saved=collections.configure(bid,made['id'],{'revision':shown['revision'],'outline':{'overview':'What agents can do on long tasks.',
+                                    'sections':[{'name':'Planning','intro':'Why planning matters.','refs':[titled]},{'name':'Benchmarks','refs':['arxiv:2501.00002']}]}})
+        checks=len(collections.read(bid,made['id'])['checks'])
+        placed=collections.apply(bid,made['id'],{'revision':saved['revision'],'run_id':'place-1','items':[],'place':[{'ref':latest,'section':'Benchmarks'}]})
+        doc=collections.read(bid,made['id'])
+        assert len(doc['checks'])==checks,'an edit that checked no source and changed nothing is not a check'
+        assert collections.placements(doc)[latest]==['Benchmarks'] and collections.placements(doc)[titled]==['Planning']
+        shown=collections.show(bid,made['id'])
+        assert shown['outline']['sections'][0]['name']=='Planning' and next(f for f in shown['findings'] if f['id']==titled)['sections']==['Planning']
+        assert next(f for f in shown['findings'] if f['id']==titled)['title']=='Planning first helps long tasks'
+        context=collections.finding_context(bid,titled)
+        assert context['places'][0]['sections']==['Planning'] and {x['name'] for x in context['places'][0]['outline']}=={'Planning','Benchmarks'}
+        brief=collections.brief(collections.show(bid,made['id'],related=True))
+        assert brief['outline']['sections'][1]['holds']==2 and any('place' in n for n in brief['notes']) and 'related_findings' in brief
+        # A new headline is not a change in what is known; a changed statement is.
+        doc=collections.read(bid,made['id'])
+        base_run=collections.apply(bid,made['id'],{'revision':collections.revision(doc),'run_id':'seen-1','status':'complete','coverage':{'scope':'arXiv cs.AI','checked':['arxiv']},'items':[]})
+        remember(bid,{'objects':[{'object_ref':titled,'content':{'title':'Planning ahead helps long agent tasks'}}]})
+        quiet=collections.apply(bid,made['id'],{'revision':base_run['revision'],'run_id':'seen-2','status':'complete','coverage':{'scope':'arXiv cs.AI','checked':['arxiv']},'items':[]})
+        assert not [c for c in quiet['changes'] if c['kind']=='finding'],quiet['changes']
+        remember(bid,{'objects':[{'object_ref':titled,'content':{'statement':'Agents that plan first finish more long tasks, by about a third.'}}]})
+        moved=collections.apply(bid,made['id'],{'revision':quiet['revision'],'run_id':'seen-3','status':'complete','coverage':{'scope':'arXiv cs.AI','checked':['arxiv']},'items':[]})
+        assert [c['finding'] for c in moved['changes'] if c['kind']=='finding']==[titled],moved['changes']
+        assert sum('findings_seen' in c for c in collections.read(bid,made['id'])['checks'])==1
+        # The coverage line names places checked and pages read separately.
+        summary=collections.check_summary({'run_id':'x','at':'2026-12-01T00:00:00Z','change_count':0,'no_change_verified':False,
+                                           'coverage':{'status':'partial','expected':['arxiv','blog'],'checked':['arxiv','https://a.example/1','https://a.example/2'],'failed':[],'basis':''}})
+        assert summary['coverage']['places_checked']==1 and summary['coverage']['pages_read']==2 and summary['coverage']['expected']==2
+
+        # An AI starting a chat sees what the workspace holds, and one lookup finds it, labelled, past chats last.
+        import workspace_summary
+        note=workspace_summary.note(bid)
+        assert 'Agent research' in note and 'finding' in note and 'workspace_context.py search' in note and 'not a limit' in note
+        import workspace_context
+        found=workspace_context.lookup(app,bid,'planning long tasks agents')
+        assert found['saved'] and found['saved'][0]['title']=='Planning ahead helps long agent tasks' and found['saved'][0]['kind']=='finding'
+        assert found['saved'][0]['sections']==['Agent research › Planning'] and 'not checked knowledge' in found['note']
+        rejects(lambda:workspace_context.lookup(app,bid,'   '),'words')
+        # A message that clearly matches saved knowledge names it by headline; small talk adds nothing.
+        assert any(r['title']=='Planning ahead helps long agent tasks' for r in workspace_context.related(bid,'Do agents that plan first finish long tasks better?'))
+        assert workspace_context.related_note(bid,'hi, how are you?')=='' and workspace_context.related_note(bid,'Write a haiku about autumn')==''
     print('Knowledge currency passed: sources kept as chosen, upkeep recorded, findings ordered and replaced as history, keepers shown, one change notice per run, reading across workspaces opt-in and read-only, starters current.')
 
 

@@ -3444,6 +3444,12 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         others=[a['name'] for a in installed_agents() if a.get('argv') and a['id']!=here and a['id']!='configured']
         return f"Other AI apps on this computer: {', '.join(others)}. The user can continue this chat in one of them. " if others else ''
 
+    def holdings_note(self, bid):
+        """What the workspace already holds and the one lookup that searches all of it (see workspace_summary.note)."""
+        import workspace_summary
+        try:return self.cached_read(('holdings',bid,str(workspace_root().resolve())),lambda:workspace_summary.note(bid),seconds=10)
+        except (OSError,ValueError):return ''
+
     def request_text(self, bid, text, history=None, schedule_id=None, organization_id=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 1024*1024:
             raise ValueError('Enter a request of up to 1 million characters, or attach a file for larger text.')
@@ -3485,12 +3491,11 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 f"AURA product: {PRODUCT_ROOT}\nOrganization workspace: {workspace_root()}\n"
                 # The shared guidance comes with the first message: every model read it first anyway, and that read cost a
                 # whole turn (about 45k tokens in Claude Code). Later messages in the chat use the short form.
-                +f"AURA's shared guidance ({PRODUCT_ROOT / 'CONTEXT.md'}) follows, so there is no need to read that file:\n<aura-context>\n"
-                +(PRODUCT_ROOT/'CONTEXT.md').read_text(encoding='utf-8').strip()+"\n</aura-context>\n"+
+                +workspace_chats.shared_guidance(tagged=True)+
                 f"For Python helpers, the running interpreter is {helper_python().as_posix()}. "
                 "Quote its full path for your shell; do not assume python3 is installed. The workspace is already set for helpers. Run each AURA helper as its own command (interpreter, the helper's full path, its arguments), not chained with other commands, pipes or redirects; AURA then runs its helpers without asking the person, apart from ones that remove records, set up or move a workspace, or share outside it. "
                 "A simple conversation does not need helper calls.\n"
-                f"Past work in other AI apps: {PRODUCT_ROOT / 'scripts/workspace_context.py'} recall --business-id {bid} --workspace \"{workspace_root()}\" --search <specific query>. "
+                +self.holdings_note(bid)+
                 f"Save new outputs under {getattr(self,'_output_root',workspace_root() / 'attachments' / bid / 'work')} unless the person chooses another place. "
                 +self.other_apps_line()+
                 "A schedule is real only once a scheduler that will run it has confirmed it; say which, or what is still missing.\n"
@@ -4020,6 +4025,12 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if recent_context:
                 prompt=prompt.replace('\nUser request:\n','\nSaved workspace context changed since your last request. Read current sources only if relevant:\n'+'\n'.join(r['path'] for r in recent_context)+'\nUser request:\n',1)
                 context_notes.append('Saved context: '+', '.join(r['label'] for r in recent_context[:3])+'.')
+            # Saved knowledge that clearly matches this message, named by headline (here and in readable workspaces):
+            # what exists for this question, for the AI to judge. Nothing is added when nothing clearly matches.
+            if not welcome and keep_warm_id is None and not text.lstrip().startswith('/'):
+                try:matches=workspace_context.related_note(bid,text)
+                except (OSError,ValueError):matches=''
+                if matches:prompt=prompt.replace('\nUser request:\n','\n'+matches+'User request:\n',1)
             inherited_changes=workspace_context.changes((chat or {}).get('context_revisions',[]),inherited_context['references'])
             if inherited_changes:context_notes.append('Saved context changed: '+', '.join(inherited_changes[:4])+'.')
             if not reuse_context and self.profile().get('working_preferences') and not any((welcome,keep_warm_id is not None)):
