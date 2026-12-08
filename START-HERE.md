@@ -40,7 +40,7 @@ Your AI needs two things:
 
 Setup handles both for the apps it connects. For other apps, use the simplest option the app supports:
 
-- **Agent Skills:** install the included `skills/viraltrac-aura/` Skill the way your app normally installs Skills.
+- **Agent Skills:** in AURA, **AI apps → Use AURA in your AI apps everywhere → Add** puts AURA's Skill in that app and keeps it current, so the app knows what you keep in AURA from any folder. You can also install the included `skills/viraltrac-aura/` Skill the way your app normally installs Skills.
 - **Persistent instructions:** add the short instruction in [docs/attachment.md](docs/attachment.md).
 - **Working inside the AURA folder:** apps that read `AGENTS.md`, `CLAUDE.md` or `GEMINI.md` need nothing extra.
 

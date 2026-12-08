@@ -183,7 +183,7 @@ def lookup(app,bid,query,limit=8):
 RELATED_KINDS={'Insight','DecisionRecord','BusinessClaim','ProductService','Objective','Asset','ProcessExtension','Opportunity'}
 
 
-def related(bid,text,limit=4):
+def related(bid,text,limit=4,others=True):
     """Saved findings, decisions and files that clearly share words with a request, here and in workspaces this one
     may read, named by headline. It shows what exists for this question so the AI can judge it; it decides nothing,
     and says nothing when nothing clearly matches. A question about a topic looks like general knowledge otherwise."""
@@ -201,23 +201,33 @@ def related(bid,text,limit=4):
         if obj.get('object_type') not in RELATED_KINDS or not clear(row) or obj.get('status') in {'superseded','archived'}:continue
         collection=((obj.get('extensions') or {}).get('businessos') or {}).get('collection')
         kind='collection' if collection else KIND_NAMES.get(obj['object_type'],obj['object_type'])
-        rows.append({'kind':kind,'title':collections.headline(obj) if obj['object_type']=='Insight' else row['title'][:140],'status':obj.get('status') if obj['object_type']=='Insight' else None,'where':''})
+        rows.append({'kind':kind,'title':collections.headline(obj) if obj['object_type']=='Insight' else row['title'][:140],'status':obj.get('status') if obj['object_type']=='Insight' else None,
+                     'checked':_day(obj.get('reviewed_at') or obj.get('updated_at')),'where':''})
         if len(rows)>=limit:break
-    if len(rows)<limit:
+    if others and len(rows)<limit:
         try:
             from workspace_reading import search as other_workspace_search
             for row in other_workspace_search(text,limit*3):
                 if row.get('object_type') not in RELATED_KINDS or not clear(row) or row.get('status') in {'superseded','archived'}:continue
-                rows.append({'kind':KIND_NAMES.get(row['object_type'],row['object_type']),'title':str(row.get('title',''))[:140],'status':row.get('status') if row.get('object_type')=='Insight' else None,'where':row['workspace']})
+                try:saved=json.loads(Path(row['path']).read_text(encoding='utf-8'))
+                except (OSError,ValueError):saved={}
+                rows.append({'kind':KIND_NAMES.get(row['object_type'],row['object_type']),'title':str(row.get('title',''))[:140],'status':row.get('status') if row.get('object_type')=='Insight' else None,
+                             'checked':_day(saved.get('reviewed_at') or saved.get('updated_at') or row.get('updated_at')),'where':row['workspace']})
                 if len(rows)>=limit:break
         except (OSError,ValueError):pass
     return rows
 
 
+def _day(value):
+    return str(value)[:10] if isinstance(value,str) and len(value)>=10 else ''
+
+
 def related_note(bid,text):
     rows=related(bid,text)
     if not rows:return ''
-    line=lambda r:f"- {r['kind']}: {r['title']}"+(f" ({r['status']})" if r.get('status') else '')+(f" · from {r['where']}" if r['where'] else '')
+    # Status and the day it was last checked, so the AI can judge whether it is current enough for this question.
+    facts=lambda r:', '.join(x for x in (r.get('status'),'checked '+r['checked'] if r.get('checked') else '') if x)
+    line=lambda r:f"- {r['kind']}: {r['title']}"+(f" ({facts(r)})" if facts(r) else '')+(f" · from {r['where']}" if r['where'] else '')
     return ('Saved knowledge that shares words with this request (open what looks relevant with the search helper; it may help, or not):\n'+'\n'.join(line(r) for r in rows)+'\n')
 
 

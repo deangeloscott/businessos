@@ -110,7 +110,7 @@ skills/viraltrac-aura/
 
 `setup.py` reports that source path, but it deliberately does not guess how every harness installs Skills or persistent instructions.
 
-If the host supports Agent Skills, install/copy the bundled Skill using that host's normal personal/global Skill mechanism. If Skills are unavailable, use the minimal persistent instruction from `docs/attachment.md` through the host's normal instruction mechanism.
+If the host supports Agent Skills, add AURA's personal Skill with `scripts/workspace_everywhere.py add --app <claude|codex|pi|omp|hermes|antigravity>` (the same as **AI apps → Use AURA in your AI apps everywhere**): it goes in that app's own personal skills folder, names the person's topics from workspaces that allow reading, and AURA keeps it current. Otherwise install/copy the bundled Skill using that host's normal personal/global Skill mechanism. If Skills are unavailable, use the minimal persistent instruction from `docs/attachment.md` through the host's normal instruction mechanism.
 
 If the model is already working inside the AURA folder and the harness automatically honors project instructions such as `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md`, do not add redundant configuration just to say attachment occurred.
 

@@ -468,6 +468,9 @@ def handler_for(app):
                 elif route == '/api/schedules/history':
                     result=workspace_schedules.history(query.get('id',''),[workspace_root(),*(row['path'] for row in app.recent_workspaces())])
                     self.send(200,json.loads(app.connections.redact(json.dumps(result))))
+                elif route == '/api/everywhere':
+                    import workspace_everywhere
+                    self.send(200, workspace_everywhere.status())
                 elif route == '/api/startup':
                     self.send(200, app.startup_settings())
                 elif route == '/api/updates':
@@ -1126,6 +1129,16 @@ def handler_for(app):
                         app.connections.remove(data.get('provider'))
                         app.option_cache.clear()
                         self.send(200, app.connections.rows())
+                    elif route == '/api/everywhere':
+                        # The AURA skill in an app's personal skills, and Claude Code's message hook: added or removed only here.
+                        import workspace_everywhere as everywhere
+                        action, kind = data.get('action'), data.get('app', '')
+                        if action == 'add':everywhere.add_skill(kind)
+                        elif action == 'remove':everywhere.remove_skill(kind)
+                        elif action == 'hook-on':everywhere.hook_on()
+                        elif action == 'hook-off':everywhere.hook_off()
+                        else:raise ValueError('Choose to add or remove AURA for an app.')
+                        self.send(200, everywhere.status());return
                     elif route == '/api/startup':
                         changes = {name: data[name] for name in ('enabled', 'shortcut') if name in data}
                         if not changes or any(not isinstance(value, bool) for value in changes.values()):

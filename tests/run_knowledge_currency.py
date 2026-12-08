@@ -240,6 +240,26 @@ def main():
         assert found['saved'] and found['saved'][0]['title']=='Planning ahead helps long agent tasks' and found['saved'][0]['kind']=='finding'
         assert found['saved'][0]['sections']==['Agent research › Planning'] and 'not checked knowledge' in found['note']
         rejects(lambda:workspace_context.lookup(app,bid,'   '),'words')
+        # Apps used directly read the same map from their instruction file; a chat then doesn't repeat it.
+        import workspace_guidance
+        workspace_guidance.attach('claude',ROOT,root)
+        held=workspace_summary.holdings(bid)
+        assert 'Agent research' in (root/'CLAUDE.md').read_text(encoding='utf-8') and workspace_guidance.carries_map('claude',root,held)
+        assert not workspace_guidance.carries_map('antigravity',root,held),'an app without an instruction file still gets the map in its chat'
+        # AURA in the apps everywhere: its own skill and Claude Code's message hook, added and removed without touching anything else.
+        import workspace_everywhere as everywhere
+        home=base/'home';(home/'.claude').mkdir(parents=True)
+        (home/'.claude'/'settings.json').write_text(json.dumps({'model':'x','hooks':{'UserPromptSubmit':[{'hooks':[{'type':'command','command':'echo mine'}]}]}}))
+        foreign=home/'.codex'/'skills'/everywhere.NAME/'SKILL.md';foreign.parent.mkdir(parents=True);foreign.write_text('---\nname: viraltrac-aura\n---\nsomeone else')
+        with patch.dict(os.environ,{'CLAUDE_CONFIG_DIR':str(home/'.claude'),'CODEX_HOME':str(home/'.codex')}):
+            assert everywhere.add_skill('claude',home)['status']=='current' and 'AURA' in everywhere.skill_path('claude',home).read_text(encoding='utf-8')
+            rejects(lambda:everywhere.add_skill('codex',home),'did not write')
+            assert everywhere.remove_skill('codex',home)['status']=='other' and foreign.read_text()=='---\nname: viraltrac-aura\n---\nsomeone else'
+            everywhere.hook_on(home);assert everywhere.hook_status(home)
+            everywhere.hook_off(home)
+            assert json.loads((home/'.claude'/'settings.json').read_text())=={'model':'x','hooks':{'UserPromptSubmit':[{'hooks':[{'type':'command','command':'echo mine'}]}]}}
+            assert everywhere.remove_skill('claude',home)['status']=='not added' and not everywhere.skill_path('claude',home).exists()
+        assert 'What this workspace already holds' not in workspace_summary.note(bid,held='') and 'workspace_context.py search' in workspace_summary.note(bid,held='')
         # A message that clearly matches saved knowledge names it by headline; small talk adds nothing.
         assert any(r['title']=='Planning ahead helps long agent tasks' for r in workspace_context.related(bid,'Do agents that plan first finish long tasks better?'))
         assert workspace_context.related_note(bid,'hi, how are you?')=='' and workspace_context.related_note(bid,'Write a haiku about autumn')==''

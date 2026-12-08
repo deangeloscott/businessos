@@ -2243,6 +2243,21 @@ document.addEventListener('change',event=>{
 /* AI apps: one card per AI app on this computer, saying where it stands (signed in, plan and limits, permissions,
    version) with that app's own actions beside it. Each piece comes from what AURA already reads; the sign-in check
    fills in when it finishes. */
+/* AURA in your AI apps everywhere: the AURA skill in each app's own skills, so a question about your work or a topic you
+   keep knowledge on is recognised from any folder, and for Claude Code an optional message hook. Each is added or
+   removed only here; the app decides when to use the skill. */
+async function paintEverywhere(apps,here){
+  const host=$('#ai-everywhere');if(!host)return;
+  let data;try{data=await api('/api/everywhere');}catch{return;}
+  if(!here()||!host.isConnected)return;
+  const name=kind=>apps.find(a=>a.kind===kind)?.name||human(kind);
+  const rows=data.apps.filter(r=>apps.some(a=>a.kind===r.app));if(!rows.length){host.innerHTML='';return;}
+  const said={current:'Added',outdated:'Added · updating','not added':'Not added',other:'Another skill with this name is there',unreadable:'Couldn’t be read'};
+  host.innerHTML=`<div class="section-head"><h3>Use AURA in your AI apps everywhere</h3></div><p class="small-note">Adds AURA as a skill in each app, so it knows what you keep in AURA from any folder, not only here.${data.readable.length?` It names the topics in ${data.readable.map(esc).join(', ')}, the workspaces that allow reading.`:' Turn on reading for a workspace (in its settings) to have its topics named.'} The app decides when to use it.</p>`
+    +rows.map(r=>`<div class="ai-everywhere-row"><span><strong>${esc(name(r.app))}</strong><small>${esc(said[r.skill]||r.skill)}</small></span><span class="inline-actions">${r.skill==='other'?'':r.skill==='not added'?`<button type="button" class="secondary compact" data-everywhere="add" data-app="${esc(r.app)}">Add</button>`:`<button type="button" class="text-button" data-everywhere="remove" data-app="${esc(r.app)}">Remove</button>`}</span>${r.app==='claude'?`<label class="check-label ai-everywhere-hook"><input type="checkbox" data-everywhere-hook ${r.hook?'checked':''}><span>Also name matching saved findings as you type a message (Claude Code’s message hook; silent when nothing matches)</span></label>`:''}</div>`).join('');
+  host.querySelectorAll('[data-everywhere]').forEach(b=>b.onclick=()=>attempt(async()=>{b.disabled=true;await api('/api/everywhere',{action:b.dataset.everywhere,app:b.dataset.app});if(here())await paintEverywhere(apps,here);}));
+  const hook=host.querySelector('[data-everywhere-hook]');if(hook)hook.onchange=()=>attempt(async()=>{await api('/api/everywhere',{action:hook.checked?'hook-on':'hook-off'});if(here())await paintEverywhere(apps,here);});
+}
 async function openYourAI(options){
   $('#more-dialog').close();const refresh=options?.refresh===true;
   const business=state.business,scope=JSON.stringify([state.data?.workspace,business]),here=()=>scope===JSON.stringify([state.data?.workspace,state.business])&&panelShowing('ai-apps');
@@ -2266,7 +2281,9 @@ async function openYourAI(options){
     <div class="inline-actions">${on?`<button type="button" class="text-button" data-ai-models="${esc(a.kind)}">Models</button><button type="button" class="text-button" data-ai-permissions="${esc(a.kind)}">Permissions</button>`:`<button type="button" class="secondary compact" data-ai-connect="${esc(a.kind)}">Connect</button>`}${signin?`<button type="button" class="text-button" data-terminal-run="${esc(signin)}" data-ai-signin="${esc(a.kind)}" hidden>Sign in</button>`:''}${a.latest?`<button type="button" class="text-button" data-terminal-run="${esc(a.update)}">Update</button>`:''}</div></section>`;
   };
   $('#detail-content').innerHTML=(apps.length?apps.map(card).join(''):'<p>No AI apps found on this computer yet.</p>')
+    +'<section class="ai-everywhere" id="ai-everywhere" aria-live="polite"></section>'
     +`<div class="ai-more"><button type="button" class="text-button" data-settings-open="accounts-settings">When a plan runs out, and more accounts →</button><button type="button" class="text-button" data-settings-open="api-connections">API keys →</button><button type="button" class="text-button" data-settings-open="app-versions">Check for app updates →</button><button type="button" class="text-button" data-ai-connect="">Connect another app →</button></div>`;
+  paintEverywhere(apps,here);
   if(!connected.size)return;
   // Apps that sign in to model providers themselves: which plans their models come from, and a sign-in for the rest.
   for(const el of document.querySelectorAll('[data-ai-plans]')){

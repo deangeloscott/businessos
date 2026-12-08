@@ -434,12 +434,12 @@ def _covers(workspace):
     except (OSError, ValueError, KeyError):return name
 
 
-def note(bid):
+def note(bid, held=None):
     """The lines a chat's first message or a scheduled run gets: what this workspace already holds, and the one lookup
     that searches all of it. It shows what exists so the AI can judge relevance itself (a question about a topic looks
     like general knowledge otherwise); it asks for no step and limits nothing."""
     from _common import PRODUCT_ROOT
-    held = holdings(bid)
+    held = holdings(bid) if held is None else held
     return (("What this workspace already holds (saved records: a starting point, not a limit; go further whenever the request needs it):\n" + held + "\n" if held else '') +
             "Look up anything saved (findings, decisions, facts, collections and their results, files, its own methods, AURA's playbooks and workflows, "
             f"readable workspaces and past chats) in one step: {PRODUCT_ROOT / 'scripts/workspace_context.py'} search --business-id {bid} --workspace \"{workspace_root()}\" --search <words>.\n")

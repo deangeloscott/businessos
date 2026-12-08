@@ -39,6 +39,11 @@ def plant(bid):
 TEST_FOLDERS=[]  # the check's throwaway folders: Codex chats started in them are archived when the check ends
 
 
+# In test mode Pi and OMP keep no session (so nothing lands in their history), so there is nothing to continue:
+# their continue steps are reported as skipped rather than failed.
+UNSAVED={'pi','omp'}
+
+
 def test_mode(kind):
     """AURA's test mode, so the check's chats stay out of the person's own app history (Claude Code's projects, Pi's
     and OMP's sessions; Antigravity's are deleted when the check ends). Codex runs normally, because its unsaved test
@@ -107,6 +112,7 @@ def restart_check(kind,use,timeout,note):
             note(kind,'plumbing: restart noticed',seen.get('can_continue') and seen.get('state') in {'interrupted','uncertain'},seen.get('message') or seen.get('state',''),started)
             # As Continue chat does: AURA prepares the careful resume message, then it is sent.
             ready=request(port,token,'/api/chats/recovery',{'business':bid,'id':job['chat_id'],'action':'prepare','revision':seen.get('revision'),'reviewed':seen.get('state')=='uncertain'})
+            if kind in UNSAVED:note(kind,'plumbing: restart continues',None,'skipped: test mode keeps no session to continue');return
             started=time.monotonic();after=request(port,token,'/api/chat',{'business':bid,'text':ready.get('draft') or 'Continue.','history':[],'connection':use,'chat_id':job['chat_id']})
             end=time.monotonic()+timeout
             while time.monotonic()<end and after.get('status')=='working':
@@ -145,8 +151,9 @@ def main():
         rows=[];saved_by=None
         def note(kind,check,ok,detail='',started=None,job=None):
             usage=(job or {}).get('usage') or {};tokens=(usage.get('input_tokens') or 0)+(usage.get('output_tokens') or 0)
-            rows.append((kind,check,'pass' if ok else 'FAIL',f'{time.monotonic()-started:.0f}s' if started else '',f'{tokens:,} tokens' if tokens else '',detail[:160]))
-            print(f'{kind:<12} {check:<22} {"pass" if ok else "FAIL":<5} {detail[:600]}',flush=True)
+            result='skip' if ok is None else 'pass' if ok else 'FAIL'
+            rows.append((kind,check,result,f'{time.monotonic()-started:.0f}s' if started else '',f'{tokens:,} tokens' if tokens else '',detail[:160]))
+            print(f'{kind:<12} {check:<22} {result:<5} {detail[:600]}',flush=True)
         try:
             for kind in chosen:
                 if kind not in installed:note(kind,'installed',False,'not installed or has no command on this computer');continue
@@ -179,8 +186,10 @@ def main():
                     started=time.monotonic();long=call('/api/chat',{'business':bid,'text':LONG,'history':[],'connection':use});time.sleep(4)
                     call('/api/chat/stop',{'business':bid,'id':long['id']});stopped=wait(long,60)
                     note(kind,'plumbing: stop',stopped['status'] in {'stopped','complete'},stopped['status'],started,stopped)
-                    started=time.monotonic();after=wait(call('/api/chat',{'business':bid,'text':'Reply with: ok','history':[],'connection':use,'chat_id':long['chat_id']}),a.timeout)
-                    note(kind,'plumbing: continue',after['status']=='complete',after.get('error_detail') or after['status'],started,after)
+                    if kind in UNSAVED:note(kind,'plumbing: continue',None,'skipped: test mode keeps no session to continue')
+                    else:
+                        started=time.monotonic();after=wait(call('/api/chat',{'business':bid,'text':'Reply with: ok','history':[],'connection':use,'chat_id':long['chat_id']}),a.timeout)
+                        note(kind,'plumbing: continue',after['status']=='complete',after.get('error_detail') or after['status'],started,after)
                     try:restart_check(kind,use,a.timeout,note)
                     except Exception as error:note(kind,'plumbing: restart',False,str(error))
                 else:
@@ -199,7 +208,8 @@ def main():
             archived=archive_codex_tests()
             if archived:print(f'Archived {archived} Codex test chat(s), so they stay out of your Codex recents.',flush=True)
         failed=[r for r in rows if r[2]=='FAIL']
-        print(f"\n{len(rows)-len(failed)} passed, {len(failed)} failed"+(f" ({sum(r[1].startswith('plumbing') for r in failed)} plumbing)" if failed else ''))
+        skipped=sum(r[2]=='skip' for r in rows)
+        print(f"\n{len(rows)-len(failed)-skipped} passed, {len(failed)} failed"+(f", {skipped} skipped" if skipped else '')+(f" ({sum(r[1].startswith('plumbing') for r in failed)} plumbing)" if failed else ''))
         size=(ROOT/'CONTEXT.md').stat().st_size;print(f'CONTEXT.md is {size:,} bytes; every AI reads it, so keep it lean.')
         raise SystemExit(1 if any(r[1].startswith('plumbing') for r in failed) else 0)
 

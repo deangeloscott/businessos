@@ -17,13 +17,45 @@ START, END = '<!-- AURA workspace attachment -->', '<!-- /AURA workspace attachm
 
 
 def attachment_block(product, workspace):
-    """The one managed pointer: go straight to the shared guidance."""
+    """The one managed pointer: go straight to the shared guidance, with a short map of what the workspace holds, so an
+    app used directly (not through AURA's chat) sees it too. AURA refreshes the map when it opens and after work changes it."""
     product = Path(product)
     return (START + f'\nFor organizational work, read `{product / "CONTEXT.md"}` once, unless AURA already gave you its text in this chat. AURA product folder: `{product}`.\n'
             f'Organization workspace: `{workspace}`. Use AURA helpers with BUSINESSOS_WORKSPACE set to this folder. '
             'Resolve the intended business; do not guess across businesses.\n'
             'The user owns this workspace. Customize its optional visual interface in an organization-owned copy, '
-            f'using `{product / "docs/visual-workspace.md"}`.\n' + END)
+            f'using `{product / "docs/visual-workspace.md"}`.\n' + workspace_map(product, workspace) + END)
+
+
+MAP_HEADING = 'What this workspace holds (kept current by AURA; a starting point, not a limit):'
+
+
+def workspace_map(product, workspace):
+    """What each organization here holds, and the one lookup that searches it. Empty when nothing is saved yet."""
+    try:
+        from _common import workspace_scope, business_directory
+        import workspace_summary
+        with workspace_scope(workspace):
+            businesses = business_directory()
+            held = [workspace_summary.holdings(b['id']) for b in businesses[:3]]
+            ids = [b['id'] for b in businesses[:3]]
+    except Exception:return ''  # the pointer above still works without the map
+    held = [h for h in held if h]
+    if not held:return ''
+    search = f'`{Path(product) / "scripts/workspace_context.py"}` search --business-id {ids[0] if len(ids) == 1 else "<id>"} --search <words>'
+    return MAP_HEADING + '\n' + '\n'.join(held) + f'\nLook up anything saved with {search}.\n'
+
+
+def carries_map(kind, workspace, held):
+    """Whether the instruction file this app reads already carries this map, so a chat need not repeat it."""
+    names = {'claude': ('CLAUDE.md', '.claude/CLAUDE.md'), 'codex': ('AGENTS.md',), 'pi': ('AGENTS.md', 'AGENTS.override.md'), 'omp': ('AGENTS.md',),
+             'hermes': ('.hermes.md', 'HERMES.md', 'AGENTS.override.md', 'AGENTS.md', 'CLAUDE.md')}.get(kind, ())
+    if not held:return False
+    for name in names:
+        try:text = (Path(workspace) / name).read_text(encoding='utf-8')
+        except OSError:continue
+        if START in text and held in text:return True
+    return False
 
 
 def attach(kind, product, workspace):

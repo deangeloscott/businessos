@@ -556,6 +556,14 @@ def approve_once(options):
     return None
 
 
+def refresh_map(root):
+    """Bring the workspace map in the apps' instruction files up to date; written only when it changed."""
+    try:workspace_guidance.refresh(PRODUCT_ROOT,Path(root))
+    except Exception:pass  # the map is a convenience; chats and AURA's own notes carry the same information
+    try:__import__('workspace_everywhere').refresh_skills()  # the AURA skill in the apps, where the person added it
+    except Exception:pass
+
+
 class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneMessages, workspace_services.ServiceWatch):
     def __init__(self, agent=None, interface=None, settings_file=None):
         self.token = secrets.token_urlsafe(32)
@@ -684,6 +692,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             elif choice:
                 self.select_agent(choice, saved.get('workspace_write') is True)
         if business_directory():
+            threading.Thread(target=lambda:__import__('workspace_everywhere').refresh_skills(),daemon=True,name='aura-skills').start()
             try:
                 workspace_guidance.refresh(PRODUCT_ROOT,workspace_root())
             except (OSError,ValueError):
@@ -1896,6 +1905,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if job['status']=='complete' and not job.get('keep_warm'):
                 if candidate:candidate={**candidate,'title':self.connections.redact(candidate['title']),'summary':self.connections.redact(candidate['summary'])}
                 workspace_chats.update(chat,shown,candidate)
+                # The workspace map in the apps' own instruction files follows what this chat may have saved.
+                threading.Thread(target=refresh_map,args=(chat.get('workspace') or str(workspace_root()),),daemon=True,name='aura-map').start()
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix('.tmp')
         temporary.write_text(json.dumps(shown), encoding='utf-8')
@@ -3445,10 +3456,14 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         return f"Other AI apps on this computer: {', '.join(others)}. The user can continue this chat in one of them. " if others else ''
 
     def holdings_note(self, bid):
-        """What the workspace already holds and the one lookup that searches all of it (see workspace_summary.note)."""
+        """What the workspace already holds and the one lookup that searches all of it (see workspace_summary.note).
+        When the instruction file this app reads already carries the same map, only the lookup line is added."""
         import workspace_summary
-        try:return self.cached_read(('holdings',bid,str(workspace_root().resolve())),lambda:workspace_summary.note(bid),seconds=10)
+        root=workspace_root()
+        try:held=self.cached_read(('holdings',bid,str(root.resolve())),lambda:workspace_summary.holdings(bid),seconds=10)
         except (OSError,ValueError):return ''
+        carried=workspace_guidance.carries_map(self.native_kind(self.connection_kind),root,held)
+        return workspace_summary.note(bid,held='' if carried else held)
 
     def request_text(self, bid, text, history=None, schedule_id=None, organization_id=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 1024*1024:

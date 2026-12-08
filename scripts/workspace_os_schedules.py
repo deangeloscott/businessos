@@ -605,6 +605,11 @@ def run(ident):
                 {'openai-api':'openai','gemini':'google'}.get(prefix,prefix) if task.get('billing_access') in {'api','openrouter'} else ''
             if provider in MODEL_NAMES:record['error']=(billing_help(provider,link=False)+' Details: '+record['error'])[:900]
     finally:
+        try:
+            import workspace_guidance
+            workspace_guidance.refresh(PRODUCT_ROOT,Path(task['workspace']))  # the map in the apps' instruction files follows what this run saved
+            __import__('workspace_everywhere').refresh_skills()
+        except Exception:pass
         history=(runs(ident)+[record])[-20:]
         try:
             if definition_path(ident).is_file():  # removed while it ran: leave nothing behind
