@@ -631,6 +631,8 @@ def _object_index(business_id,diagnostics):
     return index
 
 def object_title(obj):
+    headline=((obj.get('extensions') or {}).get('businessos') or {}).get('title') if obj.get('object_type')=='Insight' and isinstance(obj.get('extensions'),dict) else None
+    if isinstance(headline,str) and headline.strip():return headline.strip()
     return next((obj.get(key) for key in ('title','name','subject_name','statement','decision','summary','business_role','purpose','description','conclusion','task','display_name','asset_type') if isinstance(obj.get(key),str) and obj[key].strip()),obj.get('id') or obj.get('object_type','Object'))
 
 def describe_object(obj,path):

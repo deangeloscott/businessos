@@ -162,7 +162,9 @@ def _persist(bid,bundle,created_paths):
         links += item.get('evidence_links',[]);status=item.get('status') or 'candidate'
         if status in {'supported','active'} and not links:raise ValueError(f'insight {n} status={status} requires supporting observations/evidence')
         iid=item.get('id') or _id('ins',f'{bid}:{seed}:{item.get("statement")}');ext=dict(item.get('extensions',{}));ext.update({k:v for k,v in _method_extensions(workflow_id,method_type,method_ref).items() if k not in ext})
-        ins=_base('Insight',iid,bid,ts);ins.update({'domain':item.get('domain') or domain,'insight_type':item.get('insight_type') or 'research_insight',**({'title':str(item['title']).strip()} if isinstance(item.get('title'),str) and item['title'].strip() else {}),'statement':item.get('statement'),'subject_refs':item.get('subject_refs',[]),'evidence_links':links,'scope':item.get('scope',{}),'status':status,'reviewed_at':item.get('reviewed_at'),'extensions':ext});_validate('Insight',ins);ins_objs.append(ins)
+        if isinstance(item.get('title'),str) and item['title'].strip():  # the one-line headline, kept where every AURA version reads it
+            ext['businessos']={**(ext.get('businessos') or {}),'title':' '.join(item['title'].split())[:160]}
+        ins=_base('Insight',iid,bid,ts);ins.update({'domain':item.get('domain') or domain,'insight_type':item.get('insight_type') or 'research_insight','statement':item.get('statement'),'subject_refs':item.get('subject_refs',[]),'evidence_links':links,'scope':item.get('scope',{}),'status':status,'reviewed_at':item.get('reviewed_at'),'extensions':ext});_validate('Insight',ins);ins_objs.append(ins)
     ins_ids=[i['id'] for i in ins_objs]
 
     cmp_objs=[]

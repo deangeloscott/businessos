@@ -134,7 +134,9 @@ def findings(bid,ident,limit=30,at=None):
 
 def headline(obj,limit=140):
     """A finding's one-line headline: its title, or the start of its statement when it has none."""
-    if isinstance(obj.get('title'),str) and obj['title'].strip():return obj['title'].strip()
+    saved=(((obj.get('extensions') or {}).get('businessos')) or {}).get('title') if isinstance(obj.get('extensions'),dict) else None
+    for title in (saved,obj.get('title')):
+        if isinstance(title,str) and title.strip():return title.strip()
     text=' '.join(str(obj.get('statement') or '').split())
     first=text.split('. ')[0].split(': ')[0]
     text=first if 12<=len(first)<=limit else text

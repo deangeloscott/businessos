@@ -169,6 +169,15 @@ def remember(business_id,payload):
         old_extensions=obj.get('extensions') if isinstance(obj.get('extensions'),dict) and not item.get('replace_extensions') else {}
         supplied_extensions=content.pop('extensions',{})
         if not isinstance(supplied_extensions,dict):raise ValueError(f'{row["key"]} content.extensions must be an object when supplied.')
+        if typ=='Insight':
+            # A finding's one-line headline lives in its extensions, which every AURA version reads, so a workspace stays
+            # readable by the release before it (and one-click rollback keeps working). `title` is accepted as written.
+            headline=content.pop('title',None)
+            if headline is None and isinstance(obj.get('title'),str):headline=obj.pop('title')  # saved at the top by an early 0.9 build
+            obj.pop('title',None)
+            if headline is not None:
+                if not isinstance(headline,str) or not headline.strip() or len(headline)>160:raise ValueError(f'{row["key"]} title must be one line of up to 160 characters.')
+                supplied_extensions=_merge_extensions(supplied_extensions,{'businessos':{'title':' '.join(headline.split())}})
         obj.update(content)
         if typ=='Asset' and 'location_reference' in content:
             obj['location_reference']=workspace_relative(obj['location_reference'])

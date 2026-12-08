@@ -181,7 +181,7 @@ window.auraHQ=(()=>{
     const status=f=>f.status==='contradicted'?'Challenged':Date.parse(f.extensions?.businessos?.review_after)<=Date.now()?'Needs review':({candidate:'Unverified',stale:'Out of date',supported:'Supported',active:'Supported'})[f.status]||'Unverified';
     const priority=f=>({'Challenged':0,'Needs review':1})[status(f)]??2;
     findings.sort((a,b)=>priority(a.data)-priority(b.data));
-    details(area.name,findings.map(r=>`<button class="row" data-hq-finding="${esc(r.ref)}" data-area="${esc(id)}"><span class="row-text"><strong>${esc(r.data.title||r.data.statement)}</strong><small class="row-meta">${esc(status(r.data))}</small></span></button>`).join('')+`<button class="secondary" data-prompt="${esc('Review our saved findings about '+area.name+' and recommend a next step.')}">Ask about ${esc(area.name)}</button>`);
+    details(area.name,findings.map(r=>`<button class="row" data-hq-finding="${esc(r.ref)}" data-area="${esc(id)}"><span class="row-text"><strong>${esc(r.data.extensions?.businessos?.title||r.data.statement)}</strong><small class="row-meta">${esc(status(r.data))}</small></span></button>`).join('')+`<button class="secondary" data-prompt="${esc('Review our saved findings about '+area.name+' and recommend a next step.')}">Ask about ${esc(area.name)}</button>`);
   }
   // A workspace whose only focus is research is about topics, not a business.
   const researchOnly=()=>{const areas=window.auraFocus?.cached()?.areas||[];return areas.length>0&&areas.every(a=>a.id==='research');};
