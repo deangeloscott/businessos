@@ -4870,15 +4870,19 @@ async function loadChatModelEfforts(){
   }catch(e){if(request===state.chatEffortRequest&&draft===state.chatModelDraft&&kind===draft.kind&&model===draft.model&&draft.scope===chatScope())notice(humanError(e),true);}
 }
 async function loadChatAccounts(){
-  const draft=state.chatModelDraft,host=$('#chat-account-options'),model=draft.model,kind=draft.kind;if(!host||draft.target)return;
+  const draft=state.chatModelDraft,host=$('#chat-account-options'),model=draft.model,kind=draft.kind,credential=draft.credential||'';if(!host||draft.target)return;
+  if(credential){host.innerHTML='';return;}
   host.innerHTML='<p class="small-note">Reading account choices…</p>';
   try{
     const result=await api('/api/accounts/choices',{business:state.business,app:kind,model});
-    if(draft!==state.chatModelDraft||model!==draft.model||kind!==draft.kind||!host.isConnected)return;
+    if(draft!==state.chatModelDraft||model!==draft.model||kind!==draft.kind||credential!==(draft.credential||'')||!host.isConnected)return;
     draft.accountChoices=result;const rows=result.accounts||[];
     let current=kind==='omp'?(state.chatMeta?.connection?.native_account||draft.native_account||''):kind==='claude'?(state.chatMeta?state.chatMeta.account_id||'':Object.hasOwn(draft,'account_id')?draft.account_id:result.claude_default||''):(rows.find(r=>r.active)?.id||'');
+    if(Object.hasOwn(draft,'accountChoice'))current=draft.accountChoice;
+    if(current&&!rows.some(r=>r.id===current))current=kind==='codex'?(rows.find(r=>r.active)?.id||''):'';
+    draft.accountChoice=current;
     host.innerHTML=`<label>Account<select id="chat-account-choice" ${!rows.length?'disabled':''}>${kind!=='codex'?`<option value="">${kind==='omp'?'Let OMP choose':kind==='claude'?'Claude Code sign-in':'Managed by '+esc(appName(kind))}</option>`:''}${rows.map(r=>`<option value="${esc(r.id)}" ${r.id===current?'selected':''}>${esc(r.nickname||r.email||r.id)}${r.active?' · current':''}</option>`).join('')}</select></label><p class="small-note">${esc(kind==='codex'?'Changes Codex’s shared sign-in on this computer. AURA waits for its active Codex chats.':result.note||'Used for this chat.')} <button type="button" class="text-button" id="chat-manage-accounts">Manage accounts</button></p>`;
-  }catch(error){if(draft===state.chatModelDraft&&host.isConnected)host.innerHTML=`<p class="small-note">Account choices could not be read. <button type="button" class="text-button" id="chat-accounts-retry">Try again</button> <button type="button" class="text-button" id="chat-manage-accounts">Manage accounts</button></p>`;}
+  }catch(error){if(draft===state.chatModelDraft&&model===draft.model&&kind===draft.kind&&credential===(draft.credential||'')&&host.isConnected)host.innerHTML=`<p class="small-note">Account choices could not be read. <button type="button" class="text-button" id="chat-accounts-retry">Try again</button> <button type="button" class="text-button" id="chat-manage-accounts">Manage accounts</button></p>`;}
 }
 async function saveChatModel(){
   const draft=state.chatModelDraft;if(draft.scope!==chatScope())throw new Error('The chat changed. Reopen its model settings.');
@@ -4914,7 +4918,8 @@ document.addEventListener('click',event=>attempt(async()=>{
 document.addEventListener('input',event=>{if(event.target.id==='chat-model-search'){state.chatModelLimit=60;paintChatModels();}});
 document.addEventListener('change',event=>{
   if(event.target.id==='profile-picture-input')attempt(()=>saveProfilePicture(event.target.files[0]));
-  if(event.target.id==='chat-model-app')attempt(async()=>{state.chatModelView=null;Object.assign(state.chatModelDraft,{kind:event.target.value,model:'',effort:'',credential:''});delete state.chatModelDraft.native_profile;delete state.chatModelDraft.native_account;delete state.chatModelDraft.account_id;$('#chat-model-options').innerHTML='<p>Loading models…</p>';await loadChatModelOptions();});
+  if(event.target.id==='chat-account-choice')state.chatModelDraft.accountChoice=event.target.value;
+  if(event.target.id==='chat-model-app')attempt(async()=>{state.chatModelView=null;Object.assign(state.chatModelDraft,{kind:event.target.value,model:'',effort:'',credential:''});delete state.chatModelDraft.native_profile;delete state.chatModelDraft.native_account;delete state.chatModelDraft.account_id;delete state.chatModelDraft.accountChoice;$('#chat-model-options').innerHTML='<p>Loading models…</p>';await loadChatModelOptions();});
 });
 document.addEventListener('submit',event=>{if(event.target.id==='account-form'){event.preventDefault();attempt(async()=>{const p=await api('/api/profile',{display_name:new FormData(event.target).get('display_name'),working_preferences:new FormData(event.target).get('working_preferences')});state.data.profile=p;applyProfile(p);$('#detail').close();});}});
 // Dismiss floating surfaces only after a complete outside click, never a drag.
