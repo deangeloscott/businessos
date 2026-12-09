@@ -4089,6 +4089,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 if account:env.update(workspace_accounts.claude_env(account))
             job = {'id': new_id(12), 'business_id': bid, 'status': 'working', 'reply': '', 'activity': [],
                    'created': time.time(), 'updated': time.time(), 'progress': 'Starting your AI'}
+            job['usage_account']=workspace_usage.selected_account(kind,saved_connection,account,workspace_accounts.load()['accounts'],
+                {r['id']:r['name'] for r in self.connections.rows()['items']} if credential else None)
             job['output_destination']=output_project['name'] if output_project else 'Workspace files'
             if getattr(self,'_catch_up_from',None):job['catch_up_from']=self._catch_up_from
             job.update(references=selected_context['references'],inherited_references=inherited_context['references'],files=files or [],goal_id=goal_id or '')

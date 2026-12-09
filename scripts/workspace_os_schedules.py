@@ -462,7 +462,7 @@ def _usage_row(task, run):
     except ValueError:return None
     row={k:usage[k] for k in workspace_usage.FIELDS if workspace_usage.number(usage.get(k)) is not None}
     if isinstance(run.get('cost_usd'),(int,float)):row.update(cost_usd=run['cost_usd'],cost_kind='est')
-    return {**row,'id':f"task-{task['id']}-{run.get('at')}",'chat_id':'','business_id':task.get('business_id',''),'at':at,
+    return {**row,**workspace_usage.account_fields(run.get('usage_account')),'id':f"task-{task['id']}-{run.get('at')}",'chat_id':'','business_id':task.get('business_id',''),'at':at,
             'agent':NAMES.get(task.get('app'),task.get('app',''))+' · scheduled','model':task.get('model',''),
             'billing':'api' if paid(task) else 'subscription','task':task.get('name',''),
             # The task's ID in the task list, which links it to its project or collection as a chat's ID does.

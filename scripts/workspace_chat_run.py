@@ -52,7 +52,7 @@ class ChatRun:
                 if session and event.get('type') in {'cache_warming_start','cache_warming_end'}:
                     session.warming_until=time.monotonic()+60 if event['type']=='cache_warming_start' else 0
                 if event.get('type')!='cache_warming_start':
-                    workspace_usage.maintenance(app.preferences,bid,chat,event)
+                    workspace_usage.maintenance(app.preferences,bid,chat,{**event,'usage_account':job.get('usage_account')})
                     try:app.save_preferences()
                     except OSError:job['usage_warning']='Native maintenance ran, but its usage report could not be saved.'
                 return

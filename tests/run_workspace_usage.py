@@ -131,6 +131,26 @@ def main():
     assert len(prefs['usage_receipts'])==1
     assert usage.summary(prefs,'a','chat')['totals']['cost_usd']==.25
     assert usage.summary(prefs,'b','chat')['requests']==0
+    # Concurrent requests retain their selected account, even if a chat or default changes before completion.
+    saved_accounts=[{'id':'one','app':'claude','nickname':'First account'},{'id':'two','app':'claude','nickname':'Second account'}]
+    first=usage.selected_account('claude',{},'one',saved_accounts)
+    second=usage.selected_account('claude',{},'two',saved_accounts)
+    by_account={};account_chat={'id':'accounts','account_id':'two'}
+    for ident,account,tokens in [('one',first,11),('two',second,17),('old',None,5)]:
+        request={'id':ident,'business_id':'a','updated':time.time(),'usage_account':account,'usage':{'input_tokens':tokens,'output_tokens':0,'cost_usd':tokens/100,'cost_kind':'est'}}
+        usage.record(by_account,request,account_chat,'Claude');usage.record(by_account,request,account_chat,'Claude')
+    saved_accounts[0]['nickname']='Renamed later'
+    grouped=usage.summary(by_account,'a','accounts','today')
+    assert grouped['totals']['input_tokens']==33 and grouped['requests']==3
+    assert sum(r.get('input_tokens',0) for r in grouped['account_groups'])==33
+    assert next(r for r in grouped['account_groups'] if r['id']=='claude:one')['name']=='First account'
+    assert next(r for r in grouped['account_groups'] if not r['id'])['input_tokens']==5
+    assert usage.selected_account('omp',{}) is None,'Automatic native account rotation must not be guessed'
+    assert usage.selected_account('claude',{},None,saved_accounts) is None
+    assert usage.selected_account('omp',{'native_account':'anthropic:7'})['id']=='omp:anthropic:7'
+    assert usage.selected_account('claude',{'credential':'saved-key'},'one',saved_accounts)['id']=='key:saved-key'
+    active=[{'id':'shared','app':'codex','active':True,'nickname':'Codex account'}]
+    assert usage.selected_account('codex',{},None,active)['id']=='codex:shared'
     assert usage.summary(prefs,'a','chat','today')['budget_costs']=={},'Unknown subscription-equivalent cost entered the API budget'
     # Native history can update a chat total without reassigning past spend to today.
     usage.remember(prefs,'chat',{'input_tokens':1000,'last':{'cached_input_tokens':500}},'session')

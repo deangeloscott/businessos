@@ -72,6 +72,7 @@ def main():
             wait(lambda:any(v.get('native_queue',{}).get('followUp')==['After this reply'] for v in updates))
             execution.queue_remove('After this reply');execution.steer('Clarify the current work')
             worker.join(8);assert not worker.is_alive() and out.get('reply')=='Applied clarification.',out
+            assert any(v.get('usage_account',{}).get('name')=='Named Claude' and v['usage_account']['id']=='omp:anthropic:7' for v in updates),'Native account identity was lost before usage recording'
         finally:execution._force_stop();worker.join(3)
         script.write_text(ACP);execution=Execution();out={};updates=[]
         def work_acp():

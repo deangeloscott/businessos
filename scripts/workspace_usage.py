@@ -143,6 +143,25 @@ def remember(preferences, chat_id, usage, scope='request'):
     return prior
 
 
+def selected_account(kind, connection, account_id=None, accounts=(), key_names=None):
+    """Snapshot a known selection before work starts; never guess the native app's automatic choice."""
+    credential=connection.get('credential')
+    if credential:
+        return {'id':'key:'+credential,'app':kind,'name':(key_names or {}).get(credential,'Saved API key'),'source':'selected'}
+    saved=next((a for a in accounts if a.get('app')==kind and (a.get('id')==account_id if kind=='claude' else a.get('active'))),None) if kind in {'claude','codex'} else None
+    if saved and connection.get('billing_access')!='api':
+        return {'id':kind+':'+saved['id'],'app':kind,'name':saved.get('nickname') or saved.get('email') or 'Saved account','source':'selected'}
+    native=connection.get('native_account')
+    if kind=='omp' and native:
+        return {'id':'omp:'+native,'app':kind,'name':native.split(':',1)[0]+' account #'+native.rsplit(':',1)[-1],'source':'selected'}
+    return None
+
+
+def account_fields(value):
+    if not isinstance(value,dict) or not value.get('id'):return {}
+    return {'account':{k:str(value[k])[:300] for k in ('id','app','name','source') if value.get(k)}}
+
+
 def record(preferences, job, chat, agent):
     usage = dict(job.get('usage') or {})
     if not chat:
@@ -168,7 +187,7 @@ def record(preferences, job, chat, agent):
     row = {k:usage[k] for k in (*FIELDS, 'cost_usd', 'cost_kind', 'billing') if k in usage}
     plan, measured = plan_share(job)
     if plan:row.update(plan=plan, plan_measured=measured)
-    rows.append(dict(row, id=job['id'], chat_id=chat['id'], business_id=job['business_id'],
+    rows.append(dict(row, **account_fields(job.get('usage_account')), id=job['id'], chat_id=chat['id'], business_id=job['business_id'],
                      at=job['updated'], agent=agent, model=job.get('model',chat.get('model', ''))))
     if len(rows) > 10000:
         preferences['usage_receipts'] = rows[-10000:]
@@ -217,7 +236,7 @@ def maintenance(preferences,business,chat,event):
     else:
         prior=snapshots.setdefault(chat['id'],{})
         prior.update(combine([prior,row]))
-    records.append({**row,'id':ident,'chat_id':chat['id'],'business_id':business,'agent':chat['agent'],
+    records.append({**row,**account_fields(event.get('usage_account')),'id':ident,'chat_id':chat['id'],'business_id':business,'agent':chat['agent'],
                     'model':event.get('model') or chat.get('model',''),'kind':'cache_warming' if typ=='cache_warming_end' else 'compaction'})
     if len(records)>10000:del records[:-10000];preferences['usage_history_limited']=True
 
@@ -253,9 +272,20 @@ def summary(preferences, business, chat_id, period='chat', now=None, offset=0, s
         items = [r for r in rows if r.get('agent', '') == name]
         groups.append({'name':name, **combine(items), 'requests':len(items),
                        'missing_costs':sum('cost_usd' not in r for r in items)})
+    accounts={}
+    for row in rows:
+        identity=row.get('account') if isinstance(row.get('account'),dict) else {};key=(identity.get('app',''),identity.get('id',''))
+        group=accounts.setdefault(key,{'id':key[1],'app':key[0],'name':'Account not identified','items':[]})
+        if identity.get('name'):group['name']=identity['name']
+        group['items'].append(row)
+    account_groups=[]
+    for group in accounts.values():
+        items=group.pop('items');account_groups.append({**group,**combine(items),'requests':len(items),
+            'missing_costs':sum(number(r.get('cost_usd')) is None for r in items),
+            'missing_token_reports':sum(number(r.get('input_tokens')) is None or number(r.get('output_tokens')) is None for r in items)})
     return {'period':period, 'totals':totals, 'requests':len(rows), 'missing_costs':len(rows)-len(costs),
             'maintenance':combine([r for r in rows if r.get('kind') in {'cache_warming','compaction'}]),
-            'groups':groups, 'chat':chat, 'budget_costs':combine([r for r in rows if r.get('billing')=='api' or r.get('cost_kind')=='reported']),
+            'groups':groups, 'account_groups':account_groups, 'chat':chat, 'budget_costs':combine([r for r in rows if r.get('billing')=='api' or r.get('cost_kind')=='reported']),
             'missing_token_reports':sum(number(r.get('input_tokens')) is None or number(r.get('output_tokens')) is None
                                         for r in ([chat] if period=='chat' and chat.get('session') else rows)),
             'limited':bool(preferences.get('usage_history_limited'))}

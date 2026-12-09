@@ -515,6 +515,8 @@ def agent_lines(process,kind,prompt,native_id,execution,errors):
                     account=execution.connection.get('native_account','');ident=account.rsplit(':',1)[-1]
                     rows=(event.get('data') or {}).get('accounts') or []
                     if not event.get('success') or not any(str(r.get('credentialId'))==ident and r.get('type')=='oauth' for r in rows):raise ValueError('This native account is no longer available. No message was sent.')
+                    selected=next(r for r in rows if str(r.get('credentialId'))==ident and r.get('type')=='oauth')
+                    yield json.dumps({'type':'aura_usage_account','account':{'id':'omp:'+account,'app':'omp','name':selected.get('label') or 'OMP account #'+ident,'source':'native'}})
                     pin_note=''
                     send({'id':'aura-pin','type':'prompt','message':'/session pin OAuth credential #'+ident})
                 elif typ=='command_output' and not pinned and getattr(execution,'connection',{}).get('native_account'):

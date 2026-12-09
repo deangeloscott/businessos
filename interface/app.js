@@ -981,6 +981,20 @@ function usagePeriodCompact(periods) {
     return `<span><small>${{chat:'Chat',today:'Today',month:'Month'}[k]}</small><strong>${usagePartial(periods[k],'Tokens')?'Partial ':''}${tokens}</strong>${Number.isFinite(t.cost_usd)?`<small>${usagePartial(periods[k],'Cost')?'Partial ':''}${t.cost_kind==='est'?'Est. ':''}${money(t.cost_usd)}</small>`:''}</span>`;
   }).join('');
 }
+function usageByAccount(periods){
+  const groups=new Map();
+  for(const period of ['today','month'])for(const row of periods[period]?.account_groups||[]){
+    const key=JSON.stringify([row.app,row.id]);if(!groups.has(key))groups.set(key,{...row});groups.get(key)[period]=row;
+  }
+  if(!groups.size)return '';
+  const value=row=>{
+    if(!row)return '—';
+    const tokens=Number.isFinite(row.input_tokens)||Number.isFinite(row.output_tokens)?(row.missing_token_reports?'Partial ':'')+usageShort((row.input_tokens||0)+(row.output_tokens||0))+' tokens':'Tokens —';
+    const cost=Number.isFinite(row.cost_usd)?(row.missing_costs?'Partial ':'')+(row.cost_kind==='est'?'Est. ':'')+money(row.cost_usd):'Cost —';
+    return esc(tokens)+'<small>'+esc(cost)+'</small>';
+  };
+  return `<details class="usage-section" data-usage-disclosure="account-totals"><summary>By account</summary><table class="usage-period-table"><thead><tr><th>Account</th><th>Today</th><th>Month</th></tr></thead><tbody>${[...groups.values()].map(r=>`<tr><th scope="row">${esc(r.name)}${r.app?`<small>${esc(appName(r.app))}</small>`:''}</th><td>${value(r.today)}</td><td>${value(r.month)}</td></tr>`).join('')}</tbody></table><p class="usage-scope-note">This breaks down the totals above. Requests without a known account stay unassigned.</p></details>`;
+}
 function usageMaintenance(row) {
   if(!row||!Object.keys(row).length)return '';
   const tokens=Number.isFinite(row.input_tokens)||Number.isFinite(row.output_tokens)?usageShort((row.input_tokens||0)+(row.output_tokens||0))+' tokens':'';
@@ -1036,7 +1050,8 @@ function renderUsage(data) {
   if(data.hidden_running_count)$('#usage-cache').insertAdjacentHTML('beforeend',`<p class="small-note">${data.hidden_running_count} more chats are working. This view shows up to five; all requests are tracked.</p>`);
   const periods=data.periods||{[data.period]:data};state.usageHadRunning=Boolean(data.running_count);
   if($('#usage-live-status'))$('#usage-live-status').textContent=data.refreshing?'Refreshing account reports…':periods.chat?.in_progress?'Current request · reported usage':'';
-  $('#usage-panel').innerHTML=usagePeriodTable(periods)+usageMaintenance(periods.chat?.maintenance);
+  $('#usage-panel').innerHTML=usagePeriodTable(periods)+usageMaintenance(periods.chat?.maintenance)+usageByAccount(periods);
+  restoreUsageDisclosures($('#usage-panel'));
   $('#usage-token-compact').innerHTML=usagePeriodCompact(periods);
   $('#usage-alert-summary').textContent=usageBudgetSummary(data.settings||{});
   renderCacheWindows();
@@ -1133,14 +1148,17 @@ function chatControls() {
   if(appGone)$('#request').placeholder=appGone;
   $('#send').disabled=!state.business||!state.hydrated||state.navigating||state.stopping||state.steering||state.starting||state.settling||!!blocked;
   $('#send').title=blocked;
-  $('#send').textContent=state.navigating?'Loading chat…':state.stopping?'Stopping…':state.starting?'Starting…':state.settling?'Finishing…':state.busy?(state.steering?'Sending…':$('#message-delivery')?.value==='queue'?'Queue ↑':'Send ↑'):state.data?.connection.connected?'Send ↑':state.data?.connection.mode==='copy'?'Copy request ↗':'Connect AI →';
   const update=$('#send-update');if(update){update.hidden=true;update.disabled=state.stopping||state.steering||state.navigating;update.textContent=state.steering?'Sending…':'Send update';}
-  const delivery=$('#message-delivery');
-  if(delivery){
-    const capable=!!state.liveJob?.native_controls?.steer,signature=(state.activeJob?.id||'')+':'+capable;
-    if(delivery.dataset.request!==signature){const prior=delivery.value;delivery.innerHTML=(capable?'<option value="now">Send now</option>':'')+'<option value="queue">After reply</option><option value="interrupt">Stop and send</option>';const retained=state.deliveryReceipt&&state.activeJob&&state.deliveryReceipt.job_id===state.activeJob.id?state.deliveryReceipt.delivery:null;delivery.value=retained&&[...delivery.options].some(o=>o.value===retained)?retained:delivery.dataset.request?.split(':')[0]===state.activeJob?.id&&[...delivery.options].some(o=>o.value===prior)?prior:capable?'now':'queue';delivery.dataset.request=signature;}
-    delivery.hidden=!state.busy;delivery.disabled=state.stopping||state.steering;
+  const capable=!!state.liveJob?.native_controls?.steer,signature=(state.activeJob?.id||'')+':'+capable;
+  if(state.deliveryRequest!==signature){
+    const previous=state.deliveryRequest?.split(':')[0]===state.activeJob?.id?state.messageDelivery:null;
+    const chosen=state.deliveryReceipt?.job_id===state.activeJob?.id?state.deliveryReceipt?.delivery:previous;
+    state.messageDelivery=['queue','interrupt'].includes(chosen)||capable&&chosen==='now'?chosen:capable?'now':'queue';
+    state.deliveryRequest=signature;
   }
+  $('#message-delivery-label').hidden=!state.busy;
+  document.querySelectorAll('[data-message-delivery]').forEach(b=>{b.hidden=!state.busy||b.dataset.messageDelivery==='now'&&!capable;b.disabled=state.stopping||state.steering;b.setAttribute('aria-checked',String(b.dataset.messageDelivery===state.messageDelivery));});
+  $('#send').textContent=state.navigating?'Loading chat…':state.stopping?'Stopping…':state.starting?'Starting…':state.settling?'Finishing…':state.busy?(state.steering?'Sending…':state.messageDelivery==='queue'?'Queue ↑':state.messageDelivery==='interrupt'?'Stop and send ↑':'Send ↑'):state.data?.connection.connected?'Send ↑':state.data?.connection.mode==='copy'?'Copy request ↗':'Connect AI →';
   renderMessageQueue();
   const location=$('#chat-location-note');if(location)location.hidden=!previousFolder;
   $('#stop-request').hidden=!state.busy;$('#stop-request').disabled=state.stopping;$('#stop-request').textContent=state.stopping?'Stopping…':'Stop';
@@ -1161,10 +1179,10 @@ async function sendUpdate(){
   if(!job||state.steering||state.stopping||!text.trim())return;
   state.steering=true;chatControls();
   try{
-    const signature=JSON.stringify([scope,job.id,text,files,references,$('#message-delivery')?.value]);
-    if(state.deliveryReceipt?.signature!==signature)state.deliveryReceipt={signature,id:crypto.randomUUID(),job_id:job.id,delivery:$('#message-delivery')?.value||'queue'};
+    const signature=JSON.stringify([scope,job.id,text,files,references,state.messageDelivery]);
+    if(state.deliveryReceipt?.signature!==signature)state.deliveryReceipt={signature,id:crypto.randomUUID(),job_id:job.id,delivery:state.messageDelivery||'queue'};
     rememberChatDraft();
-    const result=await api('/api/chat/steer',{business:state.business,chat_id:state.chatMeta.id,job_id:job.id,text,files,references,delivery:$('#message-delivery')?.value||'queue',client_id:state.deliveryReceipt.id});
+    const result=await api('/api/chat/steer',{business:state.business,chat_id:state.chatMeta.id,job_id:job.id,text,files,references,delivery:state.messageDelivery||'queue',client_id:state.deliveryReceipt.id});
     if(scope!==chatScope())return;
     if(result.message&&!state.chat.some(m=>m.client_id===result.message.client_id))state.chat.push(result.message);
     if(result.queue)state.chatMeta.queued_messages=result.queue;
@@ -3019,6 +3037,7 @@ document.addEventListener('change',event=>attempt(async()=>{
 }));
 document.addEventListener('click',event=>attempt(async()=>{
   const b=event.target.closest('button');if(!b)return;
+  if(b.dataset.messageDelivery){state.messageDelivery=b.dataset.messageDelivery;chatControls();}
   if(b.id==='composer-tools'){
     const menu=$('#chat-tools-menu');
     if(openAnchoredSurface(menu,b,{width:244}))menu.querySelector('button:not([hidden])')?.focus();

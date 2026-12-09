@@ -649,6 +649,7 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
                     notice(execution,update,event.get('text',''),event.get('url'),event.get('key'));continue
                 if event_type=='aura_controls':update(native_controls={k:bool(event.get(k)) for k in ('steer','interrupt','follow_up')});continue
                 if event_type=='aura_native_queue':update(native_queue=event.get('items') or {});continue
+                if event_type=='aura_usage_account':update(usage_account=event.get('account'));continue
                 if event_type=='aura_editor_text':update(native_editor={'id':event.get('id') or str(time.time_ns()),'text':event.get('text','')});continue
                 if event_type=='aura_native_title':update(native_title=event.get('title',''));continue
                 if event_type=='aura_native_commands':
