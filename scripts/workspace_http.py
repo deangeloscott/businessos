@@ -687,35 +687,33 @@ def handler_for(app):
                     if not execution:raise ValueError('This request expired when AURA restarted. Check the native chat.')
                     if execution.interrupt_requested:raise ValueError('This request is stopping. Wait for it to finish.')
                     self.send(200,execution.requests.answer(data.get('id'),data.get('answers')));return
+                if route == '/api/dictation':
+                    import workspace_voice
+                    self.send(200,workspace_voice.action(app,data));return
+                if route == '/api/everywhere':
+                    import workspace_everywhere as everywhere
+                    action,kind=data.get('action'),data.get('app','')
+                    if action=='add':result=everywhere.add_skill(kind)
+                    elif action=='remove':result=everywhere.remove_skill(kind)
+                    elif action=='hook-on':result=everywhere.hook_on()
+                    elif action=='hook-off':result=everywhere.hook_off()
+                    elif action=='verify':
+                        with app.lock:
+                            choice=app.native_choice(kind);root=app.workspace_path
+                            env=app.agent_environment(choice) if choice else None
+                        if not choice:raise ValueError('Connect this AI app first.')
+                        result=everywhere.verify(kind,choice['argv'],root,env)
+                    else:raise ValueError('Choose an AURA skill action.')
+                    self.send(200,result);return
                 if route == '/api/chat/steer':
-                    text=data.get('text')
-                    if not isinstance(text,str) or not text.strip() or len(text)>1024*1024:raise ValueError('Enter an update of up to 1 million characters, or attach a file for larger text.')
-                    with app.lock:
-                        bid=selected(data.get('business'));job=app.find_job(data.get('job_id'),bid)
-                        if job['status']!='working' or job.get('chat_id')!=data.get('chat_id'):raise ValueError('This request has ended. Send a new message instead.')
-                        execution=app.executions.get(job['id'])
-                        if not execution or not execution.steer:raise ValueError('This connection cannot receive an update while running. Wait for its reply.')
-                        if execution.interrupt_requested:raise ValueError('This request is stopping. Wait for it to finish.')
-                        steer=execution.steer
-                        chat=next(c for c in app.preferences['chats'] if c['id']==job['chat_id'] and c['business_id']==bid)
-                        files=data.get('files') or [];refs=data.get('references') or []
-                        if not isinstance(files,list) or any(not isinstance(p,str) for p in files) or not isinstance(refs,list):raise ValueError('Choose valid context references.')
-                        context=workspace_context.resolve(app,bid,[*refs,*[{'kind':'file','id':p} for p in files]])
-                        from workspace_native_requests import attachments
-                        images=attachments(context['references'],execution.native_kind)
-                    # Native acknowledgements arrive on the worker thread; do not
-                    # hold the workspace lock while waiting for one.
-                    steer((context['text']+'\n\n' if context['text'] and not text.lstrip().startswith('/') else '')+text,images)
-                    with app.lock:
-                        message={'role':'user','text':app.connections.redact(text),'at':time.time(),'request_id':job['id'],'native_update':True,'files':files,'references':json.loads(app.connections.redact(json.dumps(context['references'])))}
-                        job.setdefault('messages',[]).append(message)
-                        path=app.chat_display_path(chat['id'])
-                        shown=json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
-                        insert=next((i for i,r in enumerate(shown) if r.get('request_id')==job['id'] and r.get('role')=='assistant'),len(shown))
-                        shown.insert(insert,message)
-                        from _common import write_json_atomic
-                        write_json_atomic(path,shown)
-                    self.send(200,{'message':message});return
+                    import workspace_messages
+                    self.send(200,workspace_messages.submit(app,selected(data.get('business')),data));return
+                if route == '/api/chats/queue/native':
+                    import workspace_messages
+                    self.send(200,workspace_messages.remove_native(app,selected(data.get('business')),data));return
+                if route == '/api/chats/queue':
+                    import workspace_messages
+                    self.send(200,workspace_messages.change(app,selected(data.get('business')),data.get('chat_id'),data.get('id'),data.get('action')));return
                 if route == '/api/history/restore':
                     with app.lock:
                         bid=selected(data.get('business'))
@@ -732,6 +730,19 @@ def handler_for(app):
                     environment=owner.support_environment(data.get('include_names') is True) if data.get('include_environment') is True else None
                     self.send(200,workspace_support.prepare(data,environment,owner.settings_file.parent/'support-drafts',persist=route=='/api/support/test'))
                     return
+                if route == '/api/accounts/choices':
+                    kind=data.get('app');model=data.get('model','')
+                    if kind in {'codex','claude'}:
+                        import workspace_accounts
+                        result=workspace_accounts.public(kind);result['scope']='computer' if kind=='codex' else 'chat'
+                    else:
+                        import workspace_native_accounts
+                        with app.lock:
+                            choice=app.native_choice(kind);root=app.workspace_path
+                            env=app.agent_environment(choice) if choice else None
+                        if not choice:raise ValueError('Connect this app first.')
+                        result=workspace_native_accounts.read(kind,choice['argv'],root,env,model)
+                    self.send(200,result);return
                 if route == '/api/accounts':
                     self.send(200,app.accounts_action(selected(data.get('business')),data));return
                 if route == '/api/presence':
@@ -782,16 +793,18 @@ def handler_for(app):
                         # Another AURA folder was opened and asked this one to close. If it can't now, say so here.
                         app.handover_note = (f"AURA was opened from another folder ({data['handover'][:300]}), but this one is still working, so it stayed "
                                              "open. When it has finished, quit it in Settings and open AURA again.")
-                    if app.operation and route not in {'/api/notifications','/api/usage/settings'}:
+                    independent_settings=route in {'/api/notifications','/api/usage/settings','/api/profile','/api/preferences','/api/context-settings','/api/delegation-settings','/api/connect','/api/native-agents','/api/permissions','/api/updates'}
+                    if app.operation and not independent_settings:
                         raise ValueError(app.operation_busy())
                     if getattr(app, 'update_restart', False):
                         raise ValueError('AURA is restarting. Your workspace will reopen in a moment.')
-                    if app.organization_job and app.organization_job['status']=='working' and route not in {'/api/organization/stop','/api/notifications','/api/usage/settings','/api/updates'}:
+                    if app.organization_job and app.organization_job['status']=='working' and route!='/api/organization/stop' and not independent_settings:
                         raise ValueError('Workspace organization is running. Wait or stop it before making changes.')
                     if app.schedule_job and app.schedule_job['status']=='working' and (route in {'/api/lifecycle','/api/remove-from-computer','/api/workspaces/open','/api/workspaces/create','/api/example','/api/workspaces/relocate','/api/workspaces/restore'} or route.startswith('/api/organization/')):
                         raise ValueError('Wait for task setup or stop it before changing workspaces or restarting AURA.')
-                    if app.running_jobs(None if route in {'/api/lifecycle','/api/workspaces/relocate','/api/workspaces/restore'} else workspace_root()) and route not in {'/api/goals','/api/chat/answer','/api/archive','/api/attention','/api/permissions','/api/assistants','/api/agents','/api/native-agents','/api/delegation-settings','/api/preferences','/api/profile','/api/interface/reset','/api/chats/recover','/api/chats/archive','/api/chats/reconnect','/api/notifications','/api/chat','/api/chat/stop','/api/chats/new','/api/chats/open','/api/chats/rename','/api/chats/organize','/api/projects','/api/chats/model','/api/chats/personalization','/api/chats/context','/api/connect','/api/workspaces/open','/api/usage/settings','/api/context-settings','/api/updates','/api/schedules/action','/api/schedules/stop','/api/workspaces/forget'}:
-                        raise ValueError('Your agent is working. Wait for its reply before changing this workspace.')
+                    exclusive={'/api/lifecycle','/api/remove-from-computer','/api/workspaces/relocate','/api/workspaces/restore','/api/example','/api/organization/apply','/api/organization/retire','/api/recovery/update'}
+                    if route in exclusive and app.running_jobs(None if route in {'/api/lifecycle','/api/remove-from-computer','/api/workspaces/relocate','/api/workspaces/restore'} else workspace_root()):
+                        raise ValueError('Wait for active work before moving, replacing or closing this workspace.')
                     if route in {'/api/preferences','/api/locations'}:
                         app.load_portable()
                     if route.startswith('/api/sharing/'):
@@ -1129,16 +1142,6 @@ def handler_for(app):
                         app.connections.remove(data.get('provider'))
                         app.option_cache.clear()
                         self.send(200, app.connections.rows())
-                    elif route == '/api/everywhere':
-                        # The AURA skill in an app's personal skills, and Claude Code's message hook: added or removed only here.
-                        import workspace_everywhere as everywhere
-                        action, kind = data.get('action'), data.get('app', '')
-                        if action == 'add':everywhere.add_skill(kind)
-                        elif action == 'remove':everywhere.remove_skill(kind)
-                        elif action == 'hook-on':everywhere.hook_on()
-                        elif action == 'hook-off':everywhere.hook_off()
-                        else:raise ValueError('Choose to add or remove AURA for an app.')
-                        self.send(200, everywhere.status());return
                     elif route == '/api/startup':
                         changes = {name: data[name] for name in ('enabled', 'shortcut') if name in data}
                         if not changes or any(not isinstance(value, bool) for value in changes.values()):
@@ -1412,6 +1415,11 @@ def handler_for(app):
                         efforts=app.agent_efforts(chat['agent'],model['id'],**profile_options).get('efforts',model.get('efforts',[]))
                         if effort and effort not in efforts:raise ValueError('Choose a supported effort for this model.')
                         if chat['agent']=='codex' and not effort:raise ValueError('Choose an effort for this Codex model.')
+                        if 'native_account' in data:
+                            import workspace_native_accounts
+                            account=data['native_account'];choice=app.native_choice(chat['agent'])
+                            if account and (chat['agent']!='omp' or not re.fullmatch(r'[a-zA-Z0-9_-]+:[0-9]+',str(account)) or not workspace_native_accounts.omp_pins(tuple(choice['argv']))):raise ValueError('Choose an available native account.')
+                            chat.setdefault('connection',{})['native_account']=account
                         if 'native_settings' in data:
                             from workspace_native_settings import selections
                             native_settings=selections(chat.get('native_config',[]),data['native_settings'])
@@ -1454,7 +1462,7 @@ def handler_for(app):
                         self.send(200,{'text':text.replace('\nUser request:\n',context['text']+'\nUser request:\n',1),'references':context['references']})
                     elif route == '/api/chat':
                         bid = selected(data.get('business'))
-                        self.send(202, app.start_chat(bid, data.get('text'), data.get('history'), data.get('welcome') is True, data.get('schedule_id'),data.get('organization_id'),chat_id=data.get('chat_id'),files=data.get('files'),connection=data.get('connection'),assistant_id=data.get('assistant_id'),references=data.get('references'),goal_id=data.get('goal_id'),permission_mode=data.get('permission_mode'),project=data.get('project')))
+                        self.send(202, app.start_chat(bid, data.get('text'), data.get('history'), data.get('welcome') is True, data.get('schedule_id'),data.get('organization_id'),chat_id=data.get('chat_id'),files=data.get('files'),connection=data.get('connection'),assistant_id=data.get('assistant_id'),references=data.get('references'),goal_id=data.get('goal_id'),permission_mode=data.get('permission_mode'),project=data.get('project'),account_id=data.get('account_id')))
                     else:
                         self.send(404, {'error': 'Not found.'})
             except PermissionError as exc:

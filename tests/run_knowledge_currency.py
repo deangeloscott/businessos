@@ -259,10 +259,37 @@ def main():
             everywhere.hook_off(home)
             assert json.loads((home/'.claude'/'settings.json').read_text())=={'model':'x','hooks':{'UserPromptSubmit':[{'hooks':[{'type':'command','command':'echo mine'}]}]}}
             assert everywhere.remove_skill('claude',home)['status']=='not added' and not everywhere.skill_path('claude',home).exists()
+            # Installation follows native skill discovery, not the app's unrelated config directory.
+            assert everywhere.skill_path('codex',home)==home/'.agents/skills/viraltrac-aura/SKILL.md'
+            assert everywhere.skill_path('antigravity',home)==home/'.gemini/config/skills/viraltrac-aura/SKILL.md'
+            old=everywhere.previous_paths('antigravity',home)[0];old.parent.mkdir(parents=True)
+            old.write_text(everywhere.skill_text(),encoding='utf-8')
+            everywhere.refresh_skills(home)
+            assert everywhere.skill_path('antigravity',home).is_file() and not old.exists()
+            installed=everywhere.skill_path('claude',home);installed.parent.mkdir(parents=True,exist_ok=True)
+            installed.write_text(everywhere.MARK+'\nRead `another-install/CONTEXT.md`.',encoding='utf-8')
+            everywhere.refresh_skills(home)
+            assert 'another-install' in installed.read_text(), 'A development copy retargeted a personal skill'
+            # A verified active update can take over its predecessor's managed pointer.
+            predecessor=home/'previous-aura'
+            installed.write_text(everywhere.MARK+'\nRead `'+str(predecessor/'CONTEXT.md')+'`.',encoding='utf-8')
+            with patch('workspace_updates.read',return_value={'active':str(everywhere.PRODUCT_ROOT),'previous':str(predecessor)}),patch('workspace_updates.home_folders',return_value=[]):
+                everywhere.refresh_skills(home)
+            assert installed.read_text(encoding='utf-8')==everywhere.skill_text()
         assert 'What this workspace already holds' not in workspace_summary.note(bid,held='') and 'workspace_context.py search' in workspace_summary.note(bid,held='')
         # A message that clearly matches saved knowledge names it by headline; small talk adds nothing.
         assert any(r['title']=='Planning ahead helps long agent tasks' for r in workspace_context.related(bid,'Do agents that plan first finish long tasks better?'))
         assert workspace_context.related_note(bid,'hi, how are you?')=='' and workspace_context.related_note(bid,'Write a haiku about autumn')==''
+        # A later or native-direct request sees the explicit ambition, without inheriting another chat's goal.
+        intent={
+            'biz':({'id':'biz_intent','object_type':'Business','name':'Research library','description':'Expert-level understanding for building useful systems.'},None),
+            'current':({'id':'clm_current','object_type':'BusinessClaim','authority':'explicit_user','status':'approved','statement':'Build a world-class research library, with depth and broad coverage.'},None),
+            'retired':({'id':'clm_retired','object_type':'BusinessClaim','authority':'explicit_user','status':'retired','statement':'Retired direction must not carry.'},None),
+            'other-chat':({'id':'obj_other','object_type':'Objective','status':'active','name':'Another chat only','extensions':{'businessos':{'goal':{'scope':'chat'}}}},None)}
+        with patch('workspace_summary.collections.inventory',return_value={'items':[]}),patch('workspace_summary.collections.projects.list_projects',return_value=[]):
+            carried=workspace_summary.holdings(bid,index=intent)
+        assert 'world-class research library' in carried and 'Retired direction' not in carried and 'Another chat only' not in carried
+        assert 'Expert-level understanding' in workspace_summary.intent(bid,index=intent),'A native instruction cache hid the current purpose'
     print('Knowledge currency passed: sources kept as chosen, upkeep recorded, findings ordered and replaced as history, keepers shown, one change notice per run, reading across workspaces opt-in and read-only, starters current.')
 
 

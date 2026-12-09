@@ -106,7 +106,7 @@ def run(base,root,home,fake,sent,db,now,hm):
         sent.unlink();app.send_phone_notices()
         lines=[json.loads(x)[-1] for x in sent.read_text(encoding='utf-8').splitlines()]
         assert len(lines)==3 and lines[-1]=='AURA: 3 more updates. Open AURA to see them.',lines
-        assert [n['id'] for n in app.preferences['notification_items'] if n['id'].startswith('m') and not n.get('phone')]==['m5']
+        assert [n['id'] for n in app.preferences['notification_items'] if n['id'] in {f'm{i}' for i in range(6)} and not n.get('phone')]==['m5']
         # How long away is your choice (10 minutes unless you change it), and a plan limit reaches you too.
         try:app.hermes_messages_settings({'phone_after':7});raise AssertionError('expected a choice')
         except ValueError:pass

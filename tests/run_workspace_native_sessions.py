@@ -1,5 +1,7 @@
 """Native process/session state survives ordinary messages; no inference."""
 import json,os,sys,tempfile,threading,time
+from unittest.mock import patch
+from types import SimpleNamespace
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'scripts'))
 
@@ -73,6 +75,9 @@ def main():
         root=Path(td);fixture=root/'native.py';fixture.write_text(FIXTURE,encoding='utf-8')
         for kind in ('codex','claude','pi','omp'):
             sessions=Sessions();key=(str(root),'studio',kind);updates=[]
+            elapsed=[0]
+            clock=patch('workspace_native_io.time',SimpleNamespace(monotonic=lambda:time.monotonic()+elapsed[0],time=time.time))
+            clock.start()
             def request(number,native_id=None,text=None,access='signin' if kind=='codex' else ''):
                 text=text or 'Message '+str(number)
                 execution=Execution();execution.interactive=True;execution.connection={'billing_access':access};result={}
@@ -96,6 +101,7 @@ def main():
                 first.requests.answer(q['id'],answers);worker.join(8)
                 assert not worker.is_alive() and 'error' not in result,result
                 pid=first.process.pid;assert first.process.poll() is None and sessions.owns_idle(key)
+                elapsed[0]=60  # an old connection still gets a fresh handshake deadline for a new request
                 second,result2,worker2=request(2,result['native_id']);worker2.join(8)
                 assert not worker2.is_alive() and 'error' not in result2,result2
                 assert second.process.pid==pid and first.requests is second.requests
@@ -117,7 +123,7 @@ def main():
                     wrong,result3,worker3=request(3,access='api');worker3.join(8)
                     assert not worker3.is_alive() and 'Codex is now signed in to ChatGPT' in str(result3.get('error'))
                     assert not wrong.requests.snapshot(), 'Codex started work on a different billing route'
-            finally:sessions.close()
+            finally:sessions.close();clock.stop()
     print('Native sessions passed: two messages, one process/initialization, retained native grants, scoped stale Stop and clean shutdown across Codex/Claude/Pi/OMP.')
 
 if __name__=='__main__':main()

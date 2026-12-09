@@ -64,9 +64,13 @@ def run(command,kind,cwd,env,prompt,native_id,model,effort,update,execution):
                 permissions.clear()
                 send({'method':'session/cancel','params':{'sessionId':native}})
             execution.interrupt=interrupt
-            # ACP v1 serializes prompt turns; do not invent same-turn steering.
-            execution.steer=None
-            update(native_controls={'steer':False,'interrupt':True})
+            def steer(text,attachments=None):
+                if session and (not session.active or session.active.execution is not owner):raise ValueError('This request has ended. Send a new message instead.')
+                execution.control(send,{'method':'session/prompt','params':{'sessionId':native,'prompt':[{'type':'text','text':text},*(attachments or [])]}})
+            # Antigravity explicitly supports concurrent session/prompt steering. Other ACP hosts must advertise it.
+            supported=kind=='antigravity' or (capabilities.get('_meta') or {}).get('steering') is True
+            execution.steer=steer if supported else None
+            update(native_controls={'steer':supported and getattr(execution,'protocol_ready',False),'interrupt':True})
         def options(rows):
             for row in rows:
                 if 'options' in row:yield from options(row['options'])
@@ -110,6 +114,7 @@ def run(command,kind,cwd,env,prompt,native_id,model,effort,update,execution):
             else:
                 images=execution.attachments
                 if images and not (capabilities.get('promptCapabilities') or {}).get('image'):raise ValueError('This native connection does not accept image messages. Open the file through its native tools or use an image-capable connection.')
+                execution.protocol_ready=True;controls()
                 request('aura-prompt','session/prompt',sessionId=native,prompt=[{'type':'text','text':prompt},*images])
         def incoming(event):
             nonlocal config,usage
@@ -159,6 +164,7 @@ def run(command,kind,cwd,env,prompt,native_id,model,effort,update,execution):
             for event in events:
                 method=event.get('method');ident=event.get('id');p=event.get('params') or {};result=event.get('result') or {}
                 if method and ident is not None:incoming(event);continue
+                if execution.resolve_control(ident,(event.get('error') or {}).get('message')):continue
                 if ident in {'aura-init','aura-session','aura-config','aura-prompt'} and 'error' in event:
                     raise ValueError(str((event['error'] or {}).get('message') or 'The native connection could not complete this operation.'))
                 if ident=='aura-init':
@@ -169,7 +175,7 @@ def run(command,kind,cwd,env,prompt,native_id,model,effort,update,execution):
                 elif ident=='aura-session':
                     state={**state,**result};native=result.get('sessionId') or native_id
                     if not native or native_id and native!=native_id:raise ValueError('The native app returned a different conversation. No message was sent.')
-                    config=result.get('configOptions',config);ready=True;execution.protocol_ready=True
+                    config=result.get('configOptions',config);ready=True
                     update(native_id=native,native_capabilities=capabilities,native_config=config,native_modes=result.get('modes') or {})
                     controls();configure()
                 elif ident=='aura-config':
@@ -201,7 +207,7 @@ def run(command,kind,cwd,env,prompt,native_id,model,effort,update,execution):
                     if not session:return output
                     call=session.next(output,events,incoming)
                     execution=call.execution;update=call.update;prompt=call.prompt
-                    execution.protocol_ready=True;final='';usage={}
+                    execution.protocol_ready=False;final='';usage={}
                     update(native_id=native,native_capabilities=capabilities,native_config=config,native_modes=state.get('modes') or {})
                     controls();configure()
             raise ValueError(errors.message('The native connection ended before completing. Check its saved conversation before retrying.'))

@@ -25,6 +25,8 @@ class Execution:
         self.on_started = None
         self.interrupt = None
         self.steer = None
+        self.follow_up = None
+        self.queue_remove = None
         self.set_permission = None  # a running chat that can change its permission mode in place (Claude Code)
         self.interrupt_requested = False
         self.native_options = {}
@@ -53,20 +55,23 @@ class Execution:
             send({**value,'id':ident})
             if not ready.wait(15):raise ValueError('The native app has not confirmed this update. Check the chat before sending it again.')
             if result.get('error'):raise ValueError(result['error'])
+            return result.get('data')
         finally:
             with self.lock:self.controls.pop(ident,None)
 
-    def resolve_control(self,ident,error=None):
+    def resolve_control(self,ident,error=None,data=None):
         with self.lock:
             row=self.controls.get(ident)
             if not row:return False
             ready,result=row
             if error:result['error']=str(error)
+            result['data']=data
             ready.set();return True
 
     def close_controls(self):
         with self.lock:
             for ready,result in self.controls.values():
+                if ready.is_set():continue  # a fast final reply must not erase an acknowledgement already received
                 result.setdefault('error','The native connection ended before confirming this update. Check the chat before sending it again.')
                 ready.set()
 

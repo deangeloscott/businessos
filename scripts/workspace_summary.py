@@ -354,6 +354,27 @@ def text(s):
     return '\n'.join(lines)
 
 
+def intent(bid, index=None):
+    """Explicit current direction, small enough to repeat when a native app may have cached its instruction file."""
+    from workspace_lifecycle import archived as is_archived
+    index=index if index is not None else object_index(bid)
+    objects=[o for o,_ in index.values() if not is_archived(o)]
+    lines=[]
+    business=next((o for o in objects if o.get('object_type')=='Business'),{})
+    purpose=' '.join(str(business.get('description') or '').split())
+    intent=[o for o in objects if o.get('object_type')=='BusinessClaim' and o.get('authority')=='explicit_user' and o.get('status') in {'approved','prohibited'}]
+    intent.sort(key=lambda o:str(o.get('updated_at') or o.get('created_at') or ''),reverse=True)
+    goals=[o for o in objects if o.get('object_type')=='Objective' and o.get('status','active')=='active'
+           and (((o.get('extensions') or {}).get('businessos') or {}).get('goal') or {}).get('scope')!='chat']
+    if purpose or intent or goals:
+        lines.append('- Current saved direction (context; the current request controls scope and authorization):')
+        if purpose:lines.append('  - Purpose: '+purpose[:600])
+        for o in intent[:6]:lines.append('  - '+o['id']+': '+' '.join(str(o.get('statement','')).split())[:400])
+        for o in goals[:3]:lines.append('  - Goal '+o['id']+': '+' '.join(str(o.get('name','')).split())[:200])
+        if len(intent)>6 or len(goals)>3:lines.append('  - More saved direction is available through the context lookup below.')
+    return '\n'.join(lines)
+
+
 def holdings(bid, *, limit=10, index=None):
     """What this workspace already holds, in a few lines for an AI starting a chat or a scheduled run: what it is for,
     kinds and counts, its projects and collections by name with what each holds, and the other workspaces it may read.
@@ -376,6 +397,8 @@ def holdings(bid, *, limit=10, index=None):
     plural = lambda n, word: f"{n} {word if n == 1 else {'product or service': 'products or services'}.get(word, word + 's')}"
     about = ' '.join(str(business.get('description') or '').split())
     lines = [f"{business.get('name') or bid}" + (': ' + (about if len(about) <= 240 else about[:240].rstrip() + '…') if about else '')]
+    direction=intent(bid,index)
+    if direction:lines.append(direction)
     counted = [plural(n, word) for word, n in kinds if n]
     lines.append('- Saved: ' + (', '.join(counted) if counted else 'nothing yet beyond its description') + '.')
     held = {}

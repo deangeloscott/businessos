@@ -27,7 +27,7 @@ def roots(kind, cwd, env):
     for candidate in (cwd,*cwd.parents):
         if candidate!=cwd and candidate in {home.resolve(),Path.home().resolve()}:break
         candidates.append(candidate)
-        if (candidate/'.git').exists():break
+        if (candidate/'.git').exists() or (candidate/'.businessos').is_dir() and (candidate/'instances').is_dir():break
     parent=next((p for p in candidates if (p/project).is_dir()),None)
     parent=parent or next((p for p in candidates if (p/'.git').exists()),cwd)
     user=workspace_apps.user_dir(kind,env,home)

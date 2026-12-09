@@ -1677,3 +1677,10 @@ main.chat-stage #conversation{max-width:none;padding-inline:max(8px,calc((100% -
 .ai-everywhere-row>span:first-child{display:grid;gap:2px}
 .ai-everywhere-row small{color:var(--muted);font-size:var(--text-xs)}
 .ai-everywhere-hook{flex-basis:100%;font-size:var(--text-sm);color:var(--muted)}
+
+/* Message delivery stays beside Send, including on narrow windows. */
+.composer-send-actions{flex-wrap:wrap;align-items:center;gap:.4rem}#message-delivery{max-width:10rem;font-size:.8rem}#message-queue{margin:.5rem 0}.queued-message{display:flex;align-items:center;gap:.5rem;padding:.5rem .7rem;border:1px solid var(--line);border-radius:.6rem;margin:.35rem 0;font-size:.85rem}.queued-message>span{flex:1;min-width:0;overflow-wrap:anywhere}.queued-message small{display:block}#dictated-message{width:100%;min-height:12rem}#chat-account-options{margin-top:.6rem}
+
+.message .small-note{display:block;margin-top:.4rem}
+
+@media(max-width:600px){.composer-bottom:has(#message-delivery:not([hidden])){flex-wrap:wrap}.composer-send-actions:has(#message-delivery:not([hidden])){flex:1 0 100%;justify-content:flex-end}}

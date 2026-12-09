@@ -4,6 +4,7 @@ Workspace (workspace_ui) prepares the chat, prompt and execution, then hands the
 Every value the run needs is an explicit attribute instead of a captured local.
 """
 import threading
+import copy
 
 from workspace_ui import (
     SETUP_ERRORS, Stopped, json, re, setup_error, subprocess, time, workspace_activity,
@@ -24,14 +25,28 @@ class ChatRun:
             setattr(self, name, values[name])
 
     def start(self):
+        self.job['queue_dispatch_pending']=True
         def scoped():
             with workspace_scope(self.root):
-                self.work()
+                try:
+                    self.work()
+                    from workspace_messages import flush
+                    if self.chat:flush(self.app,self.bid,self.chat['id'],self.job)
+                finally:
+                    with self.app.lock:
+                        if self.chat:self.job['queued_messages']=copy.deepcopy(self.chat.get('queued_messages',[]))
+                        self.job['queue_dispatch_pending']=False
         threading.Thread(target=scoped, daemon=True).start()
 
     def update(self, **values):
         app=self.app;bid=self.bid;chat=self.chat;execution=self.execution;job=self.job;native_spec=self.native_spec
         with app.lock:
+            if 'native_queue' in values:
+                import hashlib
+                raw=values.pop('native_queue');execution.native_queue_raw=raw
+                values['native_queued_messages']=[{'id':hashlib.sha256(t.encode()).hexdigest(),'text':app.connections.redact(t)[:500],
+                    'removable':bool(execution.queue_remove) and raw.get('followUp',[]).count(t)==1}
+                    for t in raw.get('followUp',[]) if isinstance(t,str)]
             if 'native_maintenance' in values:
                 event=values['native_maintenance'];session=execution.native_session
                 if session and event.get('type') in {'cache_warming_start','cache_warming_end'}:
@@ -92,6 +107,18 @@ class ChatRun:
                     modes=list(flatten_options(selector.get('options',[])))
                 if modes:chat['native_permission_modes']=modes
             if 'requests' in values:
+                for request in values['requests']:
+                    if request.get('status')!='answered' or not request.get('answers') or request.get('created',0)<job['created']:continue
+                    ident='answer-'+request['id']
+                    if any(m.get('interaction_id')==ident for m in job.get('messages',[])):continue
+                    lines=[request['title']]
+                    for q in request['questions']:
+                        if q.get('secret'):continue
+                        answer=request['answers'].get(q['id'],[])
+                        if answer:lines.append(q['text']+'\n'+', '.join(map(str,answer)))
+                    job.setdefault('messages',[]).append({'role':'user','text':app.connections.redact('\n\n'.join(lines)),
+                        'at':request.get('answered',time.time()),'request_id':job['id'],'interaction_id':ident})
+                    app.save_chat_turn(chat,job,self.text,final=job['status']!='working')
                 chat['needs_input']=any(r['status']=='pending' for r in values['requests'])
                 if job['id'] not in app.jobs:app.jobs[job['id']]=job;app.executions[job['id']]=execution
                 if any(r['status']=='pending' for r in values['requests']):values['progress']='Needs your input'

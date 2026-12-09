@@ -359,13 +359,19 @@ def local(workspace, apps, home=None):
     rows=[];notes=[]
     roots=[]
     for app in apps:
-        roots += [(app,bases[app]/'skills','personal:'+app),
+        from workspace_apps import personal_skills
+        roots += [(app,personal_skills(app,home),'personal:'+app),
+                  (app,bases[app]/'skills','personal:legacy:'+app),
                   (app,workspace/('.'+('gemini' if app=='antigravity' else app))/'skills','workspace:'+app)]
     roots += [('',workspace/'.agents/skills','workspace:shared'),('',home/'.agents/skills','personal:shared')]
     if 'antigravity' in apps:
         roots += [('antigravity',bases['antigravity']/'antigravity/skills','personal:antigravity-desktop'),
                   ('antigravity',workspace/'.agent/skills','workspace:antigravity-desktop')]
+    visited=set()
     for app,folder,scope in roots:
+        identity=(app,os.path.normcase(str(folder)))
+        if identity in visited:continue
+        visited.add(identity)
         if not folder.is_dir():continue
         count=0
         for directory,dirs,files in os.walk(folder,followlinks=False):

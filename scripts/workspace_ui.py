@@ -1706,7 +1706,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if kind=='configured':available=bool(self.configured_agent)
             else:available=any(a['id']==kind and a['argv'] for a in installed_agents())
             if not available:raise ValueError('Reconnect this AI app before opening this chat.')
-            effective={**(known or self.preferences['connection']),**{k:desired[k] for k in ('kind','model','effort') if k in desired}}
+            effective={**(known or self.preferences['connection']),**{k:desired[k] for k in ('kind','model','effort','native_account') if k in desired}}
             if any(not isinstance(effective.get(k,''),str) or len(effective.get(k,''))>300 for k in ('model','effort')):raise ValueError('Choose a valid model and effort.')
             if kind in NATIVE_AGENTS and not effective.get('model'):raise ValueError('Choose a model before opening this chat.')
             if kind=='codex' and not effective.get('effort'):raise ValueError('Choose an effort before opening this chat.')
@@ -1851,7 +1851,18 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 except (OSError,ValueError) as error:
                     self.errors.record(error,'conversation/image',self.connections.redact)
                     result['history_note']='Your messages are available, but one image could not be saved. Open its original output in the AI app.'
-        if display.is_file():workspace_context.retain_receipts(result['messages'],json.loads(display.read_text(encoding='utf-8')))
+        if display.is_file():
+            saved=json.loads(display.read_text(encoding='utf-8'))
+            workspace_context.retain_receipts(result['messages'],saved)
+            for message in saved:
+                if not message.get('interaction_id'):continue
+                if any(m.get('interaction_id')==message['interaction_id'] for m in result['messages']):continue
+                # Native question tools often omit their answer from the public user transcript.
+                # Preserve this local receipt beside its preceding visible exchange.
+                before=[r for r in saved[:saved.index(message)] if r.get('role') in {'user','assistant'}]
+                anchor=next((i for i,m in reversed(list(enumerate(result['messages']))) if before and m.get('role')==before[-1].get('role') and m.get('text')==before[-1].get('text')),None)
+                result['messages'].insert(anchor+1 if anchor is not None else len(result['messages']),message)
+
         if root!=workspace_root().resolve():raise ValueError('The workspace changed. Open the chat list again.')
         with self.lock:
             if self.chat_revision(original)!=revision or any(j.get('chat_id')==chat['id'] for j in self.running_jobs(root)):
@@ -3460,10 +3471,13 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         When the instruction file this app reads already carries the same map, only the lookup line is added."""
         import workspace_summary
         root=workspace_root()
-        try:held=self.cached_read(('holdings',bid,str(root.resolve())),lambda:workspace_summary.holdings(bid),seconds=10)
+        def snapshot():
+            index=object_index(bid)
+            return workspace_summary.holdings(bid,index=index),workspace_summary.intent(bid,index)
+        try:held,direction=self.cached_read(('holdings-and-intent',bid,str(root.resolve())),snapshot,seconds=10)
         except (OSError,ValueError):return ''
         carried=workspace_guidance.carries_map(self.native_kind(self.connection_kind),root,held)
-        return workspace_summary.note(bid,held='' if carried else held)
+        return workspace_summary.note(bid,held=direction if carried else held)
 
     def request_text(self, bid, text, history=None, schedule_id=None, organization_id=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 1024*1024:
@@ -3872,7 +3886,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             owner._request_goal=goal_id
             owner._request_native_goal=native_goal
             # A new Claude chat uses the account chosen as the default unless the request names one.
-            owner._request_account=account_id if account_id and self.saved_account(account_id) else workspace_accounts.load()['claude_default'] or None
+            owner._request_account=(workspace_accounts.load()['claude_default'] or None) if account_id is None else account_id or None
+            if account_id and (self.saved_account(account_id) or {}).get('app')!='claude':raise ValueError('Choose an available Claude account.')
             owner._request_project=workspace_chat_organization.project_name(project,empty=True) if project is not None else ''
             owner._request_folder=str(Path(native_workspace).resolve()) if native_workspace and Path(native_workspace).is_dir() else ''
             if owner._request_project and not any(p['name']==owner._request_project for p in workspace_chat_organization.projects(self,bid)):raise ValueError('Choose an existing project.')
@@ -3908,7 +3923,11 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 choice=({'id':'configured',**(self.agent if self.connection_kind=='configured' and self.agent else self.configured_agent)} if kind=='configured' and self.configured_agent else next((a for a in installed_agents() if a['id']==kind and a['argv']),None))
                 if not choice:raise ValueError(self.missing_app(kind))
                 default=known or self.preferences['connection']
-                effective={**default,**{k:desired[k] for k in ('kind','model','effort') if k in desired}}
+                effective={**default,**{k:desired[k] for k in ('kind','model','effort','native_account') if k in desired}}
+                if not existing and 'native_account' not in desired:effective.pop('native_account',None)
+                if effective.get('native_account'):
+                    import workspace_native_accounts
+                    if kind!='omp' or not re.fullmatch(r'[a-zA-Z0-9_-]+:[0-9]+',str(effective['native_account'])) or not workspace_native_accounts.omp_pins(tuple(choice['argv'])):raise ValueError('Choose an available native account for this model.')
                 if any(not isinstance(effective.get(k,''),str) or len(effective.get(k,''))>300 for k in ('model','effort')):raise ValueError('Choose a valid model and effort.')
                 if existing:
                     effective={k:v for k,v in effective.items() if k not in ('credential','billing_access','billing_label')}

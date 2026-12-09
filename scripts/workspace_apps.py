@@ -35,6 +35,7 @@ APPS = {
         'user_dir': lambda env, home: env.get('PI_CODING_AGENT_DIR') or home / '.omp/agent'},
     'hermes': {
         'name': 'Hermes', 'command': 'hermes', 'print': ['chat', '--query-file', '-'],
+        'user_dir': lambda env, home: env.get('HERMES_HOME') or home / '.hermes',
         'sign_in': ['setup'], 'sign_in_label': 'Hermes setup', 'update': ['update'], 'resume': ['--resume', '{id}'],
         'update_check': (['update', '--check'], r'release available:\s*\S+\s+v?([0-9][\w.+-]*)'),
         'plans': {'claude': ['auth', 'add', 'anthropic', '--type', 'oauth'], 'chatgpt': ['auth', 'add', 'openai-codex', '--type', 'oauth']},
@@ -89,6 +90,18 @@ def resume(kind, native_id):
 def user_dir(kind, env, home):
     app = APPS.get(kind) or {}
     return Path(app['user_dir'](env, Path(home))) if 'user_dir' in app else None
+
+
+def personal_skills(kind, home=None, env=None):
+    """The app's documented personal discovery root; its config home need not be its skill home."""
+    import os
+    env = (os.environ if home is None else {}) if env is None else env
+    home = Path(home or Path.home())
+    if kind == 'codex':return home / '.agents/skills'
+    if kind == 'antigravity':return home / '.gemini/config/skills'
+    root = user_dir(kind, env, home)
+    if root is None:raise ValueError('Choose an AI app that uses personal skills.')
+    return root / 'skills'
 
 
 def terminal_presets():

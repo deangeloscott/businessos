@@ -1091,17 +1091,21 @@ async function pollJob(job) {
     while(current()) {
       const result=await api('/api/chat?business='+encodeURIComponent(business)+'&id='+encodeURIComponent(job.id));
       if(!current())return;state.liveJob=result;
-      if(result.status==='working') {
+      if(result.status==='working'||result.queue_dispatch_pending) {
         state.stopping=!!result.stopping;
         const elapsed=Math.max(0,Math.floor(Date.now()/1000-result.created));
         // A long silence after connecting is often an app retrying an unreachable service; say so instead of only "Connected".
         const quiet=elapsed>=60&&(!result.progress||result.progress==='Connected to your AI');
-        taskStatus(quiet?'Still waiting for '+appName(state.chatMeta?.agent||composerConnection().kind)+'’s first reply. It may be thinking, or retrying a connection':result.progress||'Waiting for your AI app',elapsed<60?elapsed+'s':Math.floor(elapsed/60)+'m '+elapsed%60+'s');
+        taskStatus(quiet?'Still waiting for '+appName(state.chatMeta?.agent||composerConnection().kind)+'’s first reply. It may be thinking, or retrying a connection':result.progress==='Needs your input'?'Needs your input':'Request running · '+(result.progress||'Waiting for your AI app'),elapsed<60?elapsed+'s':Math.floor(elapsed/60)+'m '+elapsed%60+'s');
         showMessages();chatControls();await chatPollDelay();continue;
       }
       if(job.welcome){state.welcome=result;state.setupStep=result.status==='complete'?'ready':'failed';}
       const conversation=await api('/api/conversation?business='+encodeURIComponent(business)+'&chat_id='+encodeURIComponent(chatId||''));
       if(!current())return;
+      if(conversation.job?.status==='working'&&conversation.job.id!==job.id){
+        state.chat=conversation.messages;state.chatMeta=conversation.chat;state.polling=false;state.stopping=false;
+        await pollJob(conversation.job);return;
+      }
       state.chat=conversation.messages;state.chatMeta=conversation.chat;state.needsCheck=conversation.chat?.status==='working';state.busy=false;state.recovery=conversation.recovery||null;window.auraContinuity?.acceptRecovery(conversation);state.stopping=false;state.activeJob=null;state.polling=false;
       // One message per problem: when the failed reply is already in the conversation, don't repeat it in a banner.
       if(result.status==='error'&&!job.welcome&&!(conversation.messages||[]).some(m=>m.role==='assistant'&&String(m.text||'').trim()===String(result.reply||'').trim()))notice(result.reply,true);
@@ -1127,10 +1131,17 @@ function chatControls() {
   const appGone=chatApp&&!['configured','handoff'].includes(chatApp)&&choices.length&&!choices.some(c=>c.id===chatApp&&c.available)?`${appName(chatApp)} isn't installed on this computer anymore. Reinstall it, or continue this chat in another app.`:'';
   const blocked=appGone?appGone:previousFolder?'Reconnect this saved conversation to the current workspace before sending.':window.auraTerminal?.resuming?.(state.chatMeta?.id)?'This chat is open in the terminal. Close it there to continue here.':state.needsCheck?'Check the latest work before sending.':state.connectionInterrupted?'Reconnect to this chat before sending.':state.organizationWorking?'Wait for workspace organization to finish before sending.':'';
   if(appGone)$('#request').placeholder=appGone;
-  $('#send').disabled=!state.business||!state.hydrated||state.navigating||state.stopping||state.starting||state.settling||!!blocked;
+  $('#send').disabled=!state.business||!state.hydrated||state.navigating||state.stopping||state.steering||state.starting||state.settling||!!blocked;
   $('#send').title=blocked;
-  $('#send').textContent=state.navigating?'Loading chat…':state.stopping?'Stopping…':state.starting?'Starting…':state.settling?'Finishing…':state.busy?'Stop ■':state.data?.connection.connected?'Send ↑':state.data?.connection.mode==='copy'?'Copy request ↗':'Connect AI →';
-  const update=$('#send-update');if(update){update.hidden=!(state.busy&&state.liveJob?.native_controls?.steer);update.disabled=state.stopping||state.steering||state.navigating;update.textContent=state.steering?'Sending…':'Send update';}
+  $('#send').textContent=state.navigating?'Loading chat…':state.stopping?'Stopping…':state.starting?'Starting…':state.settling?'Finishing…':state.busy?(state.steering?'Sending…':$('#message-delivery')?.value==='queue'?'Queue ↑':'Send ↑'):state.data?.connection.connected?'Send ↑':state.data?.connection.mode==='copy'?'Copy request ↗':'Connect AI →';
+  const update=$('#send-update');if(update){update.hidden=true;update.disabled=state.stopping||state.steering||state.navigating;update.textContent=state.steering?'Sending…':'Send update';}
+  const delivery=$('#message-delivery');
+  if(delivery){
+    const capable=!!state.liveJob?.native_controls?.steer,signature=(state.activeJob?.id||'')+':'+capable;
+    if(delivery.dataset.request!==signature){const prior=delivery.value;delivery.innerHTML=(capable?'<option value="now">Send now</option>':'')+'<option value="queue">After reply</option><option value="interrupt">Stop and send</option>';const retained=state.deliveryReceipt&&state.activeJob&&state.deliveryReceipt.job_id===state.activeJob.id?state.deliveryReceipt.delivery:null;delivery.value=retained&&[...delivery.options].some(o=>o.value===retained)?retained:delivery.dataset.request?.split(':')[0]===state.activeJob?.id&&[...delivery.options].some(o=>o.value===prior)?prior:capable?'now':'queue';delivery.dataset.request=signature;}
+    delivery.hidden=!state.busy;delivery.disabled=state.stopping||state.steering;
+  }
+  renderMessageQueue();
   const location=$('#chat-location-note');if(location)location.hidden=!previousFolder;
   $('#stop-request').hidden=!state.busy;$('#stop-request').disabled=state.stopping;$('#stop-request').textContent=state.stopping?'Stopping…':'Stop';
   const inTerminal=$('#terminal-chat');if(inTerminal){inTerminal.hidden=!(state.chatMeta&&terminalApp(state.chatMeta));inTerminal.disabled=state.busy||state.navigating||state.starting;}
@@ -1150,15 +1161,73 @@ async function sendUpdate(){
   if(!job||state.steering||state.stopping||!text.trim())return;
   state.steering=true;chatControls();
   try{
-    const result=await api('/api/chat/steer',{business:state.business,chat_id:state.chatMeta.id,job_id:job.id,text,files,references});
+    const signature=JSON.stringify([scope,job.id,text,files,references,$('#message-delivery')?.value]);
+    if(state.deliveryReceipt?.signature!==signature)state.deliveryReceipt={signature,id:crypto.randomUUID(),job_id:job.id,delivery:$('#message-delivery')?.value||'queue'};
+    rememberChatDraft();
+    const result=await api('/api/chat/steer',{business:state.business,chat_id:state.chatMeta.id,job_id:job.id,text,files,references,delivery:$('#message-delivery')?.value||'queue',client_id:state.deliveryReceipt.id});
     if(scope!==chatScope())return;
-    if(!state.chat.some(m=>m.native_update&&m.at===result.message.at))state.chat.push(result.message);
+    if(result.message&&!state.chat.some(m=>m.client_id===result.message.client_id))state.chat.push(result.message);
+    if(result.queue)state.chatMeta.queued_messages=result.queue;
+    if(result.status==='unconfirmed'){notice(result.note||'Delivery is unconfirmed. Check the conversation before sending again.',true);return;}
+    state.deliveryReceipt=null;
+    notice(result.status==='removed'?'This message was removed from the queue.':result.status==='queued'?'Message queued.':'Update sent.');
     if($('#request').value===text)$('#request').value='';
     if(JSON.stringify(state.selectedFiles||[])===JSON.stringify(files))state.selectedFiles=[];
     if(JSON.stringify(state.contextReferences||[])===JSON.stringify(references))state.contextReferences=[];
     rememberChatDraft();renderComposerFiles();showMessages(true);
   }finally{state.steering=false;chatControls();}
 }
+function renderMessageQueue(){
+  const host=$('#message-queue');if(!host)return;
+  const current=state.liveJob?.chat_id===state.chatMeta?.id?state.liveJob:null;
+  const rows=current?.queued_messages||state.chatMeta?.queued_messages||[];
+  const native=state.busy?current?.native_queued_messages||[]:[];
+  host.hidden=!rows.length&&!native.length;
+  host.innerHTML=rows.map(r=>`<div class="queued-message"><span><strong>${r.status==='waiting'?'After reply':r.status==='sending'?'Sending…':'Review queued message'}</strong> ${esc(r.text.slice(0,180))}${r.note?`<small>${esc(r.note)}</small>`:''}</span>${!state.busy&&r.status!=='sending'?`<button type="button" class="text-button" data-queued-send="${esc(r.id)}">Send</button>`:''}<button type="button" class="text-button" data-queued-remove="${esc(r.id)}">Remove</button></div>`).join('')+native.map(r=>`<div class="queued-message"><span><strong>Queued in ${esc(appName(state.chatMeta?.agent))}</strong> ${esc(r.text.slice(0,180))}</span>${r.removable?`<button type="button" class="text-button" data-native-queue-remove="${esc(r.id)}">Remove</button>`:''}</div>`).join('');
+}
+document.addEventListener('click',event=>{const b=event.target.closest('[data-native-queue-remove]');if(b)attempt(async()=>{const result=await api('/api/chats/queue/native',{business:state.business,chat_id:state.chatMeta.id,job_id:state.activeJob.id,id:b.dataset.nativeQueueRemove});state.chat=state.chat.map(m=>m.native_queue_id===result.id?{...m,delivery_status:'removed'}:m);showMessages();notice('Native queued message removed.');});});
+document.addEventListener('click',event=>{const b=event.target.closest('[data-queued-send],[data-queued-remove]');if(!b)return;attempt(async()=>{const scope=chatScope(),r=await api('/api/chats/queue',{business:state.business,chat_id:state.chatMeta.id,id:b.dataset.queuedSend||b.dataset.queuedRemove,action:b.dataset.queuedSend?'send':'remove'});if(scope!==chatScope())return;state.chatMeta.queued_messages=r.items;if(state.liveJob)state.liveJob.queued_messages=r.items;renderMessageQueue();if(b.dataset.queuedSend)await openShellChat(state.chatMeta.id);});});
+// Dictation fills a draft. Sending remains the person's explicit action.
+let dictation=null;
+function dictatedText(text,owner){
+  if(!text)return;
+  if(owner.scope!==chatScope()){notice('Dictation finished after the chat changed. The transcript is kept here.');details('Dictated message',`<textarea id="dictated-message" readonly>${esc(text)}</textarea><p>Copy this into the intended chat.</p>`);return;}
+  const field=$('#request'),before=field.value.slice(0,owner.start),after=field.value.slice(owner.end);
+  // Respect edits made during capture rather than replacing them with the original draft.
+  if(field.value!==owner.draft){field.value+=(field.value&&!/\s$/.test(field.value)?' ':'')+text;}
+  else field.value=before+(before&&!/\s$/.test(before)?' ':'')+text+after;
+  field.dispatchEvent(new Event('input',{bubbles:true}));field.focus();rememberChatDraft();
+}
+async function dictate(){
+  const button=$('#dictate');
+  if(dictation){
+    const owner=dictation;if(owner.finishing)return;owner.finishing=true;button.disabled=true;
+    try{if(owner.native){clearInterval(owner.heartbeat);const r=await api('/api/dictation',{action:'stop',id:owner.id});dictatedText(r.text,owner);}else{owner.recognition.stop();return;}}
+    finally{if(owner.native){dictation=null;button.disabled=false;button.textContent='🎙';button.setAttribute('aria-pressed','false');}}
+    return;
+  }
+  const field=$('#request');if(field.disabled)return;
+  const owner={scope:chatScope(),draft:field.value,start:field.selectionStart,end:field.selectionEnd};
+  button.disabled=true;
+  try{
+    const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+    const local=Speech&&'processLocally' in Speech.prototype&&typeof Speech.available==='function'&&await Speech.available({langs:[navigator.language||'en-US'],processLocally:true})==='available';
+    if(local){
+      const rec=owner.recognition=new Speech();rec.lang=navigator.language||'en-US';rec.processLocally=true;rec.continuous=true;rec.interimResults=false;owner.text='';
+      rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)owner.text+=(owner.text?' ':'')+e.results[i][0].transcript;};
+      rec.onerror=e=>notice('Dictation: '+e.error+'. Your typed draft is kept.',true);
+      rec.onend=()=>{dictatedText(owner.text,owner);dictation=null;button.disabled=false;button.textContent='🎙';button.setAttribute('aria-pressed','false');};
+      rec.start();dictation=owner;notice('Listening on this device. Click Stop dictation when finished.');
+    }else if(state.data?.connection?.choices?.some(c=>c.id==='omp'&&c.available)){
+      const r=await api('/api/dictation',{action:'start'});Object.assign(owner,{native:true,id:r.id});dictation=owner;
+      owner.heartbeat=setInterval(()=>api('/api/dictation',{action:'heartbeat',id:owner.id}).catch(()=>{clearInterval(owner.heartbeat);if(dictation===owner){dictation=null;button.textContent='🎙';notice('Native dictation ended. Your draft is kept.',true);}}),5000);
+      notice('Listening through OMP’s configured speech service. Click Stop dictation when finished.');
+    }else{field.focus();notice(/Mac|iPhone|iPad/.test(navigator.platform)?'Use your system’s Dictation shortcut in this message box.':'Press Windows + H in this message box to use system dictation.');return;}
+    button.textContent='Stop dictation';button.setAttribute('aria-pressed','true');
+  }finally{button.disabled=false;}
+}
+document.addEventListener('click',event=>{if(event.target.closest('#dictate'))attempt(dictate);});
+window.addEventListener('pagehide',()=>{if(dictation?.recognition)dictation.recognition.abort();if(dictation?.heartbeat)clearInterval(dictation.heartbeat);});
 function usefulFile(f) {
   if(!f.asset&&(/\/imports\/[^/]+\/(instances|runtime|\.businessos)\//.test(f.path)||/\.source\.txt$/.test(f.path)))return false;
   return !!f.asset || !!f.location || f.path.startsWith('attachments/') || f.path.startsWith(`knowledge/${state.business}/notes/`) || rows('Asset').some(r=>r.data.location_reference===f.path);
@@ -2252,10 +2321,12 @@ async function paintEverywhere(apps,here){
   if(!here()||!host.isConnected)return;
   const name=kind=>apps.find(a=>a.kind===kind)?.name||human(kind);
   const rows=data.apps.filter(r=>apps.some(a=>a.kind===r.app));if(!rows.length){host.innerHTML='';return;}
-  const said={current:'Added',outdated:'Added · updating','not added':'Not added',other:'Another skill with this name is there',unreadable:'Couldn’t be read'};
+  const said={current:'Installed',outdated:'Installed · update available','not added':'Not installed',other:'Another skill with this name is there',unreadable:'Couldn’t be read'};
+  state.skillDiscovery??={};
+  const discovery=r=>state.skillDiscovery[r.app]?.discovery==='found'?'Found by the app in a fresh session':state.skillDiscovery[r.app]?.discovery==='not found'?'Not found by the app':r.previous_install?'Earlier installation needs moving to the app’s skill folder':'App discovery not checked';
   host.innerHTML=`<div class="section-head"><h3>Use AURA in your AI apps everywhere</h3></div><p class="small-note">Adds AURA as a skill in each app, so it knows what you keep in AURA from any folder, not only here.${data.readable.length?` It names the topics in ${data.readable.map(esc).join(', ')}, the workspaces that allow reading.`:' Turn on reading for a workspace (in its settings) to have its topics named.'} The app decides when to use it.</p>`
-    +rows.map(r=>`<div class="ai-everywhere-row"><span><strong>${esc(name(r.app))}</strong><small>${esc(said[r.skill]||r.skill)}</small></span><span class="inline-actions">${r.skill==='other'?'':r.skill==='not added'?`<button type="button" class="secondary compact" data-everywhere="add" data-app="${esc(r.app)}">Add</button>`:`<button type="button" class="text-button" data-everywhere="remove" data-app="${esc(r.app)}">Remove</button>`}</span>${r.app==='claude'?`<label class="check-label ai-everywhere-hook"><input type="checkbox" data-everywhere-hook ${r.hook?'checked':''}><span>Also name matching saved findings as you type a message (Claude Code’s message hook; silent when nothing matches)</span></label>`:''}</div>`).join('');
-  host.querySelectorAll('[data-everywhere]').forEach(b=>b.onclick=()=>attempt(async()=>{b.disabled=true;await api('/api/everywhere',{action:b.dataset.everywhere,app:b.dataset.app});if(here())await paintEverywhere(apps,here);}));
+    +rows.map(r=>`<div class="ai-everywhere-row"><span><strong>${esc(name(r.app))}</strong><small>${esc(said[r.skill]||r.skill)}${r.skill!=='other'?' · '+esc(discovery(r)):''}</small><small title="${esc(r.path)}">${esc(String(r.path).replaceAll('\\','/').split('/').slice(-4).join('/'))}</small></span><span class="inline-actions">${r.skill==='other'?'':r.skill==='not added'?`<button type="button" class="secondary compact" data-everywhere="add" data-app="${esc(r.app)}">${r.previous_install?'Repair':'Add'}</button>`:`<button type="button" class="text-button" data-everywhere="remove" data-app="${esc(r.app)}">Remove</button>`}${['current','outdated'].includes(r.skill)?`<button type="button" class="text-button" data-everywhere="verify" data-app="${esc(r.app)}">Check discovery</button>`:''}</span>${r.app==='claude'?`<label class="check-label ai-everywhere-hook"><input type="checkbox" data-everywhere-hook ${r.hook?'checked':''}><span>Also name matching saved findings as you type a message (Claude Code’s message hook; silent when nothing matches)</span></label>`:''}</div>`).join('');
+  host.querySelectorAll('[data-everywhere]').forEach(b=>b.onclick=()=>attempt(async()=>{const app=b.dataset.app,action=b.dataset.everywhere;b.disabled=true;b.textContent=action==='remove'?'Removing…':action==='add'?'Installing…':'Checking discovery…';try{const result=await api('/api/everywhere',{action,app});if(action==='verify')state.skillDiscovery[app]=result;else if(action==='add')state.skillDiscovery[app]=await api('/api/everywhere',{action:'verify',app});else delete state.skillDiscovery[app];if(here())await paintEverywhere(apps,here);if(state.skillDiscovery[app]?.note)notice(state.skillDiscovery[app].note,state.skillDiscovery[app].discovery==='not found');}finally{if(b.isConnected)b.disabled=false;}}));
   const hook=host.querySelector('[data-everywhere-hook]');if(hook)hook.onchange=()=>attempt(async()=>{await api('/api/everywhere',{action:hook.checked?'hook-on':'hook-off'});if(here())await paintEverywhere(apps,here);});
 }
 async function openYourAI(options){
@@ -3400,7 +3471,7 @@ function showMessages(latest=false) {
   if(state.formattedSource!==state.chat||state.formattedKey!==formatKey){
     const started=performance.now();
     const lastReply=state.chat.findLastIndex(m=>m.role==='assistant');const changes=chatChangeSlots(state.chat);
-    state.formattedHistory=state.chat.map((r,index)=>`<div class="message ${r.role}"><strong>${r.role==='user'?'YOU':esc(r.agent||state.data?.connection.name||'YOUR AGENT')}${r.at?` <time>${esc(clockTime(r.at))}</time>`:''}${r.role==='assistant'&&r.model?` · ${esc(modelDisplay(r.model))}${r.effort?' · '+esc(human(r.effort)):''}`:''}</strong>${r.role==='assistant'&&r.trace_id?`<div class="reply-steps" data-steps-for="${esc(r.trace_id)}"><button type="button" class="text-button steps-toggle" data-request-activity="${esc(r.trace_id)}" aria-expanded="false">Show steps</button></div>`:''}${r.role==='assistant'?(r.status==='stopped'&&!String(r.text||'').trim()?'<p class="small-note">Stopped before a reply.</p>':chatMarkdown(r.text)):esc(r.text)}${nativeMedia(r.native_media)}${savedFileActions(r.saved_outputs,r.output_destination)}${window.auraCompose?.actions(r,index)||''}${index===lastReply?replyExtras(r):''}</div>`).map((html,index)=>(changes.get(index)||'')+html).join('')+(changes.get(state.chat.length)||'');
+    state.formattedHistory=state.chat.map((r,index)=>`<div class="message ${r.role}"><strong>${r.role==='user'?'YOU':esc(r.agent||state.data?.connection.name||'YOUR AGENT')}${r.at?` <time>${esc(clockTime(r.at))}</time>`:''}${r.role==='assistant'&&r.model?` · ${esc(modelDisplay(r.model))}${r.effort?' · '+esc(human(r.effort)):''}`:''}</strong>${r.role==='assistant'&&r.trace_id?`<div class="reply-steps" data-steps-for="${esc(r.trace_id)}"><button type="button" class="text-button steps-toggle" data-request-activity="${esc(r.trace_id)}" aria-expanded="false">Show steps</button></div>`:''}${r.role==='assistant'?(r.status==='stopped'&&!String(r.text||'').trim()?'<p class="small-note">Stopped before a reply.</p>':chatMarkdown(r.text)):esc(r.text)}${r.native_update?`<small class="small-note">${esc(r.delivery_status==='removed'?'Removed from the native queue':r.delivery_status==='unconfirmed'?'Delivery unconfirmed · check native chat':r.delivery==='queue'?'Queued in '+appName(state.chatMeta?.agent):'Sent during this request')}</small>`:''}${nativeMedia(r.native_media)}${savedFileActions(r.saved_outputs,r.output_destination)}${window.auraCompose?.actions(r,index)||''}${index===lastReply?replyExtras(r):''}</div>`).map((html,index)=>(changes.get(index)||'')+html).join('')+(changes.get(state.chat.length)||'');
     state.formattedSource=state.chat;state.formattedKey=formatKey;clientPerformance.message_formats++;clientPerformance.message_format_ms+=performance.now()-started;
   }
   const markup=state.formattedHistory;
@@ -3429,7 +3500,7 @@ function showMessages(latest=false) {
 async function submitRequest(text, scheduleId=null, organizationId=state.pendingOrganizationId||null) {
   if(!state.business||!state.hydrated||state.navigating||state.organizationWorking||state.starting||state.goalSetting||state.stopping||state.settling||state.needsCheck||state.connectionInterrupted)return;
   if(state.chatMeta?.workspace&&!sameWorkspace(state.chatMeta.workspace,state.data?.workspace)){chatControls();$('#chat-location-note')?.scrollIntoView({block:'nearest'});return;}
-  if(state.busy){await stopRequest();return;}
+  if(state.busy){await sendUpdate();return;}
   if(!text.trim()){if(!state.data.connection.connected&&state.data.connection.mode!=='copy'){openConnection(true,'connect');return;}$('#request').focus();return;}  // Connect AI always connects
   if(!scheduleId&&!organizationId&&await limitGate(text))return;
   const connection=composerConnection();
@@ -3443,7 +3514,7 @@ async function submitRequest(text, scheduleId=null, organizationId=state.pending
   const sentReferences=[...(state.contextReferences||[])],sentGoal=state.chatMeta?.goal_id||state.draftGoalId||'',sentPermission=!state.chatMeta&&state.newChatPermission?.kind===connection.kind?{...state.newChatPermission}:null;
   const focus=chatScope(),navigation=state.navigationTicket,chatId=state.chatMeta?.id||'',files=[...(state.selectedFiles||[])],submitTicket=state.submitTicket=(state.submitTicket||0)+1;state.starting=true;chatControls();
   try {
-    const job=await api('/api/chat',{business:state.business,chat_id:chatId,connection,text,history:nativeConnection(connection.kind)?[]:state.chat,files,references:sentReferences,goal_id:sentGoal,schedule_id:scheduleId,organization_id:organizationId,assistant_id:state.newAssistantId||null,project:state.newChatProject||'',...(sentPermission?{permission_mode:sentPermission.mode}:{})});
+    const job=await api('/api/chat',{business:state.business,chat_id:chatId,connection,text,history:nativeConnection(connection.kind)?[]:state.chat,files,references:sentReferences,goal_id:sentGoal,schedule_id:scheduleId,organization_id:organizationId,assistant_id:state.newAssistantId||null,...(Object.hasOwn(connection,'account_id')?{account_id:connection.account_id}:{}),project:state.newChatProject||'',...(sentPermission?{permission_mode:sentPermission.mode}:{})});
     if(focus!==chatScope()||navigation!==state.navigationTicket)return;
     state.pendingOrganizationId=null;if(JSON.stringify(state.selectedFiles||[])===JSON.stringify(files))state.selectedFiles=[];if(JSON.stringify(state.contextReferences||[])===JSON.stringify(sentReferences))state.contextReferences=[];
     const currentGoal=state.chatMeta?state.chatMeta.goal_id:state.draftGoalId;
@@ -3828,7 +3899,7 @@ document.addEventListener('submit',event=>{
   });
 });
 for(const id of ['business','setup-workspace-select'])$('#'+id).addEventListener('change',event=>attempt(()=>changeWorkspace(event.target.value)));
-$('#request').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();if(state.busy){taskStatus('Your draft is saved. Wait for this reply or use Stop.');return;}$('#chat-form').requestSubmit();}});
+$('#request').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();$('#chat-form').requestSubmit();}});
 
 $('#agent-choice').addEventListener('change',()=>{$('#app-check-status').textContent='';connectionChoice();});
 $('#model-choice').addEventListener('change',()=>attempt(async()=>{favoriteButton();renderFavoriteList();try{await selectModel();}catch(error){modelFailure(error);}}));
@@ -3922,7 +3993,7 @@ function chatScope(){return JSON.stringify([state.data?.workspace||'',state.busi
 function draftKey(){return 'aura-chat-draft:v1:'+chatScope();}
 function rememberChatDraft(){
   if(!state.data?.workspace||!state.business)return;
-  try{sessionStorage.setItem(draftKey(),JSON.stringify({text:$('#request').value,files:state.selectedFiles||[],scroll:$('#conversation').scrollTop,assistant_id:state.newAssistantId||'',assistant_name:state.newAssistantName||'',project:state.newChatProject||'',connection:state.newChatConnection||null,permission:state.newChatPermission||null,...(window.auraCompose?.draft()||{})}));}catch{}
+  try{sessionStorage.setItem(draftKey(),JSON.stringify({text:$('#request').value,files:state.selectedFiles||[],delivery_receipt:state.deliveryReceipt||null,scroll:$('#conversation').scrollTop,assistant_id:state.newAssistantId||'',assistant_name:state.newAssistantName||'',project:state.newChatProject||'',connection:state.newChatConnection||null,permission:state.newChatPermission||null,...(window.auraCompose?.draft()||{})}));}catch{}
 }
 function restoreChatDraft(){
   let saved=null;try{
@@ -3933,6 +4004,7 @@ function restoreChatDraft(){
     }
     saved=JSON.parse(raw||'null');
   }catch{}
+  state.deliveryReceipt=saved?.delivery_receipt||null;
   $('#request').value=typeof saved?.text==='string'?saved.text:'';state.selectedFiles=Array.isArray(saved?.files)?saved.files.slice(0,12):[];
   state.newAssistantId=state.chatMeta?null:saved?.assistant_id||null;state.newAssistantName=state.chatMeta?null:saved?.assistant_name||'';
   state.newChatProject=state.chatMeta?'':saved?.project||'';state.newChatPermission=state.chatMeta?null:saved?.permission||null;state.newChatConnection=state.chatMeta?null:saved?.connection||null;state.pendingComposerDraft=saved;window.auraCompose?.restore(saved);renderComposerFiles();renderComposerConnection();
@@ -4144,7 +4216,7 @@ async function renderShell(force=true){
   const chatRow=c=>{
     const working=owned.has(c.id),check=c.status==='working'&&!working,unread=state.inbox?.items?.some(n=>n.chat_id===c.id&&!n.read);
     const status=c.needs_input?'Needs input':working?'Working':check?'Review work':c.status==='error'?'Needs attention':unread?'Reply ready':'';
-    return `<div class="sidebar-chat-row"><button type="button" class="sidebar-chat" data-chat="${esc(c.id)}" aria-current="${c.id===state.chatMeta?.id}" title="${esc(c.title+(status?' · '+status:''))}"><span class="chat-indicator ${working?'working':check||c.status==='error'?'attention':unread?'ready':''}" aria-label="${esc(status)}"></span>${c.pinned?pinIcon():''}<span class="chat-name"><span>${esc(c.title||'New chat')}</span></span>${c.gateway?`<small class="chat-from" title="From ${esc(c.gateway)}">${esc(c.gateway)}</small>`:''}${check?'<small>Check</small>':''}</button><button type="button" class="chat-options" data-edit-chat="${esc(c.id)}" aria-label="Chat options for ${esc(c.title)}" title="Chat options">⋯</button></div>`;
+    return `<div class="sidebar-chat-row"><button type="button" class="sidebar-chat" data-chat="${esc(c.id)}" aria-current="${c.id===state.chatMeta?.id}" title="${esc([c.title,appName(c.agent),c.model,c.effort,status,c.updated?new Date(c.updated*1000).toLocaleString():''].filter(Boolean).join(' · '))}"><span class="chat-indicator ${working?'working':check||c.status==='error'?'attention':unread?'ready':''}" aria-label="${esc(status)}"></span>${c.pinned?pinIcon():''}<span class="chat-name"><span>${esc(c.title||'New chat')}</span></span>${c.gateway?`<small class="chat-from" title="From ${esc(c.gateway)}">${esc(c.gateway)}</small>`:''}${check?'<small>Check</small>':''}</button><button type="button" class="chat-options" data-edit-chat="${esc(c.id)}" aria-label="Chat options for ${esc(c.title)}" title="Chat options">⋯</button></div>`;
   };
   const projectKey=name=>JSON.stringify([root,business,name]);
   const pinned=recent.filter(c=>c.pinned),ungrouped=recent.filter(c=>!c.pinned&&!c.project);
@@ -4703,9 +4775,9 @@ async function loadChatModelOptions(refresh=false){
     const nativeRows=!draft.target&&state.chatMeta?(state.chatMeta.native_config||[]).filter(r=>r.type==='select'&&!['model','mode','thought_level'].includes(r.category)):[];
     const nativeOptions=rows=>rows.flatMap(r=>r.options?nativeOptions(r.options):[r]);
     const moreSettings=nativeRows.length?`<details class="native-settings"><summary>More settings</summary>${nativeRows.map(r=>`<label>${esc(r.name||r.id)}<select aria-label="${esc(r.name||r.id)}" data-native-setting="${esc(r.id)}">${nativeOptions(r.options||[]).map(o=>`<option value="${esc(o.value)}" ${o.value===(state.chatMeta.native_settings?.[r.id]??r.currentValue)?'selected':''}>${esc(o.name||o.value)}</option>`).join('')}</select></label>`).join('')}</details>`:'';
-    $('#chat-model-options').innerHTML=`<label class="sr-only" for="chat-model-search">Find a model</label><input id="chat-model-search" type="search" placeholder="Search all models…"><div id="chat-model-paid" class="filters compact-filters" role="group" aria-label="How it’s paid" hidden></div>${providerSignIn(kind,models)}<p id="chat-model-list-label" class="small-note" role="status"></p><div id="chat-model-list" role="list" aria-label="Available models"></div><button class="text-button" id="chat-model-more" hidden>Show more models</button><p id="chat-model-selection" class="chat-model-selection"></p>${moreSettings}<div class="chat-model-bottom"><div id="chat-model-effort"></div><div class="inline-actions"><button class="text-button" data-close="chat-model-dialog">Cancel</button><button class="primary" id="save-chat-model">${draft.target?'Use model':'Use for this chat'}</button></div></div>`;
+    $('#chat-model-options').innerHTML=`<label class="sr-only" for="chat-model-search">Find a model</label><input id="chat-model-search" type="search" placeholder="Search all models…"><div id="chat-model-paid" class="filters compact-filters" role="group" aria-label="How it’s paid" hidden></div>${providerSignIn(kind,models)}<p id="chat-model-list-label" class="small-note" role="status"></p><div id="chat-model-list" role="list" aria-label="Available models"></div><button class="text-button" id="chat-model-more" hidden>Show more models</button><p id="chat-model-selection" class="chat-model-selection"></p>${moreSettings}<div id="chat-account-options" aria-live="polite"></div><div class="chat-model-bottom"><div id="chat-model-effort"></div><div class="inline-actions"><button class="text-button" data-close="chat-model-dialog">Cancel</button><button class="primary" id="save-chat-model">${draft.target?'Use model':'Use for this chat'}</button></div></div>`;
     attempt(()=>paintPlanSignins($('#chat-model-options [data-plan-signin]'),kind,models));
-    paintChatModels();if(options.models.some(m=>sameModelRoute(m,draft)))await loadChatModelEfforts();else{$('#chat-model-effort').innerHTML='<p class="small-note">'+(draft.target?'Choose an available model here, or keep the native model or role entered in the form.':'This model route is unavailable. Choose a route for your next message.')+'</p>';$('#save-chat-model').disabled=true;}
+    paintChatModels();attempt(()=>loadChatAccounts());if(options.models.some(m=>sameModelRoute(m,draft)))await loadChatModelEfforts();else{$('#chat-model-effort').innerHTML='<p class="small-note">'+(draft.target?'Choose an available model here, or keep the native model or role entered in the form.':'This model route is unavailable. Choose a route for your next message.')+'</p>';$('#save-chat-model').disabled=true;}
   }catch(e){if(request!==state.chatModelRequest||kind!==draft.kind||ticket!==chatModelTicket||draft!==state.chatModelDraft||!$('#chat-model-dialog').open||draft.scope!==chatScope()||(draft.target?.current&&!draft.target.current()))return;if($('#chat-model-options'))$('#chat-model-options').innerHTML=`<p class="error">${esc(humanError(e))}</p><button class="secondary" id="chat-model-retry">Try again</button>`;}
 }
 /* Apps that sign in to model providers themselves (OMP, Pi, Hermes) offer Claude and ChatGPT models once signed in to
@@ -4771,6 +4843,7 @@ function paintChatModels(){
   $('#chat-model-list').innerHTML=models.slice(0,state.chatModelLimit||60).map(m=>{const favorite=favorites.has(m.favorite_id),selected=sameModelRoute(m,draft),source=showPaid?modelSource(m):'';return `<div class="chat-model-result"><button type="button" class="chat-model-row" data-chat-model="${esc(m.id)}" data-model-key="${esc(m.credential||'')}" aria-pressed="${selected}"><span title="${esc(m.id)}"><strong>${esc(m.name||m.id)}</strong>${source?`<small>${esc(source)}</small>`:''}</span><span aria-hidden="true">${selected?'✓':''}</span></button><button type="button" class="chat-model-star" data-favorite="${esc(m.favorite_id)}" aria-label="${favorite?'Unfavorite':'Favorite'} ${esc(m.name||m.id)}" aria-pressed="${favorite}">${favorite?'★':'☆'}</button></div>`;}).join('')||`<p class="small-note chat-model-empty">${q?'No matching models. Try another name.':'Search all models and star the ones you use. Favorites are shared with AI settings and your other chats.'}</p>`;
   $('#chat-model-more').hidden=models.length<=(state.chatModelLimit||60);
   const chosen=state.chatModelOptions.models.find(m=>sameModelRoute(m,draft));
+  const account=$('#chat-account-choice');if(account)account.disabled=!state.chatModelDraft.accountChoices?.accounts?.length||!!chosen?.credential||['api','openrouter'].includes(chosen?.access);
   $('#chat-model-selection').textContent=draft.model?[chosen?.name||draft.model,modelSource(chosen)].filter(Boolean).join(' · '):'';
 }
 
@@ -4783,22 +4856,43 @@ async function loadChatModelEfforts(){
     $('#chat-model-effort').innerHTML=efforts.length?`<label>Effort<select id="chat-effort-choice">${effortChoices(efforts,r.default_effort).map(e=>`<option ${e===draft.effort?'selected':''} value="${esc(e)}">${esc(effortLabel(e))}</option>`).join('')}</select></label>`:'';$('#save-chat-model').disabled=!model;
   }catch(e){if(request===state.chatEffortRequest&&draft===state.chatModelDraft&&kind===draft.kind&&model===draft.model&&draft.scope===chatScope())notice(humanError(e),true);}
 }
+async function loadChatAccounts(){
+  const draft=state.chatModelDraft,host=$('#chat-account-options'),model=draft.model,kind=draft.kind;if(!host||draft.target)return;
+  host.innerHTML='<p class="small-note">Reading account choices…</p>';
+  try{
+    const result=await api('/api/accounts/choices',{business:state.business,app:kind,model});
+    if(draft!==state.chatModelDraft||model!==draft.model||kind!==draft.kind||!host.isConnected)return;
+    draft.accountChoices=result;const rows=result.accounts||[];
+    let current=kind==='omp'?(state.chatMeta?.connection?.native_account||draft.native_account||''):kind==='claude'?(state.chatMeta?state.chatMeta.account_id||'':Object.hasOwn(draft,'account_id')?draft.account_id:result.claude_default||''):(rows.find(r=>r.active)?.id||'');
+    host.innerHTML=`<label>Account<select id="chat-account-choice" ${!rows.length?'disabled':''}>${kind!=='codex'?`<option value="">${kind==='omp'?'Native account selection':kind==='claude'?'Claude Code sign-in':'Managed by '+esc(appName(kind))}</option>`:''}${rows.map(r=>`<option value="${esc(r.id)}" ${r.id===current?'selected':''}>${esc(r.nickname||r.email||r.id)}${r.active?' · current':''}</option>`).join('')}</select></label><p class="small-note">${esc(kind==='codex'?'Changes Codex’s shared sign-in on this computer. AURA waits for its active Codex chats.':result.note||'Used for this chat.')} <button type="button" class="text-button" id="chat-manage-accounts">Manage accounts</button></p>`;
+  }catch(error){if(draft===state.chatModelDraft&&host.isConnected)host.innerHTML=`<p class="small-note">Account choices could not be read. <button type="button" class="text-button" id="chat-accounts-retry">Try again</button> <button type="button" class="text-button" id="chat-manage-accounts">Manage accounts</button></p>`;}
+}
 async function saveChatModel(){
   const draft=state.chatModelDraft;if(draft.scope!==chatScope())throw new Error('The chat changed. Reopen its model settings.');
   const selected=state.chatModelOptions?.models.find(m=>sameModelRoute(m,draft));
   const choice={kind:draft.kind,model:draft.model,effort:$('#chat-effort-choice')?.value||draft.effort||'',credential:draft.credential||'',billing_access:selected?.access||''};
   if(draft.target){if(draft.target.current&&!draft.target.current())throw new Error('Assistant settings changed. Reopen the model picker.');await draft.target.onSelect(choice);$('#chat-model-dialog').close();return;}
+  const account=$('#chat-account-choice');
+  if(account&&!account.disabled&&!choice.credential){
+    if(draft.kind==='claude'){
+      if(state.chatMeta)await api('/api/accounts',{business:state.business,action:'use',chat_id:state.chatMeta.id,account_id:account.value});
+      choice.account_id=account.value;
+    }else if(draft.kind==='codex'){
+      const active=draft.accountChoices?.accounts?.find(r=>r.active)?.id;
+      if(account.value&&active!==account.value)await api('/api/accounts',{business:state.business,action:'codex_switch',id:account.value});
+    }else if(draft.kind==='omp')choice.native_account=account.value;
+  }
   if(state.chatMeta){const native_settings=Object.fromEntries([...document.querySelectorAll('#chat-model-options [data-native-setting]')].map(s=>[s.dataset.nativeSetting,s.value]));const r=await api('/api/chats/model',{business:state.business,id:state.chatMeta.id,...choice,...(Object.keys(native_settings).length?{native_settings}:{})});if(draft.scope!==chatScope())return;state.chatMeta=r.chat;}
   else{state.newChatConnection=choice;rememberChatDraft();}
   renderComposerConnection();$('#chat-model-dialog').close();
 }
 document.addEventListener('click',event=>attempt(async()=>{
   const b=event.target.closest('button');if(!b)return;
-  if(b.id==='model-settings')await openChatModels();if(b.id==='save-chat-model')await saveChatModel();
+  if(b.id==='chat-manage-accounts'){$('#chat-model-dialog').close();await showAccounts();}if(b.id==='chat-accounts-retry')await loadChatAccounts();if(b.id==='model-settings')await openChatModels();if(b.id==='save-chat-model')await saveChatModel();
   if(b.id==='model-new-chat'){$('#chat-model-dialog').close();await newShellChat();await openChatModels();}
   if(b.id==='model-manage-connections'){$('#chat-model-dialog').close();$('#detail').close();openConnection(true,'connect');}
   if(b.dataset.chatModelPaid){modelPicker().paid=b.dataset.chatModelPaid;state.chatModelLimit=60;paintChatModels();await saveModelPicker();}
-  if(b.dataset.chatModel){Object.assign(state.chatModelDraft,{model:b.dataset.chatModel,credential:b.dataset.modelKey||''});paintChatModels();await loadChatModelEfforts();}
+  if(b.dataset.chatModel){Object.assign(state.chatModelDraft,{model:b.dataset.chatModel,credential:b.dataset.modelKey||''});paintChatModels();await Promise.all([loadChatModelEfforts(),loadChatAccounts()]);}
   if(b.id==='chat-model-more'){state.chatModelLimit+=60;paintChatModels();}if(b.id==='chat-model-retry'){$('#chat-model-options').innerHTML='<p role="status">Loading this app’s models…</p>';await loadChatModelOptions(true);}
   if(b.id==='page-refresh'){b.disabled=true;b.textContent='Refreshing…';try{if(state.view==='work')await refreshLibrary();else if(state.view==='tools')await syncSchedules(true);else await refresh();}finally{b.disabled=false;b.textContent='Refresh';}}
   if(b.dataset.copyWorkspace){await navigator.clipboard.writeText(b.dataset.copyWorkspace);$('#workspace-copy-status').textContent='Copied';}
@@ -4807,7 +4901,7 @@ document.addEventListener('click',event=>attempt(async()=>{
 document.addEventListener('input',event=>{if(event.target.id==='chat-model-search'){state.chatModelLimit=60;paintChatModels();}});
 document.addEventListener('change',event=>{
   if(event.target.id==='profile-picture-input')attempt(()=>saveProfilePicture(event.target.files[0]));
-  if(event.target.id==='chat-model-app')attempt(async()=>{state.chatModelView=null;Object.assign(state.chatModelDraft,{kind:event.target.value,model:'',effort:'',credential:''});delete state.chatModelDraft.native_profile;$('#chat-model-options').innerHTML='<p>Loading models…</p>';await loadChatModelOptions();});
+  if(event.target.id==='chat-model-app')attempt(async()=>{state.chatModelView=null;Object.assign(state.chatModelDraft,{kind:event.target.value,model:'',effort:'',credential:''});delete state.chatModelDraft.native_profile;delete state.chatModelDraft.native_account;delete state.chatModelDraft.account_id;$('#chat-model-options').innerHTML='<p>Loading models…</p>';await loadChatModelOptions();});
 });
 document.addEventListener('submit',event=>{if(event.target.id==='account-form'){event.preventDefault();attempt(async()=>{const p=await api('/api/profile',{display_name:new FormData(event.target).get('display_name'),working_preferences:new FormData(event.target).get('working_preferences')});state.data.profile=p;applyProfile(p);$('#detail').close();});}});
 // Dismiss floating surfaces only after a complete outside click, never a drag.

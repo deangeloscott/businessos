@@ -30,8 +30,10 @@ def channel(process,execution,errors):
             (session.execution if session else execution).check()
             errors.send(process,json.dumps(value,ensure_ascii=False)+'\n')
     def read_events():
+        started=time.monotonic();last_owner=execution
         while True:
             owner=session.execution if session else execution
+            if owner is not last_owner:started=time.monotonic();last_owner=owner
             owner.check();owner.requests.expire()
             if owner.retry_check_at is not None and time.time()>=owner.retry_check_at:
                 owner.retry_check_at=None
@@ -325,7 +327,7 @@ def agent_lines(process,kind,prompt,native_id,execution,errors):
         if event.get('type') in {'cache_warming_start','cache_warming_end','auto_compaction_end','manual_compaction_end'}:
             session.update(native_maintenance=event)
             return
-        if event.get('type')=='response' and execution.resolve_control(event.get('id'),event.get('error') if event.get('success') is False else None):
+        if event.get('type')=='response' and execution.resolve_control(event.get('id'),event.get('error') if event.get('success') is False else None,event.get('data')):
             value=(event.get('data') or {}).get('goal')
             if value:session.update(native_goal=value)
             return
@@ -338,19 +340,21 @@ def agent_lines(process,kind,prompt,native_id,execution,errors):
             shown=extension_request(event,execution,send)
             if shown:display(shown,execution,session.update)
     def next_request():
-        nonlocal execution,prompt,native_id,goal,last_goal_status,result_received,session_state,activity
+        nonlocal execution,prompt,native_id,goal,last_goal_status,result_received,session_state,activity,pinned,pin_note
         if execution.interrupt_requested:
             from workspace_execution import Stopped
             raise Stopped()
         yield json.dumps({'type':'aura_turn_end'})
         call=session.next(session.turn_result,events,idle)
+        pinned=False;pin_note=""
         execution=call.execution;prompt=call.prompt;native_id=call.native_id or session.native_id
-        execution.protocol_ready=True;goal=execution.native_goal;last_goal_status=None;result_received=False;session_state=None;activity=False
+        execution.protocol_ready=kind=='claude';goal=execution.native_goal;last_goal_status=None;result_received=False;session_state=None;activity=False
         execution.retry_check=retry_check
         yield call
         controls()
         if kind=='claude':send({'type':'user','session_id':native_id or '', 'message':{'role':'user','content':[{'type':'text','text':prompt},*execution.attachments] if execution.attachments else prompt},'parent_tool_use_id':None})
         else:send({'id':'aura-state','type':'get_state'})
+    pinned=False;pin_note=""
     def controls():
         owner=execution
         def current():
@@ -366,6 +370,16 @@ def agent_lines(process,kind,prompt,native_id,execution,errors):
             current()
             send({'type':'control_request','request_id':'aura-permission','request':{'subtype':'set_permission_mode','mode':mode}})
         execution.interrupt=interrupt;execution.steer=steer
+        if kind in {'pi','omp'}:
+            def follow_up(text,attachments=None):
+                current()
+                execution.control(send,{'type':'follow_up','message':text,**({'images':attachments} if attachments else {})})
+            execution.follow_up=follow_up
+            if kind=='omp':
+                def queue_remove(text):
+                    current();result=execution.control(send,{'type':'remove_queued_message','message':text,'queue':'followUp'})
+                    if not result or result.get('removed') is not True:raise ValueError('That message was already taken from the queue. Check its native conversation.')
+                execution.queue_remove=queue_remove
         if kind=='claude':execution.set_permission=set_permission
     def retry_check():
         reason=execution.continuation_guard()
@@ -387,7 +401,7 @@ def agent_lines(process,kind,prompt,native_id,execution,errors):
             if typ in {'cache_warming_start','cache_warming_end','auto_compaction_end','manual_compaction_end'}:
                 session.update(native_maintenance=event) if session else None
             if kind in {'pi','omp'} and (typ in {'agent_start','tool_execution_start','prompt_result'} or typ in {'message_start','message_end','message_update'} and (event.get('message') or {}).get('role','assistant')=='assistant'):activity=True
-            if typ=='response' and execution.resolve_control(event.get('id'),event.get('error') if event.get('success') is False else None):continue
+            if typ=='response' and execution.resolve_control(event.get('id'),event.get('error') if event.get('success') is False else None,event.get('data')):continue
             if kind in {'pi','omp'} and getattr(execution,'continuation',None) is not None:
                 if typ=='auto_retry_start':
                     delay=event.get('delayMs');until=execution.continuation.get('until')
@@ -425,7 +439,7 @@ def agent_lines(process,kind,prompt,native_id,execution,errors):
                     yield json.dumps({'type':'aura_native_commands','commands':available.get('commands') or available.get('slash_commands') or []})
                     send({'type':'user','session_id':native_id or '', 'message':{'role':'user','content':[{'type':'text','text':prompt},*execution.attachments] if execution.attachments else prompt},'parent_tool_use_id':None})
                     execution.protocol_ready=True
-                    yield json.dumps({'type':'aura_controls','steer':True,'interrupt':True})
+                    yield json.dumps({'type':'aura_controls','steer':True,'interrupt':True,'follow_up':False})
                 elif typ=='control_cancel_request':execution.requests.resolve(event.get('request_id'))
                 elif typ=='control_request':
                     from workspace_native_requests import claude_request
@@ -455,6 +469,8 @@ def agent_lines(process,kind,prompt,native_id,execution,errors):
                     if session:yield from next_request();continue
                     finished=True;break
             else:
+                if typ=='queue_update':
+                    yield json.dumps({'type':'aura_native_queue','items':{k:event.get(k,[]) for k in ('steering','followUp')}});continue
                 if typ=='response' and event.get('id')=='aura-commands':
                     if event.get('success'):yield json.dumps({'type':'aura_native_commands','commands':(event.get('data') or {}).get('commands') or []})
                     continue
@@ -465,6 +481,11 @@ def agent_lines(process,kind,prompt,native_id,execution,errors):
                     if native_id and ident!=native_id:raise ValueError('The native app opened a different session. No request was sent.')
                     yield json.dumps({'type':'session','id':ident})
                     controls()
+                    account=(getattr(execution,'connection',{}) or {}).get('native_account')
+                    if kind=='omp' and account and not pinned:
+                        provider=(state.get('model') or {}).get('provider')
+                        if not account.startswith(str(provider)+':'):raise ValueError('The selected account belongs to another model provider. Choose its account again.')
+                        send({'id':'aura-accounts','type':'get_logout_accounts','providerId':provider});continue
                     title=getattr(execution,'aura_title','')
                     if not native_id and title and not state.get('sessionName') and not getattr(execution,'temporary_chat',False):
                         send({'id':'aura-title','type':'set_session_name','name':title})
@@ -489,7 +510,18 @@ def agent_lines(process,kind,prompt,native_id,execution,errors):
                         send({'id':'aura-compact','type':'compact',**({'customInstructions':prompt.strip()[8:].strip()} if prompt.strip()[8:].strip() else {})})
                     else:send({'id':'aura-prompt','type':'prompt','message':prompt,**({'images':execution.attachments} if execution.attachments else {})})
                     execution.protocol_ready=True
-                    yield json.dumps({'type':'aura_controls','steer':True,'interrupt':True})
+                    yield json.dumps({'type':'aura_controls','steer':True,'interrupt':True,'follow_up':True})
+                elif typ=='response' and event.get('id')=='aura-accounts':
+                    account=execution.connection.get('native_account','');ident=account.rsplit(':',1)[-1]
+                    rows=(event.get('data') or {}).get('accounts') or []
+                    if not event.get('success') or not any(str(r.get('credentialId'))==ident and r.get('type')=='oauth' for r in rows):raise ValueError('This native account is no longer available. No message was sent.')
+                    pin_note=''
+                    send({'id':'aura-pin','type':'prompt','message':'/session pin OAuth credential #'+ident})
+                elif typ=='command_output' and not pinned and getattr(execution,'connection',{}).get('native_account'):
+                    pin_note=event.get('text','')
+                elif typ=='response' and event.get('id')=='aura-pin':
+                    if not event.get('success') or (event.get('data') or {}).get('agentInvoked') is not False or not pin_note.startswith('Pinned '):raise ValueError('OMP did not confirm the account pin. No work request was sent. '+pin_note[:200])
+                    pinned=True;send({'id':'aura-state','type':'get_state'})
                 elif typ=='response' and event.get('id')=='aura-compact':
                     if not event.get('success'):raise ValueError(event.get('error') or 'The AI app could not compact this conversation.')
                     if session:session.update(native_maintenance={'type':'manual_compaction_end'})

@@ -254,17 +254,20 @@ def main():
             job=call('/api/chat?business='+bid+'&id='+launched['id']);pending=next(r for r in job['requests'] if r['status']=='pending')
             payload={'business':bid,'job_id':job['id'],'chat_id':job['chat_id'],'id':pending['id'],'answers':{'decision':['Approve once']}}
             call('/api/chat/answer',{**payload,'chat_id':'different-chat'},400)
-            update={'business':bid,'job_id':job['id'],'chat_id':job['chat_id'],'text':'Use the revised direction.'}
+            update={'business':bid,'job_id':job['id'],'chat_id':job['chat_id'],'text':'Use the revised direction.','client_id':'native-update-1'}
             call('/api/chat/steer',{**update,'chat_id':'different-chat'},400)
             assert call('/api/chat/steer',update)['message']['native_update']
+            assert call('/api/chat/steer',update)['status']=='sent','A repeated delivery receipt resent an update'
             call('/api/chat/answer',payload);call('/api/chat/answer',payload,400)
             wait(lambda:any(r['native_id']==42 and r['status']=='pending' for r in app.jobs[job['id']].get('requests',[])))
             request=next(r for r in app.jobs[job['id']]['requests'] if r['native_id']==42)
             call('/api/chat/answer',{**payload,'id':request['id'],'answers':{'direction':['North']}})
             wait(lambda:app.jobs[job['id']]['status']=='complete')
             saved=json.loads(app.chat_display_path(job['chat_id']).read_text())
-            assert [m['text'] for m in saved if m['role']=='user']==['Continue north','Use the revised direction.']
-            call('/api/chat/steer',update,400)
+            users=[m for m in saved if m['role']=='user']
+            assert [m['text'] for m in users[:2]]==['Continue north','Use the revised direction.']
+            assert any(m.get('interaction_id') and 'North' in m['text'] for m in users),'A consequential native answer disappeared from the transcript'
+            call('/api/chat/steer',{**update,'client_id':'native-update-2'},400)
             assert call('/api/permissions?business='+bid+'&chat_id='+job['chat_id'])['last_effective']['approvalPolicy']=='on-request'
             assert call('/api/activity?business='+bid)['items'][0]['chat_id']==job['chat_id']
             before=call('/api/history?business='+bid)

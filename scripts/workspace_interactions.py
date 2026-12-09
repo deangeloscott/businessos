@@ -43,7 +43,9 @@ class Requests:
             except (OSError,ValueError) as exc:
                 # A partial native write cannot safely be retried as a new answer.
                 row['status']='expired';failure=exc
-            else:row.update(status='answered',answered=time.time())
+            else:
+                public={q['id']:copy.deepcopy(answers.get(q['id'],[])) for q in row['questions'] if not q.get('secret')}
+                row.update(status='answered',answered=time.time(),answers=public)
             row.pop('send',None);row.pop('validate',None)
         self.publish()
         if failure:raise ValueError('The native connection ended while sending. Check its chat before continuing.') from None

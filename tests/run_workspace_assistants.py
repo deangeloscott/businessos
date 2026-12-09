@@ -45,6 +45,9 @@ def main():
         native_env={**os.environ,'HOME':str(base/'home'),'USERPROFILE':str(base/'home'),'PI_CODING_AGENT_DIR':str(base/'pi')}
         for kind in specialists.APPS:
             native_env['PI_CODING_AGENT_DIR']=str(base/kind/'config')
+            project=specialists.workspace_apps.APPS[kind]['project_dir']
+            (base/project/'agents').mkdir(parents=True,exist_ok=True)
+            assert specialists.roots(kind,root,native_env)['project']==root/project/'agents','Native settings escaped their AURA workspace to a parent directory'
             # Native files remain authoritative, including settings Aura does not understand.
             saved=specialists.save(kind,root,native_env,{'scope':'project','name':'Jeff','description':'Find evidence with sources.',
                                                        'instructions':'Read the relevant references.','model':'pro' if kind=='antigravity' else 'provider/model'})

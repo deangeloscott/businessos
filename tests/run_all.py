@@ -20,7 +20,12 @@ for name in ('CLAUDE_CODE_SESSION_ID','PI_SESSION_ID','PI_SESSION_FILE','HERMES_
 env['BUSINESSOS_WORKSPACE']=str(ROOT)
 # Tests keep their settings, history and recent-workspace list away from the person's own AURA.
 import shutil,tempfile
-state=tempfile.mkdtemp(prefix='aura-tests-state-');env.setdefault('AURA_STATE_DIR',state)
+state=tempfile.mkdtemp(prefix='aura-tests-state-');env['AURA_STATE_DIR']=state
+# Personal skill refreshes and native configuration checks must never touch the person's real app homes.
+test_home=Path(state)/'home';test_home.mkdir()
+env.update(USERPROFILE=str(test_home),HOME=str(test_home),CODEX_HOME=str(test_home/'.codex'),
+           CLAUDE_CONFIG_DIR=str(test_home/'.claude'),PI_CODING_AGENT_DIR=str(test_home/'.pi/agent'),
+           HERMES_HOME=str(test_home/'.hermes'))
 TESTS=[
     'tests/run_viraltrac_connection.py',
     'tests/run_distribution.py',
@@ -53,6 +58,7 @@ TESTS=[
     'tests/run_workspace_acp.py',
     'tests/run_workspace_hermes.py',
     'tests/run_workspace_composer.py',
+    'tests/run_workspace_messages.py',
     'tests/run_workspace_insight.py',
     'tests/run_workspace_projects.py',
     'tests/run_workspace_native_goals.py',
@@ -76,6 +82,7 @@ TESTS=[
     'tests/run_workspace_app_updates.py',
     'tests/run_hermes_messages.py',
     'tests/run_native_chat_events.py',
+    'tests/run_native_delivery.py',
     'tests/run_workspace_focus.py',
     'tests/run_workspace_summary.py',
     'tests/run_workspace_world.py',

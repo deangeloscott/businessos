@@ -13,6 +13,8 @@ import argparse
 import json
 import os
 import re
+import time
+import subprocess
 
 from _common import PRODUCT_ROOT, helper_python, workspace_scope, business_directory, write_json_atomic
 
@@ -28,7 +30,27 @@ def homes(home=None):
 
 
 def skill_path(app, home=None):
-    return homes(home)[app] / 'skills' / NAME / 'SKILL.md'
+    from workspace_apps import personal_skills
+    return personal_skills(app, home) / NAME / 'SKILL.md'
+
+
+def previous_paths(app, home=None):
+    """Only locations earlier AURA versions wrote. Foreign files there are never migrated or removed."""
+    old = homes(home)[app] / 'skills' / NAME / 'SKILL.md'
+    return [old] if old != skill_path(app, home) else []
+
+
+def owned(path):
+    try:return not path.is_symlink() and MARK in path.read_text(encoding='utf-8')
+    except OSError:return False
+
+
+def remove_previous(app, home=None):
+    for path in previous_paths(app, home):
+        if not owned(path) or path.parent.is_symlink():continue
+        path.unlink()
+        try:path.parent.rmdir()
+        except OSError:pass
 
 
 def readable():
@@ -80,7 +102,9 @@ def skill_text():
 
 def skill_status(app, home=None, text=None):
     path = skill_path(app, home)
-    if not path.is_file():return 'not added'
+    if not path.is_file():
+        if any(p.is_file() and not owned(p) for p in previous_paths(app, home)):return 'other'
+        return 'not added'
     try:current = path.read_text(encoding='utf-8')
     except OSError:return 'unreadable'
     if MARK not in current:return 'other'  # a skill of the same name that AURA didn't write: left alone
@@ -90,19 +114,23 @@ def skill_status(app, home=None, text=None):
 def add_skill(app, home=None):
     if app not in SKILL_APPS:raise ValueError('Choose an AI app that uses skills.')
     path = skill_path(app, home)
-    if skill_status(app, home) == 'other':raise ValueError(f'{path.parent} already holds a skill AURA did not write. It was left as it is.')
-    if path.parent.is_symlink():raise ValueError('That skills folder is linked elsewhere. It was left as it is.')
+    if skill_status(app, home) == 'other':raise ValueError(f'A skill named {NAME} already exists that AURA did not write. It was left as it is.')
+    if path.is_symlink() or path.parent.is_symlink():raise ValueError('That skills folder is linked elsewhere. It was left as it is.')
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix('.aura-tmp');temporary.write_text(skill_text(), encoding='utf-8');temporary.replace(path)
+    remove_previous(app, home)
     return {'app': app, 'status': 'current', 'path': str(path)}
 
 
 def remove_skill(app, home=None):
     path = skill_path(app, home)
-    if skill_status(app, home) not in {'current', 'outdated'}:return {'app': app, 'status': skill_status(app, home)}
+    if skill_status(app, home) not in {'current', 'outdated'}:
+        remove_previous(app, home)
+        return {'app': app, 'status': skill_status(app, home)}
     path.unlink()
     try:path.parent.rmdir()
     except OSError:pass  # something else was put in the folder; it stays
+    remove_previous(app, home)
     return {'app': app, 'status': 'not added'}
 
 
@@ -112,11 +140,22 @@ def refresh_skills(home=None):
     for app in SKILL_APPS:
         path = skill_path(app, home)
         try:
-            current = path.read_text(encoding='utf-8') if path.is_file() else ''
+            previous = next((p for p in previous_paths(app, home) if owned(p)), None)
+            source = path if path.is_file() else previous
+            current = source.read_text(encoding='utf-8') if source else ''
             if MARK not in current:continue  # not added, or not AURA's
+            # Opening a development copy must not retarget personal skills installed by the person's daily AURA.
+            if str(PRODUCT_ROOT / 'CONTEXT.md') not in current:
+                import workspace_updates
+                store=workspace_updates.state_dir()/'updates';saved=workspace_updates.read(store/'settings.json')
+                if not saved.get('active') or Path(saved['active']).resolve()!=PRODUCT_ROOT.resolve():continue
+                owners=[*workspace_updates.home_folders(saved,store),*[Path(saved[k]) for k in ('previous','settled_from') if saved.get(k)]]
+                if not any(str(p/'CONTEXT.md') in current for p in owners):continue
             text = text if text is not None else skill_text()
-            if current != text:
+            if current != text or source != path:
+                path.parent.mkdir(parents=True, exist_ok=True)
                 temporary = path.with_suffix('.aura-tmp');temporary.write_text(text, encoding='utf-8');temporary.replace(path)
+            remove_previous(app, home)
         except (OSError, ValueError):continue
 
 
@@ -173,8 +212,62 @@ def hook_status(home=None):
 def status(apps=SKILL_APPS, home=None):
     text = skill_text()
     return {'apps': [{'app': app, 'skill': skill_status(app, home, text), 'path': str(skill_path(app, home)),
+                      'previous_install': any(owned(p) for p in previous_paths(app, home)),
+                      'discovery': 'not checked',
                       **({'hook': hook_status(home)} if app == 'claude' else {})} for app in apps if app in SKILL_APPS],
             'readable': [w['name'] for w in readable()]}
+
+
+def verify(app, command, cwd, env=None):
+    """Ask a fresh native connection what it discovers. Never send a model prompt or infer loading from a file."""
+    from workspace_agents import Metadata
+    result = {'app':app,'discovery':'not checked','checked_at':time.time(),
+              'note':'Installed files apply to new sessions; an existing session may need its app\'s reload.'}
+    try:
+        if app == 'codex':
+            from workspace_codex import rpc
+            reply = rpc(command,[('skills/list',{'cwds':[str(cwd)],'forceReload':True})],cwd,env)[0]
+            rows = [s for block in reply.get('data',[]) for s in block.get('skills',[])]
+        elif app in {'claude','pi','omp','antigravity'}:
+            updates = [];session={}
+            host = Metadata(command,app,cwd,env,on_update=lambda v:updates.extend((v.get('update') or {}).get('availableCommands') or []))
+            try:
+                if app == 'claude':
+                    reply=host.call('initialize',timeout=20);rows=reply.get('commands') or reply.get('slash_commands') or []
+                elif app in {'pi','omp'}:
+                    try:reply=host.call('get_commands' if app=='pi' else 'get_available_commands',timeout=20)
+                    except ValueError:reply=host.call('get_commands',timeout=20)
+                    rows=reply.get('commands',[])
+                else:
+                    host.call('initialize',timeout=20,protocolVersion=1,clientInfo={'name':'AURA skill check','version':'1'},clientCapabilities={})
+                    session=host.call('session/new',timeout=20,cwd=str(cwd),mcpServers=[])
+                    # Commands can arrive just after the session response. Only read notifications; no prompt is sent.
+                    import queue
+                    end=time.monotonic()+3
+                    while time.monotonic()<end and not updates:
+                        try:event=host.events.get(timeout=max(.01,end-time.monotonic()))
+                        except queue.Empty:break
+                        if event and event.get('method')=='session/update':updates.extend((event.get('params',{}).get('update') or {}).get('availableCommands') or [])
+                    rows=updates
+                    if session.get('sessionId'):
+                        try:host.call('session/close',timeout=3,sessionId=session['sessionId'])
+                        except ValueError:pass
+            finally:
+                host.close()
+                if app=='antigravity' and session.get('sessionId'):
+                    from workspace_agents import base_command
+                    cleanup=subprocess.run([*base_command(command),'conversations','clean','--yes',session['sessionId']],cwd=cwd,env=env,
+                        capture_output=True,text=True,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+                    if cleanup.returncode:result['note']='Discovery checked in a fresh session; its empty check chat could not be removed. Remove it in Antigravity.'
+        else:
+            result['note']='This connection does not expose a native skill catalogue. The file is in its documented personal skills folder.'
+            return result
+        match=next((r for r in rows if str((r.get('name') or '') if isinstance(r,dict) else r).lstrip('/').removeprefix('skill:')==NAME),None)
+        result['discovery']='found' if match and (not isinstance(match,dict) or match.get('enabled') is not False) else 'not found'
+        if result['discovery']=='not found':result['note']='The app did not report this skill. Check disabled skills, native settings, and its discovery folder.'
+    except (OSError,ValueError,subprocess.SubprocessError):
+        result['note']='The app could not confirm skill discovery. The installation is kept; retry the check or inspect the app\'s skills.'
+    return result
 
 
 def workspace_of(folder):

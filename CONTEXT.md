@@ -43,7 +43,7 @@ If no, do not persist it merely because a schema/helper exists.
 ```
 
 Where common things may go (add fields only when they help; `core/schemas/` has the rest):
-- What the workspace is for and who it serves, in their words: the organization's `description`. For a personal workspace (a research library, a side project) that is the person's interests, level and what they want from it.
+- What the workspace is for and who it serves, in their words: the organization's `description`. For a personal workspace (a research library, a side project) include the person's interests, level, ambition and success criteria, including consequential answers to native question cards. Retain enduring direction in the existing records; background ambition does not expand the current request's scope or authorize new actions.
 - What the person tells you about the business (hours, policies, what it offers, who it serves): a `BusinessClaim` whose `statement` is copied from their message, and the message as `said`; AURA records the source: `{"said":"<their message>","objects":[{"object_type":"BusinessClaim","content":{"statement":"<words from their message>"}}]}`.
 - A product or service: `ProductService` with `name` and `description`. A decision: `DecisionRecord` with `decision`, `made_by`, `made_at` (date and time, such as `2026-11-01T09:00:00Z`) and `status: current`. Research findings: an `Insight` with a one-line `title` people can scan, a `statement`, and `evidence_links` to the saved `SourceRecord`s or `Observation`s it rests on. New sources go through `scripts/persist_research_bundle.py <business-id> --bundle-file <file>`, which records how each was obtained and the text relied on, as a supported finding needs (`--help` shows the shape).
 
