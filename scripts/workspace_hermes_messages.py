@@ -24,7 +24,8 @@ ANSWERING = 600
 
 def home(env=None):
     env = os.environ if env is None else env
-    return Path(env.get('HERMES_HOME') or Path.home() / '.hermes')
+    from workspace_apps import user_dir
+    return user_dir('hermes',env,Path.home())
 
 
 def platform_name(source):

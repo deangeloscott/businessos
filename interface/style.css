@@ -427,7 +427,7 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px soli
 #chat-model-dialog[data-surface=popover] .chat-model-owner{flex:none;margin-bottom:14px;font-size:var(--text-md)}
 #chat-model-dialog[data-surface=popover] .chat-model-row strong{font-size:var(--text-md)}
 #chat-model-dialog[data-surface=popover] :is(.chat-model-row small,.chat-model-owner small){font-size:var(--text-xs)}
-#chat-model-dialog[data-surface=popover] #chat-model-list{flex:1 1 180px;min-height:64px;max-height:220px;margin:8px 0 14px}
+#chat-model-dialog[data-surface=popover] #chat-model-list{flex:0 1 auto;min-height:64px;max-height:220px;margin:8px 0 14px}
 #search-dialog{display:none;max-height:80dvh;padding:20px;overflow:hidden}
 #search-dialog[open]{display:flex;flex-direction:column}
 #search-dialog>.dialog-top{padding-bottom:16px;flex:none}#search-dialog>.dialog-top h2{font-size:var(--text-xl)}
@@ -1684,3 +1684,7 @@ main.chat-stage #conversation{max-width:none;padding-inline:max(8px,calc((100% -
 .message .small-note{display:block;margin-top:.4rem}
 
 @media(max-width:600px){.composer-bottom:has(#message-delivery:not([hidden])){flex-wrap:wrap}.composer-send-actions:has(#message-delivery:not([hidden])){flex:1 0 100%;justify-content:flex-end}}
+
+.skill-install-details{font-size:var(--text-xs);color:var(--muted);margin-top:.25rem}.skill-install-details summary{cursor:pointer}.skill-install-details small{overflow-wrap:anywhere}
+
+#everywhere-section{margin:0 0 1rem;padding:.8rem 1rem;border:1px solid var(--line);border-radius:var(--radius-sm)}#everywhere-section>summary{cursor:pointer;font-weight:550}#everywhere-section[open]>summary{margin-bottom:.75rem}

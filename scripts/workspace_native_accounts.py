@@ -25,5 +25,5 @@ def read(kind,command,cwd,env,model=''):
         if not provider:return {'accounts':[],'scope':'chat','note':'Choose a model to see its provider’s accounts.'}
         rows=host.call('get_logout_accounts',providerId=provider).get('accounts') or []
         return {'scope':'chat','accounts':[{'id':provider+':'+str(r['credentialId']),'nickname':r['label'],'active':bool(r.get('active'))}
-                for r in rows if r.get('type')=='oauth' and isinstance(r.get('credentialId'),int)],'note':'Selecting an account pins it to this OMP chat using its native account selector.'}
+                for r in rows if r.get('type')=='oauth' and isinstance(r.get('credentialId'),int)],'note':'Use this account for this OMP chat.'}
     finally:host.close()

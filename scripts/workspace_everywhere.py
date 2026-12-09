@@ -37,7 +37,9 @@ def skill_path(app, home=None):
 def previous_paths(app, home=None):
     """Only locations earlier AURA versions wrote. Foreign files there are never migrated or removed."""
     old = homes(home)[app] / 'skills' / NAME / 'SKILL.md'
-    return [old] if old != skill_path(app, home) else []
+    paths=[old]
+    if app=='hermes':paths.append(Path(home or Path.home())/'.hermes/skills'/NAME/'SKILL.md')
+    return list(dict.fromkeys(p for p in paths if p!=skill_path(app,home)))
 
 
 def owned(path):
@@ -224,7 +226,29 @@ def verify(app, command, cwd, env=None):
     result = {'app':app,'discovery':'not checked','checked_at':time.time(),
               'note':'Installed files apply to new sessions; an existing session may need its app\'s reload.'}
     try:
-        if app == 'codex':
+        rows=None
+        if app=='omp':
+            from workspace_agents import base_command
+            flags={'stdin':subprocess.DEVNULL,'cwd':cwd,'env':env,'capture_output':True,'text':True,'encoding':'utf-8','errors':'replace',
+                   'timeout':20,'creationflags':subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0}
+            help_text=subprocess.run([*base_command(command),'--help'],**flags)
+            if re.search(r'(?m)^\s*skill\s',help_text.stdout):
+                listed=subprocess.run([*base_command(command),'skill','list','--json'],**flags)
+                if not listed.returncode:
+                    try:catalogue=json.loads(listed.stdout)
+                    except ValueError:catalogue={}
+                    if isinstance(catalogue,dict) and isinstance(catalogue.get('skills'),list) and 'warnings' in catalogue:rows=catalogue['skills']
+        if rows is not None:pass
+        elif app=='hermes':
+            import workspace_hermes
+            from workspace_apps import user_dir
+            profile_home=user_dir('hermes',os.environ if env is None else env,Path.home())
+            profile=profile_home.name if profile_home.parent.name=='profiles' else 'default'
+            catalogue=workspace_hermes.metadata(command,None,cwd,env,'profiles.describe',name=profile)
+            if not isinstance(catalogue,dict) or not isinstance(catalogue.get('skills'),list):raise ValueError('Hermes did not return its skills.')
+            rows=catalogue['skills']
+            result['scope']='Hermes profile: '+profile
+        elif app == 'codex':
             from workspace_codex import rpc
             reply = rpc(command,[('skills/list',{'cwds':[str(cwd)],'forceReload':True})],cwd,env)[0]
             rows = [s for block in reply.get('data',[]) for s in block.get('skills',[])]
@@ -260,11 +284,15 @@ def verify(app, command, cwd, env=None):
                         capture_output=True,text=True,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
                     if cleanup.returncode:result['note']='Discovery checked in a fresh session; its empty check chat could not be removed. Remove it in Antigravity.'
         else:
-            result['note']='This connection does not expose a native skill catalogue. The file is in its documented personal skills folder.'
+            result['note']='This app could not confirm whether AURA is available. Check its skill settings.'
             return result
         match=next((r for r in rows if str((r.get('name') or '') if isinstance(r,dict) else r).lstrip('/').removeprefix('skill:')==NAME),None)
-        result['discovery']='found' if match and (not isinstance(match,dict) or match.get('enabled') is not False) else 'not found'
-        if result['discovery']=='not found':result['note']='The app did not report this skill. Check disabled skills, native settings, and its discovery folder.'
+        result['discovery']='found' if match else 'not found'
+        if isinstance(match,dict):
+            result['path']=match.get('filePath') or match.get('path') or (match.get('sourceInfo') or {}).get('path') or ''
+            if match.get('enabled') is False:result.update(discovery='disabled',note='AURA is installed but turned off. In Hermes, use /skills config to enable it.' if app=='hermes' else 'AURA is installed but turned off in this app’s skill settings.')
+            elif match.get('hide') is True:result.update(discovery='manual',note='AURA is available when you choose its skill command. Automatic use is turned off in this app.')
+        if result['discovery']=='not found':result['note']='The app did not find AURA. Check its skill settings, then reload or start a new chat.'
     except (OSError,ValueError,subprocess.SubprocessError):
         result['note']='The app could not confirm skill discovery. The installation is kept; retry the check or inspect the app\'s skills.'
     return result

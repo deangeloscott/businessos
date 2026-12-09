@@ -9,7 +9,7 @@ import subprocess
 import copy
 import yaml
 
-from workspace_apps import APPS as _APPS
+from workspace_apps import APPS as _APPS, user_dir
 APPS={kind:app['name'] for kind,app in _APPS.items()}
 SKIP={'.git','node_modules','__pycache__','.venv','venv','credentials','secrets'}
 
@@ -312,7 +312,7 @@ def app_homes(home):
     return {'codex':Path(os.environ.get('CODEX_HOME',home/'.codex')),
             'claude':Path(os.environ.get('CLAUDE_CONFIG_DIR',home/'.claude')),
             'pi':Path(os.environ.get('PI_CODING_AGENT_DIR',home/'.pi/agent')),
-            'omp':home/'.omp/agent','hermes':Path(os.environ.get('HERMES_HOME',home/'.hermes')),
+            'omp':home/'.omp/agent','hermes':user_dir('hermes',os.environ,home),
             'antigravity':home/'.gemini'}
 
 
@@ -343,7 +343,7 @@ def connections(workspace, apps, home=None, notes=None, every_folder=False):
                     if isinstance(config,dict):found.append((app,str(name),config.get('disabled') is True or config.get('enabled') is False))
         except (OSError,ValueError,AttributeError,ImportError):
             if notes is not None:notes.append(APPS[app]+': connection details could not be read.')
-    hermes=Path(os.environ.get('HERMES_HOME') or home/'.hermes')/'config.yaml'
+    hermes=bases['hermes']/'config.yaml'
     if 'hermes' in apps and hermes.is_file() and not hermes.is_symlink() and hermes.stat().st_size<=2*1024*1024:
         try:
             for name,config in ((yaml.safe_load(hermes.read_text(encoding='utf-8')) or {}).get('mcp_servers') or {}).items():

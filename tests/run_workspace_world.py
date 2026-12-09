@@ -282,7 +282,8 @@ print(json.dumps({'full':full,'tight':tight}))
         db=sqlite3.connect(base/'.hermes/state.db');db.execute('create table messages (id integer primary key, session_id text, role text, tool_calls text)')
         db.executemany('insert into messages (session_id, role, tool_calls) values (?,?,?)',[('h-1','assistant',json.dumps([{'function':{'name':'mcp_stripe_list_invoices'}},{'function':{'name':'terminal'}}])),
                                                                                            ('h-2','assistant',json.dumps([{'function':{'name':'mcp_stripe_refund'}}]))]);db.commit();db.close()
-        other=ws.used({'pi-1':'pi','h-1':'Hermes'},space,home=base)
+        with patch.dict(os.environ,{'HERMES_HOME':str(base/'.hermes')}):
+            other=ws.used({'pi-1':'pi','h-1':'Hermes'},space,home=base)
         assert other=={'pi-1':{'Exa':2},'h-1':{'Stripe':1}},('Pi and Hermes calls to connected services count; their own tools do not',other)
         called=relationships(graph_feed,{'projects':[]},[],[],[{'id':'c3','title':'Billing','agent':'claude','native_id':'cc-3','references':[]}],
                              services=lambda sessions:ws.used(sessions,space,home=base))

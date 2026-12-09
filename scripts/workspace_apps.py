@@ -5,6 +5,14 @@ so supporting another app, or a new ability of one (signing in to another provid
 Each app keeps its own models, permissions, sessions and scheduling; these entries only say how to reach them.
 """
 from pathlib import Path
+import sys
+
+
+def hermes_home(env, home):
+    """Hermes's native platform default, or the profile explicitly selected by its environment."""
+    if env.get('HERMES_HOME'):return Path(env['HERMES_HOME'])
+    suffix=env.get('HERMES_DATA_DIR_SUFFIX','')
+    return Path(env.get('LOCALAPPDATA') or Path(home)/'AppData/Local')/('hermes'+suffix) if sys.platform=='win32' else Path(home)/('.hermes'+suffix)
 
 # '{id}' in a command stands for the app's own session id.
 APPS = {
@@ -35,7 +43,7 @@ APPS = {
         'user_dir': lambda env, home: env.get('PI_CODING_AGENT_DIR') or home / '.omp/agent'},
     'hermes': {
         'name': 'Hermes', 'command': 'hermes', 'print': ['chat', '--query-file', '-'],
-        'user_dir': lambda env, home: env.get('HERMES_HOME') or home / '.hermes',
+        'user_dir': hermes_home,
         'sign_in': ['setup'], 'sign_in_label': 'Hermes setup', 'update': ['update'], 'resume': ['--resume', '{id}'],
         'update_check': (['update', '--check'], r'release available:\s*\S+\s+v?([0-9][\w.+-]*)'),
         'plans': {'claude': ['auth', 'add', 'anthropic', '--type', 'oauth'], 'chatgpt': ['auth', 'add', 'openai-codex', '--type', 'oauth']},
@@ -139,7 +147,7 @@ def session_store(kind, env=None, home=None):
     home = Path(home or Path.home())
     if kind == 'codex':return Path(env.get('CODEX_HOME') or home / '.codex') / 'sessions'
     if kind == 'claude':return Path(env.get('CLAUDE_CONFIG_DIR') or home / '.claude') / 'projects'
-    if kind == 'hermes':return Path(env.get('HERMES_HOME') or home / '.hermes') / 'state.db'
+    if kind == 'hermes':return user_dir(kind,env,home) / 'state.db'
     if kind in {'pi', 'omp'}:return user_dir(kind, env, home) / 'sessions'
     return None
 
