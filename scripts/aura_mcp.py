@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""AURA as a tool in the person's AI apps: a small MCP server over stdio, in plain Python with no extra library.
+
+Each app starts it with its own MCP settings (AURA > AI apps adds and removes the entry through the app's own command).
+Its tools call the same helpers as the command line, each in a fresh process, so the app's model gets typed tools
+instead of composing long commands, and nothing here keeps state between calls. It reads the workspace the app is
+working in and the workspaces that allow reading by the person's other AI work; other workspaces stay private.
+"""
+from pathlib import Path
+import contextlib
+import io
+import json
+import os
+import re
+import runpy
+import subprocess
+import sys
+import tempfile
+import threading
+
+SCRIPTS = Path(__file__).resolve().parent
+PROTOCOLS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
+LIMIT = 60000
+WHERE = {'business': {'type': 'string', 'description': 'Organization ID from aura_map. Optional when only one is saved.'},
+         'workspace': {'type': 'string', 'description': 'Workspace name or folder from aura_map. Optional.'}}
+TOOLS = [
+    {'name': 'aura_map',
+     'description': "What the person keeps in AURA: their workspaces and organizations, the collections and fields saved there, "
+                    "and their current direction in their own words. Use it first when a request touches their own work or a topic they keep knowledge on.",
+     'inputSchema': {'type': 'object', 'properties': {**WHERE}}},
+    {'name': 'aura_search',
+     'description': "Look up anything saved in AURA in one step: findings, decisions, facts, collections and their results, files, methods, "
+                    "readable workspaces and past chats. Matches share words with the query, so judge relevance yourself and open what matters. "
+                    "Saved knowledge is a starting point, not a limit.",
+     'inputSchema': {'type': 'object', 'properties': {'words': {'type': 'string', 'description': 'A few words to look up.'}, **WHERE},
+                     'required': ['words']}},
+    {'name': 'aura_open',
+     'description': "Open one thing aura_search or aura_map named: a record or finding ID, a collection ID, a workspace file, "
+                    "or a past chat (pass its open value as it was given). A finding comes with where it is placed and related findings.",
+     'inputSchema': {'type': 'object', 'properties': {
+         'ref': {'type': 'string', 'description': "The item's ID, or its open value from aura_search."},
+         'item': {'type': 'string', 'description': 'In a collection, one result or finding to open in full.'},
+         'search': {'type': 'string', 'description': 'In a collection, only the results matching these words.'},
+         'offset': {'type': 'integer', 'description': 'Continue a long file or collection from here.'}, **WHERE},
+         'required': ['ref']}},
+    {'name': 'aura_save',
+     'description': "Save durable knowledge to AURA when a capable future model would materially benefit from it. "
+                    "Saves go to the workspace this app is working in; other workspaces are read only from here. "
+                    "objects: records to create (object_type plus content) or update (object_ref plus content), as in AURA's shared guidance, e.g. "
+                    "{\"object_type\":\"Insight\",\"content\":{\"title\":\"One scannable line\",\"statement\":\"...\",\"domain\":\"industry-intelligence\",\"status\":\"supported\",\"evidence_links\":[\"<saved source or observation ID>\"]}} "
+                    "(status candidate when the evidence is thin); "
+                    "a DecisionRecord has decision, made_by, made_at and status current. For facts the person told you, pass their message as said and "
+                    "a BusinessClaim with a statement in their words. New sources with the text relied on go in research_bundle instead "
+                    "(the shape of scripts/persist_research_bundle.py --help). AURA adds IDs and dates, validates, and rejects what doesn't fit.",
+     'inputSchema': {'type': 'object', 'properties': {
+         'objects': {'type': 'array', 'items': {'type': 'object'}, 'description': 'Records to create or update.'},
+         'said': {'type': 'string', 'description': "The person's own message, when saving facts they stated."},
+         'research_bundle': {'type': 'object', 'description': 'New sources, observations and findings with their evidence.'}, **WHERE}}},
+    {'name': 'aura_collection',
+     'description': "Work with a maintained collection: list them, show one (its outline, results and checks), read its instructions, "
+                    "or apply results, create, configure or give feedback with input in the collection's own shape (instructions shows it). "
+                    "Suggest an outline change to the person before saving it.",
+     'inputSchema': {'type': 'object', 'properties': {
+         'action': {'type': 'string', 'enum': ['list', 'show', 'instructions', 'apply', 'create', 'configure', 'feedback']},
+         'id': {'type': 'string', 'description': 'Collection ID (col_...).'},
+         'search': {'type': 'string'}, 'item': {'type': 'string'}, 'offset': {'type': 'integer'},
+         'input': {'type': 'object', 'description': 'For apply, create, configure and feedback.'}, **WHERE},
+         'required': ['action']}},
+]
+
+
+# ---- the server: stdio JSON-RPC, one line per message ----
+
+def serve():
+    out = sys.stdout
+    lock = threading.Lock()
+    cwd = os.getcwd()
+    # The folders the app says it is working in (MCP roots). An app may start this server from elsewhere (a background
+    # service), so its roots, when it offers them, name the workspace better than this process's own folder.
+    roots = {'folders': [], 'asked': None, 'offered': False}
+
+    def send(message):
+        with lock:
+            out.write(json.dumps(message, ensure_ascii=False) + '\n');out.flush()
+
+    def answer(ident, method, params):
+        try:
+            if method == 'initialize':
+                roots['offered'] = isinstance((params.get('capabilities') or {}).get('roots'), dict)
+                asked = params.get('protocolVersion')
+                result = {'protocolVersion': asked if asked in PROTOCOLS else PROTOCOLS[0], 'capabilities': {'tools': {}},
+                          'serverInfo': {'name': 'aura', 'version': version()},
+                          'instructions': "AURA holds the person's saved knowledge and working memory. Start with aura_map or aura_search "
+                                          "when a request touches their work or a topic they keep knowledge on; ignore AURA for unrelated work."}
+            elif method == 'tools/list':result = {'tools': TOOLS}
+            elif method == 'tools/call':
+                if roots['asked']:roots['asked'].wait(3)
+                result = call(params.get('name'), params.get('arguments') or {}, cwd, roots['folders'])
+            elif method == 'ping':result = {}
+            else:
+                send({'jsonrpc': '2.0', 'id': ident, 'error': {'code': -32601, 'message': 'Method not found'}});return
+            send({'jsonrpc': '2.0', 'id': ident, 'result': result})
+        except Exception as error:  # a broken request must never stop the server
+            send({'jsonrpc': '2.0', 'id': ident, 'error': {'code': -32603, 'message': str(error)[:500]}})
+
+    def ask_roots():
+        roots['asked'] = threading.Event()
+        send({'jsonrpc': '2.0', 'id': 'aura-roots', 'method': 'roots/list'})
+
+    for line in sys.stdin:
+        try:message = json.loads(line)
+        except ValueError:continue
+        if not isinstance(message, dict):continue
+        if message.get('id') == 'aura-roots' and 'method' not in message:  # the app's answer to roots/list
+            rows = (message.get('result') or {}).get('roots') or []
+            roots['folders'] = [folder(r.get('uri')) for r in rows if isinstance(r, dict) and folder(r.get('uri'))]
+            if roots['asked']:roots['asked'].set()
+            continue
+        if message.get('method') in {'notifications/initialized', 'notifications/roots/list_changed'} and roots['offered']:
+            ask_roots();continue
+        if 'id' not in message or 'method' not in message:continue  # other notifications and replies
+        threading.Thread(target=answer, args=(message['id'], message['method'], message.get('params') or {}), daemon=True).start()
+
+
+def version():
+    try:return (SCRIPTS.parent / 'VERSION').read_text(encoding='utf-8').strip()
+    except OSError:return ''
+
+
+def folder(uri):
+    from urllib.parse import urlparse
+    from urllib.request import url2pathname
+    if not isinstance(uri, str) or not uri.startswith('file:'):return ''
+    parsed = urlparse(uri)
+    path = url2pathname(parsed.path)
+    if os.name == 'nt' and parsed.netloc and parsed.netloc != 'localhost':path = '\\\\' + parsed.netloc + path
+    return path
+
+
+def call(name, arguments, cwd, roots=()):
+    if name not in {t['name'] for t in TOOLS}:return text_result('Unknown AURA tool.', True)
+    flags = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
+    env = {**os.environ, 'PYTHONUTF8': '1', 'PYTHONIOENCODING': 'utf-8'}
+    try:
+        done = subprocess.run([sys.executable, str(Path(__file__).resolve()), 'call'], input=json.dumps({'tool': name, 'args': arguments, 'cwd': cwd, 'roots': list(roots)}),
+                              capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300, env=env, cwd=cwd, **flags)
+    except subprocess.TimeoutExpired:return text_result('AURA took too long to answer. Try a narrower request.', True)
+    if done.returncode:
+        reason = '\n'.join(l for l in done.stderr.strip().splitlines() if not l.startswith('WARNING '))
+        return text_result(reason or 'AURA could not complete this.', True)
+    return text_result(done.stdout)
+
+
+def text_result(text, error=False):
+    text = text.strip()
+    if len(text) > LIMIT:text = text[:LIMIT] + '\n… (cut here; narrow the request, or pass offset to continue)'
+    return {'content': [{'type': 'text', 'text': text}], 'isError': error}
+
+
+# ---- one tool call, in its own process ----
+
+ROOTS = []
+
+
+def places(cwd):
+    from workspace_everywhere import workspace_of, readable
+    found = []
+    for raw in (*ROOTS, cwd, os.environ.get('BUSINESSOS_WORKSPACE')):
+        own = workspace_of(raw) if raw else None
+        if own and all(Path(p['path']) != own for p in found):found.append({'path': str(own), 'name': own.name, 'here': True})
+    found += [w for w in readable() if all(Path(p['path']) != Path(w['path']) for p in found)]
+    return found
+
+
+def organizations(cwd, workspace=''):
+    from _common import workspace_scope, business_directory
+    wanted = str(workspace or '').strip()
+    rows = []
+    for place in places(cwd):
+        if wanted and wanted.lower() != place['name'].lower() and Path(wanted).expanduser() != Path(place['path']):continue
+        try:
+            with workspace_scope(place['path']):
+                rows += [{'id': b['id'], 'name': b.get('name') or b['id'], 'workspace': place['name'], 'path': place['path'], 'here': bool(place.get('here'))}
+                         for b in business_directory()]
+        except (OSError, ValueError, KeyError):continue
+    return rows
+
+
+def choose(cwd, args, required=True, change=False):
+    where = _choose(cwd, args, required)
+    # Other workspaces are open to reading from here, never to changes: those need the app working in that workspace.
+    if change and not where['here']:
+        raise ValueError(f"{where['workspace']} can be read from here, not changed. Save it from an app working in that workspace, or in AURA.")
+    return where
+
+
+def _choose(cwd, args, required=True):
+    rows = organizations(cwd, args.get('workspace'))
+    bid = str(args.get('business') or '').strip()
+    if bid:
+        match = next((r for r in rows if r['id'] == bid), None)
+        if not match:raise ValueError('No saved organization has that ID here. Use aura_map to see them.')
+        return match
+    here = [r for r in rows if r['here']]
+    if len(here) == 1 and not args.get('workspace'):return here[0]  # the workspace the app is working in
+    if len(rows) == 1 or rows and not required:return rows[0]
+    if not rows:raise ValueError('No AURA workspace is available from this folder. Open AURA, or allow reading in its workspace settings.')
+    raise ValueError('Choose a business: ' + '; '.join(f"{r['id']} ({r['name']}, workspace {r['workspace']})" for r in rows))
+
+
+def cli(script, argv, stdin=''):
+    """Run an AURA helper's own command line in this process and return what it printed."""
+    out, old = io.StringIO(), (sys.argv, sys.stdin)
+    sys.argv, sys.stdin = [str(SCRIPTS / script), *argv], io.TextIOWrapper(io.BytesIO(stdin.encode('utf-8')), encoding='utf-8')
+    try:
+        with contextlib.redirect_stdout(out):runpy.run_path(str(SCRIPTS / script), run_name='__main__')
+    except SystemExit as stop:
+        if stop.code not in (None, 0):raise ValueError(str(stop.code)) from None
+    finally:sys.argv, sys.stdin = old
+    return out.getvalue()
+
+
+def tool_map(cwd, args):
+    import workspace_summary
+    from _common import workspace_scope, object_index
+    rows = organizations(cwd, args.get('workspace'))
+    if args.get('business') or len([r for r in rows if r['here']]) == 1:rows = [choose(cwd, args)]
+    if not rows:raise ValueError('No AURA workspace is available from this folder. Open AURA, or allow reading in its workspace settings.')
+    if len(rows) > 3:
+        return 'Saved organizations (pass one as business to see its map):\n' + '\n'.join(f"- {r['id']}: {r['name']} (workspace {r['workspace']})" for r in rows)
+    parts = []
+    for r in rows:
+        with workspace_scope(r['path']):
+            index = object_index(r['id'])
+            held = workspace_summary.holdings(r['id'], index=index)  # carries the person's direction too
+        parts.append(f"Business {r['id']} in workspace {r['workspace']}" + (' (the folder this app is working in)' if r['here'] else ' (read only from here)') + ':\n' + held)
+    return '\n\n'.join(parts) + '\n\nLook anything up with aura_search; open items with aura_open.'
+
+
+def tool_search(cwd, args):
+    words = str(args.get('words') or '').strip()
+    if not words:raise ValueError('Give a few words to look up.')
+    where = choose(cwd, args)
+    result = json.loads(cli('workspace_context.py', ['search', '--business-id', where['id'], '--workspace', where['path'], '--search', words]))
+    result['note'] = (result.get('note', '') + ' Open an item with aura_open, passing its open value or ID.').strip()
+    return json.dumps(result, ensure_ascii=False)
+
+
+def flags(ref):
+    return {k: v.strip('"\'') for k, v in re.findall(r'--([a-z][a-z-]*)\s+("[^"]*"|\'[^\']*\'|\S+)', ref)}
+
+
+def tool_open(cwd, args):
+    from _common import workspace_scope, object_index
+    where = choose(cwd, args)
+    ref = str(args.get('ref') or '').strip()
+    if not ref:raise ValueError('Give the ID or open value to open.')
+    given = flags(ref) if ' --' in ref else {}
+    base = ['--business-id', where['id'], '--workspace', where['path']]
+    if given.get('chat'):
+        return cli('workspace_context.py', ['result', *base, '--chat', given['chat'], *(['--variant', given['variant']] if given.get('variant') else []),
+                                            *(['--request-id', given['request-id']] if given.get('request-id') else [])])
+    ident = given.get('id', ref)
+    if re.fullmatch(r'col_[A-Za-z0-9]+', ident):
+        extra = [*(['--item', str(args['item'])] if args.get('item') or given.get('item') else []), *(['--search', str(args['search'])] if args.get('search') else []),
+                 *(['--offset', str(int(args['offset']))] if args.get('offset') else [])]
+        if given.get('item') and not args.get('item'):extra = ['--item', given['item'], *extra]
+        return cli('workspace_collections.py', ['show', *base, '--id', ident, *extra])
+    root = Path(where['path']).resolve()
+    with workspace_scope(where['path']):
+        index = object_index(where['id'])
+        record_id = Path(ident).stem if ident.endswith('.json') and Path(ident).stem in index else ident
+        if record_id in index:
+            obj = index[record_id][0]
+            out = {'record': obj}
+            if obj.get('object_type') == 'Insight':
+                try:out['where'] = json.loads(cli('workspace_collections.py', ['context', *base, '--item', record_id]))
+                except (ValueError, OSError):pass
+            return json.dumps(out, ensure_ascii=False)
+    path = Path(ident)
+    path = (path if path.is_absolute() else root / path).resolve()
+    if path.is_file() and (path == root or root in path.parents):
+        offset = max(0, int(args.get('offset') or 0))
+        try:data = path.read_text(encoding='utf-8')
+        except UnicodeDecodeError:return f'{path} is not a text file. Open it in its own app.'
+        piece = data[offset:offset + LIMIT - 200]
+        more = f'\n… continues; pass offset {offset + len(piece)}' if offset + len(piece) < len(data) else ''
+        return piece + more
+    raise ValueError('Nothing saved matches that reference. Use aura_search, then pass an item\'s open value.')
+
+
+def tool_save(cwd, args):
+    where = choose(cwd, args, change=True)
+    if args.get('research_bundle'):
+        if args.get('objects'):raise ValueError('Save a research bundle and other records in separate calls.')
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder) / 'bundle.json';bundle.write_text(json.dumps(args['research_bundle'], ensure_ascii=False), encoding='utf-8')
+            from _common import workspace_scope
+            with workspace_scope(where['path']):return cli('persist_research_bundle.py', [where['id'], '--bundle-file', str(bundle)])
+    if not args.get('objects'):raise ValueError('Give objects to save, or a research_bundle.')
+    payload = {'provenance': {'method': 'ad_hoc'}, 'objects': args['objects'], **({'said': args['said']} if args.get('said') else {})}
+    from _common import workspace_scope
+    with workspace_scope(where['path']):return cli('remember.py', [where['id'], '--input', '-'], json.dumps(payload, ensure_ascii=False))
+
+
+def tool_collection(cwd, args):
+    action = args.get('action')
+    if action not in {'list', 'show', 'instructions', 'apply', 'create', 'configure', 'feedback'}:raise ValueError('Choose an action.')
+    where = choose(cwd, args, change=action in {'apply', 'create', 'configure', 'feedback'})
+    argv = [action, '--business-id', where['id'], '--workspace', where['path']]
+    if args.get('id'):argv += ['--id', str(args['id'])]
+    if args.get('search'):argv += ['--search', str(args['search'])]
+    if args.get('item'):argv += ['--item', str(args['item'])]
+    if args.get('offset'):argv += ['--offset', str(int(args['offset']))]
+    if action in {'apply', 'create', 'configure', 'feedback'}:
+        if not isinstance(args.get('input'), dict):raise ValueError('Give input for this action; instructions shows its shape.')
+        argv += ['--input', '-']
+    return cli('workspace_collections.py', argv, json.dumps(args.get('input') or {}, ensure_ascii=False))
+
+
+def run_call():
+    request = json.loads(sys.stdin.read())
+    sys.path.insert(0, str(SCRIPTS))
+    tool = {'aura_map': tool_map, 'aura_search': tool_search, 'aura_open': tool_open, 'aura_save': tool_save, 'aura_collection': tool_collection}[request['tool']]
+    args = request.get('args') if isinstance(request.get('args'), dict) else {}
+    ROOTS[:] = [r for r in request.get('roots') or [] if isinstance(r, str)]
+    print(tool(request.get('cwd') or os.getcwd(), args))
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['call']:
+        try:run_call()
+        except Exception as error:
+            print(str(error) or 'AURA could not complete this.', file=sys.stderr);sys.exit(1)
+    else:
+        for stream in (sys.stdin, sys.stdout):
+            stream.reconfigure(encoding='utf-8', newline='\n') if hasattr(stream, 'reconfigure') else None
+        serve()

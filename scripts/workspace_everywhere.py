@@ -90,7 +90,8 @@ def skill_text():
                    ". Saved knowledge is a starting point, not a limit. Ignore it for unrelated work.")
     if len(description) > 1000:description = description[:997].rstrip() + '…'
     py, product = helper_python().as_posix(), PRODUCT_ROOT
-    lines = [f"Run AURA's helpers with `{py}`.", f"Read `{product / 'CONTEXT.md'}` once unless its contents are already loaded; it is AURA's shared guidance."]
+    lines = ["When this app has AURA's tools (aura_map, aura_search, aura_open, aura_save, aura_collection), use them; the commands below do the same.",
+             f"Run AURA's helpers with `{py}`.", f"Read `{product / 'CONTEXT.md'}` once unless its contents are already loaded; it is AURA's shared guidance."]
     if places:
         lines.append('Look up what is saved (findings, decisions, collections and their results, files, past chats) in one step:')
         for workspace, rows in places:
@@ -147,18 +148,40 @@ def refresh_skills(home=None):
             current = source.read_text(encoding='utf-8') if source else ''
             if MARK not in current:continue  # not added, or not AURA's
             # Opening a development copy must not retarget personal skills installed by the person's daily AURA.
-            if str(PRODUCT_ROOT / 'CONTEXT.md') not in current:
-                import workspace_updates
-                store=workspace_updates.state_dir()/'updates';saved=workspace_updates.read(store/'settings.json')
-                if not saved.get('active') or Path(saved['active']).resolve()!=PRODUCT_ROOT.resolve():continue
-                owners=[*workspace_updates.home_folders(saved,store),*[Path(saved[k]) for k in ('previous','settled_from') if saved.get(k)]]
-                if not any(str(p/'CONTEXT.md') in current for p in owners):continue
+            if str(PRODUCT_ROOT / 'CONTEXT.md') not in current and not any(str(p/'CONTEXT.md') in current for p in daily_owners()):continue
             text = text if text is not None else skill_text()
             if current != text or source != path:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 temporary = path.with_suffix('.aura-tmp');temporary.write_text(text, encoding='utf-8');temporary.replace(path)
             remove_previous(app, home)
         except (OSError, ValueError):continue
+
+
+def daily_owners():
+    """When this AURA is the person's daily copy: the folders earlier versions of it ran from, whose skills and tools it
+    may retarget. Empty for a development or preview copy, which must never retarget what the daily AURA installed."""
+    try:
+        import workspace_updates
+        store=workspace_updates.state_dir()/'updates';saved=workspace_updates.read(store/'settings.json')
+        if not saved.get('active') or Path(saved['active']).resolve()!=PRODUCT_ROOT.resolve():return []
+        return [*workspace_updates.home_folders(saved,store),*[Path(saved[k]) for k in ('previous','settled_from') if saved.get(k)]]
+    except (OSError,ValueError):return []
+
+
+def refresh_tools(native, home=None):
+    """Point AURA's tools at this AURA where the daily copy added them from an earlier folder. native(app) gives the
+    app's command, working folder and environment, or None when the app isn't available now."""
+    owners=None
+    for app in SKILL_APPS:
+        if tools_status(app, home)!='outdated':continue
+        if owners is None:owners=daily_owners()
+        try:
+            entry=_tools_entry(app, home) or {}
+            words=' '.join([str(entry.get('command','')),*map(str,entry.get('args') or [])])
+            if not any(str(p/'scripts'/'aura_mcp.py') in words or (p/'scripts'/'aura_mcp.py').as_posix() in words for p in owners):continue
+            choice=native(app)
+            if choice:add_tools(app,*choice,home=home)
+        except (OSError,ValueError,subprocess.SubprocessError):continue
 
 
 def _settings(home=None):
@@ -215,7 +238,7 @@ def status(apps=SKILL_APPS, home=None):
     text = skill_text()
     return {'apps': [{'app': app, 'skill': skill_status(app, home, text), 'path': str(skill_path(app, home)),
                       'previous_install': any(owned(p) for p in previous_paths(app, home)),
-                      'discovery': 'not checked',
+                      'discovery': 'not checked', 'tools': tools_status(app, home),
                       **({'hook': hook_status(home)} if app == 'claude' else {})} for app in apps if app in SKILL_APPS],
             'readable': [w['name'] for w in readable()]}
 
@@ -295,6 +318,128 @@ def verify(app, command, cwd, env=None):
         if result['discovery']=='not found':result['note']='The app did not find AURA. Check its skill settings, then reload or start a new chat.'
     except (OSError,ValueError,subprocess.SubprocessError):
         result['note']='The app could not confirm skill discovery. The installation is kept; retry the check or inspect the app\'s skills.'
+    return result
+
+
+# ---- AURA's tools (MCP) in each app, added and removed through the app's own command ----
+
+TOOLS = 'aura'
+SERVER = PRODUCT_ROOT / 'scripts' / 'aura_mcp.py'
+
+
+def tools_config(app, home=None):
+    """Where the app keeps its user-level MCP servers, and the field that holds them."""
+    home = Path(home or Path.home());bases = homes(home)
+    return {'claude': (home / '.claude.json', 'mcpServers'), 'codex': (bases['codex'] / 'config.toml', 'mcp_servers'),
+            'hermes': (bases['hermes'] / 'config.yaml', 'mcp_servers'), 'antigravity': (bases['antigravity'] / 'config' / 'mcp_config.json', 'mcpServers'),
+            'pi': (bases['pi'] / 'mcp.json', 'mcpServers'), 'omp': (bases['omp'] / 'mcp.json', 'mcpServers')}[app]
+
+
+def _tools_entry(app, home=None):
+    path, field = tools_config(app, home)
+    if not path.is_file():return None
+    text = path.read_text(encoding='utf-8')
+    if path.suffix == '.toml':
+        import tomllib;data = tomllib.loads(text)
+    elif path.suffix == '.yaml':
+        import yaml;data = yaml.safe_load(text) or {}
+    else:data = json.loads(text or '{}')
+    entry = (data.get(field) or {}).get(TOOLS) if isinstance(data, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def tools_status(app, home=None):
+    """added (AURA's entry, pointing at this AURA), outdated (AURA's, elsewhere), other (a server of that name AURA didn't add) or not added."""
+    try:entry = _tools_entry(app, home)
+    except (OSError, ValueError, ImportError):return 'unreadable'
+    if entry is None:return 'not added'
+    words = ' '.join([str(entry.get('command', '')), *map(str, entry.get('args') or [])])
+    if 'aura_mcp.py' not in words:return 'other'
+    return 'added' if str(SERVER) in words or SERVER.as_posix() in words else 'outdated'
+
+
+def _program(app, command):
+    """The app's own command-line program, from the command AURA uses to run it."""
+    from workspace_agents import base_command
+    command = list(command)
+    return command[:command.index('exec')] if app == 'codex' and 'exec' in command else base_command(command)
+
+
+def _native(app, command, argv, cwd, env, timeout=60, answer=None):
+    flags = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
+    feed = {'input': answer} if answer is not None else {'stdin': subprocess.DEVNULL}
+    return subprocess.run([*_program(app, command), *argv], **feed, capture_output=True, text=True, encoding='utf-8',
+                          errors='replace', timeout=timeout, cwd=cwd, env=env, **flags)
+
+
+def _omp_write(change, home=None):
+    path, field = tools_config('omp', home)
+    data = json.loads(path.read_text(encoding='utf-8') or '{}') if path.is_file() else {}
+    if not isinstance(data, dict) or not isinstance(data.setdefault(field, {}), dict):raise ValueError("OMP's MCP settings aren't in the expected shape, so they were left as they are.")
+    change(data[field])
+    if data == {field: {}}:path.unlink(missing_ok=True);return  # nothing left but AURA's own, now removed
+    path.parent.mkdir(parents=True, exist_ok=True);write_json_atomic(path, data)
+
+
+def add_tools(app, command, cwd, env=None, home=None):
+    if app not in SKILL_APPS:raise ValueError('Choose an AI app that can use tools.')
+    state = tools_status(app, home)
+    if state == 'other':raise ValueError(f'This app already has a tool server named {TOOLS} that AURA did not add. It was left as it is.')
+    if state == 'unreadable':raise ValueError("This app's MCP settings couldn't be read, so they were left as they are.")
+    python, server = str(helper_python()), str(SERVER)
+    if app == 'omp':_omp_write(lambda servers: servers.__setitem__(TOOLS, {'command': python, 'args': [server]}), home)
+    else:
+        if state == 'outdated':remove_tools(app, command, cwd, env, home)
+        argv = {'claude': ['mcp', 'add', '--scope', 'user', TOOLS, '--', python, server], 'codex': ['mcp', 'add', TOOLS, '--', python, server],
+                'hermes': ['mcp', 'add', TOOLS, '--command', python, '--args', server], 'antigravity': ['mcp', 'add', TOOLS, python, server],
+                'pi': ['mcp', 'add', TOOLS, '--', python, server]}[app]
+        # Hermes connects first, then asks whether to turn on the tools it found: the person chose Add, so yes.
+        done = _native(app, command, argv, cwd, env, answer='y\n' if app == 'hermes' else None)
+        if tools_status(app, home) != 'added':
+            detail = (done.stderr or done.stdout).strip().splitlines()
+            raise ValueError('The app did not add AURA’s tools' + (f': {detail[-1][:200]}' if detail else '.'))
+    return {'app': app, 'tools': 'added'}
+
+
+def remove_tools(app, command, cwd, env=None, home=None):
+    if tools_status(app, home) not in {'added', 'outdated'}:return {'app': app, 'tools': tools_status(app, home)}
+    if app == 'omp':_omp_write(lambda servers: servers.pop(TOOLS, None), home)
+    else:
+        argv = ['mcp', 'remove', *(['--scope', 'user'] if app == 'claude' else []), TOOLS]
+        done = _native(app, command, argv, cwd, env)
+        if tools_status(app, home) in {'added', 'outdated'}:
+            detail = (done.stderr or done.stdout).strip().splitlines()
+            raise ValueError('The app did not remove AURA’s tools' + (f': {detail[-1][:200]}' if detail else '.'))
+    return {'app': app, 'tools': 'not added'}
+
+
+def verify_tools(app, command, cwd, env=None):
+    """Ask the app itself whether it reaches AURA's tools. Nothing is sent to a model."""
+    result = {'app': app, 'tools': 'not checked'}
+    try:
+        if app == 'claude':
+            done = _native(app, command, ['mcp', 'get', TOOLS], cwd, env)
+            line = next((l for l in done.stdout.splitlines() if l.strip().lower().startswith('status')), '')
+            result['tools'] = 'found' if 'connected' in line.lower() and 'not' not in line.lower() and 'fail' not in line.lower() else 'not found'
+        elif app == 'hermes':
+            done = _native(app, command, ['mcp', 'test', TOOLS], cwd, env)
+            result['tools'] = 'found' if not done.returncode and 'aura_search' in done.stdout else 'not found'
+        elif app == 'pi':
+            done = _native(app, command, ['mcp', 'list', '--json'], cwd, env)
+            row = next((r for r in json.loads(done.stdout or '{}').get('servers', []) if isinstance(r, dict) and r.get('name') == TOOLS), None)
+            result['tools'] = 'found' if row and 'aura_search' in json.dumps(row) else 'not found'
+        elif app == 'antigravity':
+            done = _native(app, command, ['mcp', 'list'], cwd, env)
+            result['tools'] = 'found' if re.search(rf'(?m)^{TOOLS}\s+\S+\s+enabled', done.stdout) else 'not found'
+        elif app == 'codex':
+            from workspace_codex import rpc
+            rows = rpc(command, [('mcpServerStatus/list', {})], cwd, env)[0].get('data') or []
+            row = next((r for r in rows if isinstance(r, dict) and r.get('name') == TOOLS), None)
+            result['tools'] = 'found' if row and 'aura_search' in json.dumps(row.get('tools')) else 'not found'
+        else:result['note'] = 'This app has no command to confirm its tools. Ask it in a new chat whether AURA’s tools are available.'
+    except (OSError, ValueError, subprocess.SubprocessError):result['note'] = 'The app could not confirm AURA’s tools. Retry the check, or look in the app’s MCP settings.'
+    if result['tools'] == 'not found':result['note'] = 'The app did not reach AURA’s tools. Add them again, or check the app’s MCP settings.'
+    result['checked_at'] = time.time()
     return result
 
 

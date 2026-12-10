@@ -1685,7 +1685,7 @@ main.chat-stage #conversation{max-width:none;padding-inline:max(8px,calc((100% -
 
 
 
-.skill-install-details{font-size:var(--text-xs);color:var(--muted);margin-top:.25rem}.skill-install-details summary{cursor:pointer}.skill-install-details small{overflow-wrap:anywhere}
+.skill-install-details{font-size:var(--text-xs);color:var(--muted);margin-top:.25rem}.skill-install-details summary{cursor:pointer}.skill-install-details small{display:block;overflow-wrap:anywhere;margin-top:2px}
 
 #everywhere-section{margin:0 0 1rem;padding:.8rem 1rem;border:1px solid var(--line);border-radius:var(--radius-sm)}#everywhere-section>summary{cursor:pointer;font-weight:550}#everywhere-section[open]>summary{margin-bottom:.75rem}
 

@@ -306,7 +306,9 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
                     elif typ=='contextCompaction' and method=='item/completed':
                         final='Conversation compacted.';update(reply=final)
                     else:
-                        label={'commandExecution':'Running a command','fileChange':'Updating files','webSearch':'Searching the web','mcpToolCall':'Using a connected tool'}.get(typ)
+                        from workspace_agents import tool_activity,unfamiliar
+                        label=tool_activity(item.get('tool')) if typ=='mcpToolCall' else {'commandExecution':'Running a command','fileChange':'Updating files','webSearch':'Searching the web'}.get(typ)
+                        if not label and method=='item/started':label=unfamiliar(typ)
                         if label:update(progress=label)
                         if typ=='collabAgentToolCall':
                             new_children=set(item.get('receiverThreadIds',[]))-owned

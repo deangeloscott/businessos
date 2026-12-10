@@ -470,7 +470,10 @@ def handler_for(app):
                     self.send(200,json.loads(app.connections.redact(json.dumps(result))))
                 elif route == '/api/everywhere':
                     import workspace_everywhere
-                    self.send(200, workspace_everywhere.status())
+                    result=workspace_everywhere.status()
+                    with app.lock:seen=copy.deepcopy(app.preferences.get('native_features',{}))
+                    for row in result['apps']:row['native']=seen.get(row['app'],{})
+                    self.send(200, result)
                 elif route == '/api/startup':
                     self.send(200, app.startup_settings())
                 elif route == '/api/updates':
@@ -693,16 +696,28 @@ def handler_for(app):
                 if route == '/api/everywhere':
                     import workspace_everywhere as everywhere
                     action,kind=data.get('action'),data.get('app','')
-                    if action=='add':result=everywhere.add_skill(kind)
-                    elif action=='remove':result=everywhere.remove_skill(kind)
-                    elif action=='hook-on':result=everywhere.hook_on()
-                    elif action=='hook-off':result=everywhere.hook_off()
-                    elif action=='verify':
+                    def native():
                         with app.lock:
                             choice=app.native_choice(kind);root=app.workspace_path
                             env=app.agent_environment(choice) if choice else None
                         if not choice:raise ValueError('Connect this AI app first.')
-                        result=everywhere.verify(kind,choice['argv'],root,env)
+                        return choice['argv'],root,env
+                    if action=='add':
+                        # One Add: the skill, and AURA's tools through the app's own command when it can take them.
+                        result=everywhere.add_skill(kind)
+                        try:result.update(everywhere.add_tools(kind,*native()))
+                        except (ValueError,OSError,subprocess.SubprocessError) as error:result.update(tools='not added',tools_note=str(error))
+                    elif action=='add-tools':result=everywhere.add_tools(kind,*native())  # the skill is shared from elsewhere
+                    elif action=='remove':
+                        result=everywhere.remove_skill(kind)
+                        if everywhere.tools_status(kind) in {'added','outdated'}:result.update(everywhere.remove_tools(kind,*native()))
+                    elif action=='hook-on':result=everywhere.hook_on()
+                    elif action=='hook-off':result=everywhere.hook_off()
+                    elif action=='verify':
+                        result=everywhere.verify(kind,*native())
+                        if everywhere.tools_status(kind)=='added':
+                            tools=everywhere.verify_tools(kind,*native())
+                            result.update(tools=tools['tools'],**({'tools_note':tools['note']} if tools.get('note') else {}))
                     else:raise ValueError('Choose an AURA skill action.')
                     self.send(200,result);return
                 if route == '/api/chat/steer':

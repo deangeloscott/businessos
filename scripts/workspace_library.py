@@ -326,7 +326,8 @@ def connections(workspace, apps, home=None, notes=None, every_folder=False):
                            ('claude',home/'.claude.json','mcpServers'),
                            ('pi',bases['pi']/'mcp.json','mcpServers'),
                            ('omp',bases['omp']/'mcp.json','mcpServers'),
-                           ('antigravity',bases['antigravity']/'antigravity/mcp_config.json','mcpServers')]:
+                           ('antigravity',bases['antigravity']/'config/mcp_config.json','mcpServers'),
+                           ('antigravity',bases['antigravity']/'antigravity/mcp_config.json','mcpServers')]:  # earlier Antigravity versions
         if app not in apps or not path.is_file() or path.is_symlink() or path.stat().st_size>2*1024*1024:continue
         try:
             if path.suffix=='.toml':

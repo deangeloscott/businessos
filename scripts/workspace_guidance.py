@@ -43,7 +43,7 @@ def workspace_map(product, workspace):
     held = [h for h in held if h]
     if not held:return ''
     search = f'`{Path(product) / "scripts/workspace_context.py"}` search --business-id {ids[0] if len(ids) == 1 else "<id>"} --search <words>'
-    return MAP_HEADING + '\n' + '\n'.join(held) + f'\nLook up anything saved with {search}.\n'
+    return MAP_HEADING + '\n' + '\n'.join(held) + f'\nLook up anything saved with AURA\'s aura_search tool when this app has it, or with {search}.\n'
 
 
 def carries_map(kind, workspace, held):

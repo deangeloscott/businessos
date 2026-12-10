@@ -220,10 +220,10 @@ def run(command, cwd, prompt, native_id, model, effort, update, env=None, execut
                     final = item.get('text', final)
                     update(reply=final, progress='Preparing a reply')
                 else:
-                    label = {'command_execution': 'Running a command', 'file_change': 'Updating files',
-                             'web_search': 'Searching the web', 'mcp_tool_call': 'Using a connected tool'}.get(item.get('type'))
-                    if item.get('type') == 'mcp_tool_call' and workspace_chats.uses_screen(item.get('tool')):
-                        label = 'Using your screen'
+                    from workspace_agents import tool_activity, unfamiliar
+                    label = tool_activity(item.get('tool')) if item.get('type') == 'mcp_tool_call' else {
+                        'command_execution': 'Running a command', 'file_change': 'Updating files', 'web_search': 'Searching the web'}.get(item.get('type'))
+                    if not label and kind == 'item.started':label = unfamiliar(item.get('type'))
                     if label:
                         update(progress=label)
             elif kind == 'turn.completed':

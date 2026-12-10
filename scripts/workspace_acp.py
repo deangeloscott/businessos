@@ -132,6 +132,10 @@ def run(command,kind,cwd,env,prompt,native_id,model,effort,update,execution):
                 elif typ=='session_info_update' and value.get('title'):update(native_title=value['title'])
                 elif typ=='notice':notice(execution,update,value.get('message') or value.get('text') or '')
                 elif typ=='usage_update':usage=usage_measure(value,kind);update(usage=usage)
+                elif typ not in {'session_info_update','user_message_chunk','agent_thought_chunk','agent_message_chunk','tool_call','tool_call_update'}:
+                    from workspace_agents import unfamiliar
+                    label=str(value.get('title') or '').strip()[:120] or unfamiliar(typ)
+                    if label:update(progress=label)
             elif method=='session/request_permission':
                 offered=p.get('options') or [];tool=p.get('toolCall') or {}
                 allow=aura_own(tool,offered,cwd)

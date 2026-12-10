@@ -66,6 +66,18 @@ class ChatRun:
                     try:app.save_preferences()
                     except OSError:job['usage_warning']='Native maintenance ran, but its usage report could not be saved.'
                 return
+            if {'native_controls','native_capabilities','native_commands'}&values.keys() and job.get('agent'):
+                # What this app offers AURA, as its own connection reported it; shown in AI apps under Details.
+                seen=app.preferences.setdefault('native_features',{}).setdefault(job['agent'],{})
+                before=dict(seen);controls=values.get('native_controls') or {};caps=values.get('native_capabilities') or {}
+                if 'native_controls' in values:seen.update(steer=bool(controls.get('steer')),follow_up=bool(controls.get('follow_up')))
+                if 'native_capabilities' in values:
+                    seen.update(images=bool((caps.get('promptCapabilities') or {}).get('image')),resume=bool(caps.get('loadSession',caps.get('load_session'))))
+                if 'native_commands' in values:seen['commands']=len(values['native_commands'] or [])
+                if seen!=before:
+                    seen['at']=time.time()
+                    try:app.save_preferences()
+                    except OSError:pass
             if 'native_diagnostic' in values:
                 app.errors.record(ValueError(json.dumps(values.pop('native_diagnostic'))),'native/interaction',app.connections.redact)
             if 'native_output' in values:

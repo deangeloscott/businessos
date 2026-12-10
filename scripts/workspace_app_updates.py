@@ -235,6 +235,15 @@ class AppWatch:
             try:notes=workspace_schedules.inventory(workspaces=[workspace_root().resolve()])['notes']
             except (OSError,ValueError):notes=[label]
             if any(str(n).startswith(label) for n in notes):problems.append('read its scheduled tasks')
+        # AURA in the app itself, where the person added it: the skill still found, AURA's tools still reached.
+        import workspace_everywhere as everywhere
+        try:
+            env=self.agent_environment(choice)
+            if everywhere.skill_status(kind) in {'current','outdated'} and everywhere.verify(kind,choice['argv'],workspace_root(),env)['discovery']=='not found':
+                problems.append('find the AURA skill')
+            if everywhere.tools_status(kind)=='added' and everywhere.verify_tools(kind,choice['argv'],workspace_root(),env)['tools']=='not found':
+                problems.append('reach AURA’s tools')
+        except (OSError,ValueError,subprocess.SubprocessError):pass
         with self.lock:self.preferences['app_versions'][kind].update(updated_from=old,problems=problems)
         if problems:self.app_note(f"{name} updated to {new}, and AURA can't {' or '.join(problems)} yet.",'app_problem',item_id=kind)
 

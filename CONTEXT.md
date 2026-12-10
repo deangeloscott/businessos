@@ -53,6 +53,8 @@ Preferences, attention items and platform changes have their own helpers that ke
 
 Keep useful deliverables somewhere durable and remember them as an `Asset` (`asset_type`, `business_role` saying what it is for, `location_reference`, `version`, `status`); prefer `attachments/<business-id>/work/` unless the user chooses another location, with a relative `location_reference` for workspace files. Do not ingest every temporary file.
 
+When your app lists AURA's tools (aura_map, aura_search, aura_open, aura_save, aura_collection), use them: they do what the helpers here do, with no commands to compose.
+
 To look anything up (saved findings and records, collections and their results, files, methods, readable workspaces and past chats), use `scripts/workspace_context.py search --business-id <id> --workspace <folder> --search <words>`, then open what matters; a past chat opens with `result` and its chat and variant. Retrieve matching answers, not whole histories. Saved replies are context, not canonical truth or proof of current native work. Keep native memory and skills in their owning app.
 
 An organization's focus (its description plus chosen focus areas such as Local business or Grants) arrives with requests as general emphasis; saved facts take priority. If no focus is set and it would clearly help, suggest areas once and save them only after the person confirms: `scripts/workspace_focus.py areas|suggest|set`; see [focus](docs/focus.md).

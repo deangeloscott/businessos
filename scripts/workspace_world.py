@@ -161,6 +161,11 @@ def _world(bid, at=None, app=None):
                          'label': 'replaced' if replaced else summary.finding_label(o.get('status'), bool(review and review <= at)),
                          'at': o.get('created_at') or o.get('reviewed_at') or o.get('updated_at'), 'updated_at': o.get('updated_at'),
                          'sources': sum(l.get('relationship') in {'supports', 'derived_from', 'extends'} for l in links),
+                         # Distinct saved sources behind that support: two observations from one paper are one source.
+                         'distinct_sources': len({*(r for l in links if l.get('relationship') in {'supports', 'derived_from', 'extends'}
+                                                    for r in ((by_id.get(l.get('ref')) or {}).get('source_refs') or []) if isinstance(r, str)),
+                                                  *(l.get('ref') for l in links if l.get('relationship') in {'supports', 'derived_from', 'extends'}
+                                                    and (by_id.get(l.get('ref')) or {}).get('object_type') == 'SourceRecord')}),
                          'challenges': sum(l.get('relationship') == 'contradicts' for l in links)})
     findings.sort(key=lambda f: str(f.get('updated_at') or ''), reverse=True)
     if grouped:

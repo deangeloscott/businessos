@@ -400,9 +400,12 @@ def holdings(bid, *, limit=10, index=None):
     if direction:lines.append(direction)
     counted = [plural(n, word) for word, n in kinds if n]
     lines.append('- Saved: ' + (', '.join(counted) if counted else 'nothing yet beyond its description') + '.')
-    held = {}
+    held = {};linked_in = {}
     for o in findings:
-        for ref in ((o.get('extensions') or {}).get('businessos') or {}).get('collection_refs') or []:held[ref] = held.get(ref, 0) + 1
+        refs = ((o.get('extensions') or {}).get('businessos') or {}).get('collection_refs') or []
+        for n, ref in enumerate(refs):
+            held[ref] = held.get(ref, 0) + 1
+            if n:linked_in[ref] = linked_in.get(ref, 0) + 1  # researched for its first collection, linked into the rest
     documents = {}
     try:rows = [r for r in collections.inventory(bid, documents=documents, index=index)['items'] if not r.get('unavailable')]
     except (OSError, ValueError):rows = []
@@ -411,9 +414,15 @@ def holdings(bid, *, limit=10, index=None):
     def describe(row, project=''):
         name = row['name']
         if project and name.casefold().startswith(project.casefold() + ' · '):name = name[len(project) + 3:]
-        parts = [plural(row['current_count'], 'result') if row['current_count'] else '', plural(held.get(row['id'], 0), 'finding') if held.get(row['id']) else '']
-        sections = [x['name'] for x in ((documents.get(row['id']) or {}).get('outline') or {}).get('sections') or []]
-        if sections:parts.append('sections: ' + ', '.join(sections[:6]) + (' …' if len(sections) > 6 else ''))
+        total, borrowed = held.get(row['id'], 0), linked_in.get(row['id'], 0)
+        found = (plural(total, 'finding') + (', all linked in from other fields' if borrowed == total else f' ({borrowed} linked in from other fields)' if borrowed else '')) if total else ''
+        depth = [str((i.get('fields') or {}).get('read_depth') or '').lower() for i in (documents.get(row['id']) or {}).get('items') or [] if i.get('state') == 'active']
+        # Only an abstract read counts as shallow: "abstract only", "author publication abstract", not "abstract and method passages".
+        shallow = sum(bool(re.fullmatch(r'(?:[\w-]+ ){0,3}abstract(?: only)?', d.strip())) for d in depth);deeper = sum(bool(d.strip()) for d in depth) - shallow
+        parts = [plural(row['current_count'], 'result') if row['current_count'] else '', found,
+                 f'sources read: {deeper} in depth, {shallow} abstract only' if shallow + deeper else '']
+        sections = ((documents.get(row['id']) or {}).get('outline') or {}).get('sections') or []
+        if sections:parts.append(plural(len(sections), 'outline section'))
         return name + (' (' + '; '.join(p for p in parts if p) + ')' if any(parts) else ' (empty)')
     groups = {}
     for row in rows:
@@ -421,7 +430,7 @@ def holdings(bid, *, limit=10, index=None):
         groups.setdefault(project, []).append(row)
     shown = 0
     for project, members in sorted(groups.items(), key=lambda g: (g[0] == '', g[0].casefold())):
-        members.sort(key=lambda r: (-(r['current_count'] + held.get(r['id'], 0)), r['name'].casefold()))
+        members.sort(key=lambda r: (-(r['current_count'] + held.get(r['id'], 0) - linked_in.get(r['id'], 0)), r['name'].casefold()))
         filled = [r for r in members if r['current_count'] or held.get(r['id'])];empty = [r for r in members if r not in filled]
         room = max(0, limit - shown);listed = filled[:room];shown += len(listed)
         text = ', '.join(describe(r, project) for r in listed)

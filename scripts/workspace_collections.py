@@ -93,11 +93,25 @@ def linked(obj,ident):
     return isinstance(refs,list) and ident in refs
 
 
+def source_ids(obj,index):
+    """The distinct saved sources standing behind a finding's support: sources it links directly, and the sources of the
+    observations it links. Two observations from one paper are one source."""
+    found=set()
+    for link in obj.get('evidence_links') or []:
+        if not isinstance(link,dict) or link.get('relationship') not in {'supports','derived_from','extends'}:continue
+        target=(index.get(link.get('ref')) or (None,))[0]
+        if not isinstance(target,dict):continue
+        if target.get('object_type')=='SourceRecord':found.add(target['id'])
+        else:found.update(r for r in target.get('source_refs') or [] if isinstance(r,str))
+    return found
+
+
 def findings(bid,ident,limit=30,at=None):
     """Findings and source memory linked to a watch: what its things add up to, newest evidence first within each status."""
     from workspace_lifecycle import archived
     at=at or datetime.now(timezone.utc);rows=[];sources=[];objects=[];documents=[]
-    for obj,where in object_index(bid).values():
+    index=object_index(bid)
+    for obj,where in index.values():
         if archived(obj) or not linked(obj,ident):continue
         if obj.get('object_type')=='Asset':
             # Documents written for this collection, such as a foundations briefing, open from it.
@@ -115,7 +129,10 @@ def findings(bid,ident,limit=30,at=None):
         except ValueError:due=False
         rows.append({'id':obj['id'],'title':headline(obj),'statement':str(obj.get('statement',''))[:800],'record':storage_ref(where),'status':obj.get('status'),'reviewed_at':obj.get('reviewed_at'),
                      'review_after':review,'needs_review':due,'updated_at':obj.get('updated_at'),'supersedes':bos.get('supersedes'),
-                     'evidence':{'supports':count('supports')+count('derived_from'),'extends':count('extends'),'contradicts':count('contradicts')}})
+                     'evidence':{'supports':count('supports')+count('derived_from'),'extends':count('extends'),'contradicts':count('contradicts')},
+                     'sources':len(source_ids(obj,index)),
+                     # Researched for this collection, or linked in from another field it was researched for.
+                     **({'linked_from':(bos.get('collection_refs') or [None])[0]} if (bos.get('collection_refs') or [ident])[0]!=ident else {})})
     from workspace_search import replacement_refs
     replaced_by = replacement_refs(objects, [r['id'] for r in rows if r['status']=='superseded'])
     for row in rows:
@@ -644,6 +661,9 @@ def brief(result,chars=280):
         'Saved knowledge is the starting point, not the limit: look wider whenever the purpose needs it.',
         'Before adding a finding, check the findings above and related_findings. When one already says it, add your evidence to it (and add this collection to its collection_refs) instead of writing a near-copy.',
         'Give each new finding a one-line title as well as its statement.',
+        *(['Findings with "sources": 1 rest on a single saved source: find an independent second source, or keep them at status candidate.'] if any(f.get('sources')==1 and f.get('status')=='supported' for f in result.get('findings',[])) else []),
+        'Link a finding to another collection only when it is mainly about that collection\'s topic, so a field\'s count shows what was researched there.',
+        'Record how deeply each source was read in its result\'s read_depth field (full text, partial, or abstract only). At the end of a foundation or broad run, say honestly what is covered well, thinly, or not yet.',
         'A result update keeps every field you leave out, including its source_refs; send only what changed.',
         'When a correction changes a fact, update every finding and result that states it, with the evidence for the correction.',
         'A fact that depends on a future date (a deadline, an expected closing) gets that date as its review_after.',

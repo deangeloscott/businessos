@@ -692,7 +692,16 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             elif choice:
                 self.select_agent(choice, saved.get('workspace_write') is True)
         if business_directory():
-            threading.Thread(target=lambda:__import__('workspace_everywhere').refresh_skills(),daemon=True,name='aura-skills').start()
+            def refresh_everywhere():
+                import workspace_everywhere as everywhere
+                everywhere.refresh_skills()
+                def native(kind):
+                    try:
+                        with self.lock:choice=self.native_choice(kind);root=self.workspace_path
+                        return (choice['argv'],root,self.agent_environment(choice)) if choice else None
+                    except (OSError,ValueError):return None
+                everywhere.refresh_tools(native)
+            threading.Thread(target=refresh_everywhere,daemon=True,name='aura-skills').start()
             try:
                 workspace_guidance.refresh(PRODUCT_ROOT,workspace_root())
             except (OSError,ValueError):

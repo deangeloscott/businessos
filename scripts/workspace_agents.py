@@ -446,10 +446,24 @@ def history(command, kind, cwd, env, native_id, source_file=''):
             'source_file':source_file,'native_workspace':native_workspace,'resume':subprocess.list2cmdline(resume_command(kind,native_id))}
 
 
+QUIET_STEPS = {'reasoning', 'usermessage', 'agentmessage', 'hookprompt', 'agentthoughtchunk', 'usermessagechunk', 'agentmessagechunk',
+               'collabagenttoolcall', 'subagentactivity', 'error'}
+
+
+def unfamiliar(kind):
+    """A native step AURA has no special view for, as one plain activity line in the app's own word for it, so a
+    feature an app adds shows up instead of vanishing. Echoes, thinking and steps shown elsewhere stay quiet."""
+    if not isinstance(kind, str) or not kind.strip() or kind.replace('_', '').replace('.', '').lower() in QUIET_STEPS:return ''
+    words = re.sub(r'(?<=[a-z0-9])(?=[A-Z])', ' ', kind).replace('_', ' ').replace('.', ' ').strip().lower()
+    return {'plan': 'Updating the plan', 'todo list': 'Updating the plan'}.get(words, words[:1].upper() + words[1:])[:80]
+
+
 def tool_activity(name):
     if workspace_chats.uses_screen(name):
         return 'Using your screen'
     name = str(name or '').lower()
+    if 'aura_' in name:  # AURA's own tools, added to the app in AI apps
+        return 'Saving to AURA' if 'aura_save' in name else 'Updating a collection' if 'aura_collection' in name else 'Looking up your saved knowledge'
     if any(word in name for word in ('search', 'browse', 'fetch', 'web')):
         return 'Researching with a connected tool'
     if any(word in name for word in ('edit', 'write', 'patch')):
