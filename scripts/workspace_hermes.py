@@ -2,6 +2,7 @@
 import os
 import hashlib
 import json
+import uuid
 import re
 import shlex
 from pathlib import Path
@@ -240,7 +241,8 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
             text='/goal '+goal['objective'] if goal else prompt
             if text.lstrip().startswith('/'):
                 request('aura-command','slash.exec',session_id=runtime,command=text.strip())
-            else:request('aura-prompt','prompt.submit',session_id=runtime,text=text)
+            # Hermes's attached gateway admits each message once by its submission ID (as Hermes's own clients do).
+            else:request('aura-prompt','prompt.submit',session_id=runtime,text=text,**({'submission_id':'aura-'+uuid.uuid4().hex} if canonical else {}))
         def prepare():
             if setup:
                 method,params=setup.pop(0);request('aura-setup',method,session_id=runtime,**params)
@@ -283,8 +285,11 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
                 execution.consume_queued_input(params.get('admission_id'))
                 reply_id+=1;ended=False;verdict=None;final='';update(reply='',reply_ready=False)
             elif typ=='message.delta':final+=p.get('text','');update(reply=final)
+            elif typ=='agent.print' and 'failed' in str(p.get('text','')).lower():
+                # Hermes explains a failed attempt here (an unsupported effort level, a provider error); keep its words.
+                execution.hermes_problem=' '.join(str(p['text']).split())[:400]
             elif typ=='message.complete':
-                if p.get('status') in {'error','interrupted'}:raise Stopped() if execution.interrupt_requested else ValueError(p.get('error') or 'Hermes could not finish this request.')
+                if p.get('status') in {'error','interrupted'}:raise Stopped() if execution.interrupt_requested else ValueError(p.get('error') or getattr(execution,'hermes_problem','') or 'Hermes could not finish this request.')
                 final=p.get('text') or final
                 from workspace_usage import number
                 native_usage=p.get('usage') or {}

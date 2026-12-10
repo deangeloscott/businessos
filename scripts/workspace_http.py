@@ -1439,7 +1439,7 @@ def handler_for(app):
                         if choice:app.select_agent(choice, app.preferences.get('connection', {}).get('workspace_write') is True)
                         for key in ('credential','billing_label','billing_access'):app.preferences['connection'].pop(key,None)
                         app.preferences['connection'].update(chat.get('connection',{}))
-                        app.preferences['connection'].update(kind=chat['agent'], model=chat['model'], effort=chat['effort'])
+                        app.preferences['connection'].update(kind=chat['agent'], **{k:chat[k] for k in ('model','effort') if k in chat})  # an imported or older chat may not record them
                         # The name travels with the model, so the message box never names a different model than it uses.
                         if chat.get('model_name'):app.preferences['connection']['model_name']=chat['model_name']
                         else:app.preferences['connection'].pop('model_name',None)
