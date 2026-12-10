@@ -145,12 +145,34 @@ def main():
     assert sum(r.get('input_tokens',0) for r in grouped['account_groups'])==33
     assert next(r for r in grouped['account_groups'] if r['id']=='claude:one')['name']=='First account'
     assert next(r for r in grouped['account_groups'] if not r['id'])['input_tokens']==5
+    quotas=[{**usage.account('anthropic','aura:one'),'aura_account':'one'},
+            {**usage.account('anthropic','aura:two'),'aura_account':'two'}]
+    usage.join_account_usage({'today':grouped},quotas,saved_accounts)
+    assert next(r for r in grouped['account_groups'] if r['id']=='claude:one')['quota_id']==quotas[0]['id']
+    assert 'quota_id' not in next(r for r in grouped['account_groups'] if not r['id'])
+    assert grouped['costs']['subscription_value']==.28 and grouped['costs']['unclassified']==.05
+    rotated=[{'account':{'id':'key:first'},'billing':'api','cost_kind':'reported','cost_usd':.2},
+             {'account':{'id':'key:second'},'billing':'api','cost_kind':'est','cost_usd':.3},
+             {'billing':'subscription','cost_kind':'reported','cost_usd':.4}]
+    assert usage.cost_breakdown(rotated)=={'reported_api':.2,'estimated_api':.3,'subscription_value':.4}
+    refs=usage.omp_accounts({'reports':[{'provider':'anthropic','metadata':{'credentialId':7,'accountId':'native-account'},'limits':[]}]})
+    exact={'today':{'account_groups':[{'id':'omp:anthropic:7'}]}}
+    usage.join_account_usage(exact,refs)
+    assert exact['today']['account_groups'][0]['quota_id']==refs[0]['id']
+    # Native report envelopes vary; an absent exact credential identity must not be inferred from labels.
+    no_identity={'today':{'account_groups':[{'id':'omp:anthropic:7','name':'First account'}]}}
+    usage.join_account_usage(no_identity,[{**quotas[0],'label':'First account'}])
+    assert 'quota_id' not in no_identity['today']['account_groups'][0]
     assert usage.selected_account('omp',{}) is None,'Automatic native account rotation must not be guessed'
     assert usage.selected_account('claude',{},None,saved_accounts) is None
     assert usage.selected_account('omp',{'native_account':'anthropic:7'})['id']=='omp:anthropic:7'
     assert usage.selected_account('claude',{'credential':'saved-key'},'one',saved_accounts)['id']=='key:saved-key'
     active=[{'id':'shared','app':'codex','active':True,'nickname':'Codex account'}]
     assert usage.selected_account('codex',{},None,active)['id']=='codex:shared'
+    native=usage.native_selection('codex',usage.account('openai','provider-account'),usage.selected_account('codex',{},None,active))
+    assert native['name']=='Codex account' and native['quota_id']==usage.account('openai','provider-account')['id']
+    assert usage.account_fields(native)['account']['quota_id']==native['quota_id']
+    assert usage.native_selection('codex',usage.account('openai')) is None
     assert usage.summary(prefs,'a','chat','today')['budget_costs']=={},'Unknown subscription-equivalent cost entered the API budget'
     # Native history can update a chat total without reassigning past spend to today.
     usage.remember(prefs,'chat',{'input_tokens':1000,'last':{'cached_input_tokens':500}},'session')

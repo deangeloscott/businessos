@@ -97,7 +97,7 @@ def main():
         lock=threading.RLock();workspace_path=ROOT
         def native_choice(self,kind):return {'argv':['omp']}
         def agent_environment(self,choice):return {}
-    with patch('workspace_agents.Metadata',Host),patch('workspace_native_accounts.omp_pins',return_value=True):
+    with patch('workspace_agents.Metadata',Host),patch('workspace_native_accounts.omp_pins',return_value=True),patch('workspace_voice.omp_status',return_value={'ready':True}):
         started=voice.action(App(),{'action':'start'});host=voice.capture['host']
         try:
             try:voice.action(App(),{'action':'stop','id':'another-window'});raise AssertionError('Another window stopped dictation')

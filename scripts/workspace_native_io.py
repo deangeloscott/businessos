@@ -16,6 +16,7 @@ def channel(process,execution,errors):
         while not closed.is_set():
             try:events.put(event,timeout=.25);return
             except queue.Full:pass
+    execution.wake=lambda:enqueue({'type':'aura_wake'}) if not closed.is_set() else None
     def read():
         try:
             for line in process.stdout:
@@ -33,7 +34,8 @@ def channel(process,execution,errors):
         started=time.monotonic();last_owner=execution
         while True:
             owner=session.execution if session else execution
-            if owner is not last_owner:started=time.monotonic();last_owner=owner
+            if owner is not last_owner:
+                started=time.monotonic();last_owner=owner;owner.wake=execution.wake
             owner.check();owner.requests.expire()
             if owner.retry_check_at is not None and time.time()>=owner.retry_check_at:
                 owner.retry_check_at=None
@@ -85,9 +87,9 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
     final='';usage={};thread=native_id;complete=False;items={};delegation=Tracker(update)
     previous_total=None;turn_tokens={};turn_started=False;turn_id=None;owned=set();child_started=set();background=[];background_checked=False;background_pages=[]
     goal=getattr(execution,'native_goal',None);goal_state=None;turn_finished=False
-    session=execution.native_session
+    session=execution.native_session;queue_supported=False
     def settled():
-        return turn_finished and background_checked and not background and not execution.helpers and not any(c.get('status') in {'working','pending'} for c in delegation.items.values()) and not any(r['status']=='pending' for r in execution.requests.snapshot()) and (not goal or (goal_state or {}).get('status')!='active')
+        return turn_finished and background_checked and not any(not r[0].is_set() for r in execution.controls.values()) and not execution.queued_inputs and not background and not execution.helpers and not any(c.get('status') in {'working','pending'} for c in delegation.items.values()) and not any(r['status']=='pending' for r in execution.requests.snapshot()) and (not goal or (goal_state or {}).get('status')!='active')
     with execution.popen([*base_command(command),'app-server'],cwd=cwd,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                          text=True,encoding='utf-8',errors='replace') as process:
         errors=ErrorTail(process,env);send,events,close=channel(process,execution,errors)
@@ -104,10 +106,22 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
                 if turn_finished:execution.control(send,{'method':'turn/start','params':{'threadId':thread,'input':[{'type':'text','text':text},*(attachments or [])],**reasoning_summary()}})
                 else:execution.control(send,{'method':'turn/steer','params':{'threadId':thread,'expectedTurnId':turn_id,'input':[{'type':'text','text':text},*(attachments or [])]}})
             execution.interrupt=interrupt;execution.steer=steer
-            update(native_controls={'steer':True,'interrupt':True})
+            def follow_up(text,attachments=None,client_id=None):
+                current()
+                result=execution.control(send,{'method':'thread/queue/add','params':{'threadId':thread,'input':[{'type':'text','text':text},*(attachments or [])],**({'clientUserMessageId':client_id} if client_id else {})}},queued={'id':client_id,'client_id':client_id,'text':text})
+                send({'id':'aura-queue','method':'thread/queue/list','params':{'threadId':thread}})
+                return {'queue_id':(result.get('queuedSubmission') or {}).get('id')}
+            def remove(ident):
+                current();result=execution.control(send,{'method':'thread/queue/delete','params':{'threadId':thread,'queuedSubmissionId':ident}})
+                if result.get('deleted') is not True:raise ValueError('This message already left the native queue. Check the chat.')
+                with execution.lock:execution.queued_inputs[:]=[r for r in execution.queued_inputs if r['id']!=ident]
+                send({'id':'aura-queue','method':'thread/queue/list','params':{'threadId':thread}});execution.wake()
+            execution.follow_up=follow_up if queue_supported else None
+            execution.queue_remove=remove if queue_supported else None
+            update(native_controls={'steer':True,'interrupt':True,'follow_up':queue_supported})
         def idle(event):
             p=event.get('params') or {};method=event.get('method')
-            if execution.resolve_control(event.get('id'),(event.get('error') or {}).get('message')):
+            if execution.resolve_control(event.get('id'),(event.get('error') or {}).get('message'),event.get('result')):
                 if (event.get('result') or {}).get('goal'):update(native_goal=event['result']['goal'])
                 return
             if method and event.get('id') is not None:
@@ -122,6 +136,7 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
             if not final.strip():raise ValueError('Codex ended without a final reply. Open its native chat before retrying.')
             call=session.next({'reply':final,'native_id':thread,'usage':usage},events,idle)
             execution=call.execution;update=call.update;prompt=call.prompt
+            if getattr(session,'usage_account',None):update(usage_account=session.usage_account)
             execution.protocol_ready=True
             connection=getattr(execution,'connection',{})
             model=connection.get('model') or model;effort=connection.get('effort','')
@@ -155,7 +170,7 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
                     if thread and p.get('threadId') and p['threadId']!=thread and p['threadId'] not in owned:
                         send({'id':ident,'error':{'code':-32602,'message':'Different thread.'}});continue
                     codex_request(event,execution,send,update);continue
-                if execution.resolve_control(ident,(event.get('error') or {}).get('message')):
+                if execution.resolve_control(ident,(event.get('error') or {}).get('message'),event.get('result')):
                     returned=(event.get('result') or {}).get('turn') or {}
                     if returned.get('id'):turn_id=returned['id'];turn_started=True;turn_finished=False;background_checked=False
                     continue
@@ -190,7 +205,11 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
                     billing_info[ident]=event.get('result') or {}
                     if len(billing_info)==2:
                         provider=billing_info['aura-billing-config'].get('config',{}).get('model_provider') or 'openai'
-                        confirm_billing(billing_info.pop('aura-billing-account'),access,provider)
+                        reported_account=billing_info.pop('aura-billing-account')
+                        confirm_billing(reported_account,access,provider)
+                        if access=='signin':
+                            identity=workspace_usage.native_selection('codex',workspace_usage.codex_account(reported_account),getattr(execution,'usage_account',None))
+                            if identity:update(usage_account=identity)
                         billing_info.clear()
                         send({'id':'aura-thread','method':'thread/resume' if native_id else 'thread/start','params':params})
                 elif ident=='aura-thread':
@@ -203,9 +222,15 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
                     if not native_id and title and not getattr(execution,'temporary_chat',False):
                         send({'id':'aura-title','method':'thread/name/set','params':{'threadId':thread,'name':title}})
                     controls()
+                    send({'id':'aura-queue-capability','method':'thread/queue/list','params':{'threadId':thread}})
                     if goal:send({'id':'aura-goal-read','method':'thread/goal/get','params':{'threadId':thread}})
                     else:start_turn(prompt,images=execution.attachments)
                     execution.protocol_ready=True
+                elif ident in {'aura-queue-capability','aura-queue'}:
+                    if 'error' not in event:
+                        if not queue_supported:queue_supported=True;controls()
+                        rows=[{'id':r['id'],'text':'\n'.join(i.get('text','') for i in r.get('input',[]) if i.get('type')=='text')} for r in (event.get('result') or {}).get('data',[])]
+                        update(native_queue={'followUp':rows})
                 elif ident=='aura-goal-read':
                     existing=(event.get('result') or {}).get('goal')
                     if existing and existing.get('status') not in {'complete','completed'} and existing.get('objective')!=goal['objective']:
@@ -232,8 +257,15 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
                     elif ident in {'aura-goal-check','aura-goal-control'} or method=='thread/goal/cleared':
                         if (goal_state or {}).get('status')!='complete':goal_state={'status':'cleared'};update(native_goal=goal_state)
                 elif ident in {'aura-turn','aura-followup'} or method=='turn/started' and p.get('threadId',thread)==thread:
+                    next_id=((event.get('result') or {}).get('turn') or p.get('turn') or {}).get('id')
+                    if next_id and turn_id and next_id!=turn_id:
+                        if final:update(native_reply={'id':turn_id,'text':final})
+                        final='';items={};update(reply='',reply_ready=False)
+                        if queue_supported:send({'id':'aura-queue','method':'thread/queue/list','params':{'threadId':thread}})
                     turn_started=True;turn_finished=False;background_checked=False
-                    turn_id=((event.get('result') or {}).get('turn') or p.get('turn') or {}).get('id') or turn_id
+                    turn_id=next_id or turn_id
+                elif method=='thread/queue/changed' and p.get('threadId')==thread:
+                    send({'id':'aura-queue','method':'thread/queue/list','params':{'threadId':thread}})
                 elif method=='serverRequest/resolved':execution.requests.resolve(p.get('requestId'))
                 elif method=='account/rateLimits/updated':update(limit_windows=workspace_usage_limits(p))
                 elif method=='thread/tokenUsage/updated' and p.get('threadId')==thread:
@@ -262,6 +294,7 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
                     if method=='item/completed' and (p.get('item') or {}).get('type')=='contextCompaction':
                         update(native_maintenance={'type':'auto_compaction_end'})
                     item=p.get('item') or {};typ=item.get('type')
+                    if typ=='userMessage':execution.consume_queued_input(item.get('clientId') or item.get('id'))
                     if typ=='subAgentActivity':
                         if item.get('agentThreadId'):owned.add(item['agentThreadId'])
                         delegation.observe('codex',{'item':item})
@@ -309,7 +342,7 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
                     raise Stopped()
                 raise ValueError(errors.message('Codex disconnected before completing. Open the native chat; this request was not resubmitted.'))
         finally:
-            execution.goal_control=None;execution.interrupt=None;execution.steer=None;execution.close_controls();close();execution.requests.close();ErrorTail.close_input(process)
+            execution.goal_control=None;execution.interrupt=None;execution.steer=None;execution.follow_up=None;execution.queue_remove=None;execution.close_controls();close();execution.requests.close();ErrorTail.close_input(process)
             try:process.wait(timeout=3)
             except subprocess.TimeoutExpired:process.terminate();process.wait(timeout=5)
     execution.check()
@@ -371,7 +404,7 @@ def agent_lines(process,kind,prompt,native_id,execution,errors):
             send({'type':'control_request','request_id':'aura-permission','request':{'subtype':'set_permission_mode','mode':mode}})
         execution.interrupt=interrupt;execution.steer=steer
         if kind in {'pi','omp'}:
-            def follow_up(text,attachments=None):
+            def follow_up(text,attachments=None,client_id=None):
                 current()
                 execution.control(send,{'type':'follow_up','message':text,**({'images':attachments} if attachments else {})})
             execution.follow_up=follow_up
@@ -516,7 +549,7 @@ def agent_lines(process,kind,prompt,native_id,execution,errors):
                     rows=(event.get('data') or {}).get('accounts') or []
                     if not event.get('success') or not any(str(r.get('credentialId'))==ident and r.get('type')=='oauth' for r in rows):raise ValueError('This native account is no longer available. No message was sent.')
                     selected=next(r for r in rows if str(r.get('credentialId'))==ident and r.get('type')=='oauth')
-                    yield json.dumps({'type':'aura_usage_account','account':{'id':'omp:'+account,'app':'omp','name':selected.get('label') or 'OMP account #'+ident,'source':'native'}})
+                    yield json.dumps({'type':'aura_usage_account','account':{'id':'omp:'+account,'app':'omp','name':selected.get('label') or 'OMP account #'+ident,'source':'native','billing':'subscription'}})
                     pin_note=''
                     send({'id':'aura-pin','type':'prompt','message':'/session pin OAuth credential #'+ident})
                 elif typ=='command_output' and not pinned and getattr(execution,'connection',{}).get('native_account'):

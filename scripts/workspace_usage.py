@@ -147,19 +147,52 @@ def selected_account(kind, connection, account_id=None, accounts=(), key_names=N
     """Snapshot a known selection before work starts; never guess the native app's automatic choice."""
     credential=connection.get('credential')
     if credential:
-        return {'id':'key:'+credential,'app':kind,'name':(key_names or {}).get(credential,'Saved API key'),'source':'selected'}
+        return {'id':'key:'+credential,'app':kind,'name':(key_names or {}).get(credential,'Saved API key'),'source':'selected','billing':'api'}
     saved=next((a for a in accounts if a.get('app')==kind and (a.get('id')==account_id if kind=='claude' else a.get('active'))),None) if kind in {'claude','codex'} else None
     if saved and connection.get('billing_access')!='api':
-        return {'id':kind+':'+saved['id'],'app':kind,'name':saved.get('nickname') or saved.get('email') or 'Saved account','source':'selected'}
+        return {'id':kind+':'+saved['id'],'app':kind,'name':saved.get('nickname') or saved.get('email') or 'Saved account','source':'selected','billing':'subscription'}
     native=connection.get('native_account')
     if kind=='omp' and native:
-        return {'id':'omp:'+native,'app':kind,'name':native.split(':',1)[0]+' account #'+native.rsplit(':',1)[-1],'source':'selected'}
+        return {'id':'omp:'+native,'app':kind,'name':native.split(':',1)[0]+' account #'+native.rsplit(':',1)[-1],'source':'selected','billing':'subscription'}
     return None
 
 
 def account_fields(value):
     if not isinstance(value,dict) or not value.get('id'):return {}
-    return {'account':{k:str(value[k])[:300] for k in ('id','app','name','source') if value.get(k)}}
+    return {'account':{k:str(value[k])[:300] for k in ('id','app','name','source','quota_id') if value.get(k)},
+            **({'billing':value['billing']} if value.get('billing') in {'api','subscription'} else {})}
+
+
+def native_selection(kind,quota,selected=None):
+    if not quota or not quota.get('identified'):return selected
+    return {**(selected or {'id':'native:'+quota['id'],'app':kind,'name':quota['label'],'source':'native'}),
+            'quota_id':quota['id'],'billing':quota['mode']}
+
+
+def cost_breakdown(rows):
+    result={}
+    for row in rows:
+        value=number(row.get('cost_usd'))
+        if value is None:continue
+        ident=(row.get('account') or {}).get('id','')
+        billing=row.get('billing') or ('api' if ident.startswith('key:') else 'subscription' if ident.startswith(('claude:','codex:','omp:')) else '')
+        key='subscription_value' if billing=='subscription' else ('reported_api' if row.get('cost_kind')=='reported' else 'estimated_api') if billing=='api' else 'unclassified'
+        result[key]=result.get(key,0)+value
+    return result
+
+
+def join_account_usage(periods,accounts,saved=()):
+    """Join exact saved/native identities, never display names or masked emails."""
+    refs={ref:row['id'] for row in accounts for ref in row.get('usage_refs',[])}
+    for row in saved:
+        if row.get('app')=='claude':
+            matches=[a for a in accounts if a.get('aura_account')==row['id']]
+            if len(matches)==1:refs['claude:'+row['id']]=matches[0]['id']
+        elif row.get('app')=='codex' and row.get('account'):
+            refs['codex:'+row['id']]=account('openai',row['account'])['id']
+    for period in periods.values():
+        for group in period.get('account_groups',[]):
+            if group.get('id') in refs:group['quota_id']=refs[group['id']]
 
 
 def record(preferences, job, chat, agent):
@@ -277,15 +310,16 @@ def summary(preferences, business, chat_id, period='chat', now=None, offset=0, s
         identity=row.get('account') if isinstance(row.get('account'),dict) else {};key=(identity.get('app',''),identity.get('id',''))
         group=accounts.setdefault(key,{'id':key[1],'app':key[0],'name':'Account not identified','items':[]})
         if identity.get('name'):group['name']=identity['name']
+        if identity.get('quota_id'):group['quota_id']=identity['quota_id']
         group['items'].append(row)
     account_groups=[]
     for group in accounts.values():
-        items=group.pop('items');account_groups.append({**group,**combine(items),'requests':len(items),
+        items=group.pop('items');account_groups.append({**group,**combine(items),'costs':cost_breakdown(items),'requests':len(items),
             'missing_costs':sum(number(r.get('cost_usd')) is None for r in items),
             'missing_token_reports':sum(number(r.get('input_tokens')) is None or number(r.get('output_tokens')) is None for r in items)})
     return {'period':period, 'totals':totals, 'requests':len(rows), 'missing_costs':len(rows)-len(costs),
             'maintenance':combine([r for r in rows if r.get('kind') in {'cache_warming','compaction'}]),
-            'groups':groups, 'account_groups':account_groups, 'chat':chat, 'budget_costs':combine([r for r in rows if r.get('billing')=='api' or r.get('cost_kind')=='reported']),
+            'groups':groups, 'account_groups':account_groups, 'costs':cost_breakdown(rows), 'chat':chat, 'budget_costs':combine([r for r in rows if r.get('billing')=='api' or r.get('billing')!='subscription' and r.get('cost_kind')=='reported']),
             'missing_token_reports':sum(number(r.get('input_tokens')) is None or number(r.get('output_tokens')) is None
                                         for r in ([chat] if period=='chat' and chat.get('session') else rows)),
             'limited':bool(preferences.get('usage_history_limited'))}
@@ -492,6 +526,7 @@ def omp_accounts(raw):
             # Distinct unknown credentials stay distinct; never match by a masked email.
             result['id']=hashlib.sha256((result['id']+str(i)).encode()).hexdigest()[:24]
         result['checked_at']=timestamp(report.get('fetchedAt'))
+        if meta.get('credentialId') is not None:result['usage_refs']=['omp:'+provider+':'+str(meta['credentialId'])]
         if meta.get('orgName'):result['organization']=str(meta['orgName'])[:80]
         for limit in report.get('limits') or []:
             amount=limit.get('amount') or {};window=limit.get('window') or {};scope=limit.get('scope') or {}
@@ -516,6 +551,7 @@ def omp_accounts(raw):
         provider=row.get('provider') or 'other'
         mode='api' if provider in {'openrouter','openai','xai'} else 'subscription'
         result=account(provider,meta.get('accountId') or meta.get('credentialId'),meta.get('email') or '',via='OMP',mode=mode)
+        if meta.get('credentialId') is not None:result['usage_refs']=['omp:'+provider+':'+str(meta['credentialId'])]
         if not result['identified']:result['id']+='-'+str(i)
         result['note']='Limits not reported'
         accounts.append(result)
@@ -577,6 +613,7 @@ def merge_accounts(rows):
         newer,older=(row,prior) if (row.get('checked_at') or 0)>=(prior.get('checked_at') or 0) else (prior,row)
         merged={**older,**{k:v for k,v in newer.items() if v is not None}}
         merged['via']=list(dict.fromkeys(prior.get('via',[])+row.get('via',[])))
+        merged['usage_refs']=list(dict.fromkeys(prior.get('usage_refs',[])+row.get('usage_refs',[])))
         # Keep the provider's latest entire quota snapshot; don't union slightly different reset times.
         if not newer.get('windows'):merged['windows']=older.get('windows',[])
         if not newer.get('windows') and older.get('windows'):merged['limits_at']=older.get('limits_at') or older.get('checked_at')

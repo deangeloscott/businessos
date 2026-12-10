@@ -59,6 +59,8 @@ TESTS=[
     'tests/run_workspace_hermes.py',
     'tests/run_workspace_composer.py',
     'tests/run_workspace_messages.py',
+    'tests/run_workspace_native_queue.py',
+    'tests/run_workspace_voice.py',
     'tests/run_workspace_insight.py',
     'tests/run_workspace_projects.py',
     'tests/run_workspace_native_goals.py',

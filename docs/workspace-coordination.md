@@ -87,15 +87,27 @@ forms retain their field labels, descriptions, defaults and validation. Browser
 steps expose the supplied link; answering never opens it automatically. Native
 authentication proofs are never fabricated or auto-approved.
 
-**Send update** appears while Codex, Claude, Pi or OMP is running. It sends the
-composer text and selected context to that same native process. Codex uses
-`turn/steer` (or a new native turn when only background work remains), Pi/OMP use
-their native steering command, and Claude accepts another user message on its
-stream. The harness decides when to consume it. Enter keeps an unfinished draft
-while work runs; sending an update requires the explicit button. The shared
-`POST /api/chat/steer` endpoint takes `business`, `chat_id`, `job_id`, `text` and
-optional `files`/`references`; it checks the same live chat/workspace ownership
-as `POST /api/chat/answer`.
+The composer keeps one Send control while work runs. **Chat tools → New
+messages while working** selects **Send now**, **After reply**, or **Stop and
+send**. Send now steers the active request at the app's next supported boundary;
+it does not forcibly kill a tool call. After reply waits for the current native
+assistant turn, including its tool loop, rather than for a continuing goal to
+finish. Stop and send explicitly interrupts before the next message.
+
+Pi/OMP own their native follow-up queues. Current Hermes uses its durable
+admissions and `session.steer`; current Codex exposes the experimental
+`thread/queue` methods. Aura checks the installed capability before offering a
+native queue. Claude, Antigravity and older connections use Aura's existing local
+follow-up list. There is one queue owner for each message. Local entries remain
+available after a stop, failure or changed destination instead of being replayed.
+Native removals use the app's own receipt ID. A lost acknowledgement stays
+unconfirmed and the same client receipt never submits a duplicate.
+
+`POST /api/chat/steer` takes `business`, `chat_id`, `job_id`, `text`, `delivery`
+and `client_id`, with optional `files`/`references`. It checks the same live
+chat/workspace ownership as `POST /api/chat/answer`. Native queued turns keep the
+request active and retain earlier replies and aggregate usage. Public answers to
+native forms stay in the displayed conversation; secret answers do not.
 
 Stop first requests native interruption on these connections. A five-second
 process-tree fallback handles an unresponsive local process. A final parent reply
@@ -605,3 +617,43 @@ goal-control protocol or replace a harness's own goals.
 - [OMP RPC](https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md) and [approval modes](https://github.com/can1357/oh-my-pi/blob/main/docs/approval-mode.md).
 - [Hermes security](https://hermes-agent.nousresearch.com/docs/user-guide/security).
 - [Hermes ACP](https://hermes-agent.nousresearch.com/docs/user-guide/features/acp) and [Antigravity ACP](https://antigravity.google/docs/cli/acp/).
+
+## Dictation and account usage
+
+The microphone uses an already available on-device browser speech service or a
+ready native transcription service. Stop fills the draft; Send finalizes the
+recording and submits once; Cancel discards the recording and keeps typed text.
+A transcript that finishes after navigation is offered for copying into the
+intended chat. Browser recording uses that browser's microphone, including when
+Aura runs on another computer.
+
+Hermes uses its configured speech provider and native transcription function.
+Its own dependency bootstrap selects its installed runtime. Aura disables lazy
+installs and model downloads for this call, and checks local model files before
+recording. Cloud speech uses the existing native provider configuration. OMP's
+cloud dictation RPC is used only when its catalogue confirms the exact configured
+speech API; its host microphone is offered only from a loopback browser. OMP's
+local/fallback path remains unavailable in Aura until a native no-download
+preflight can establish readiness. Nothing installs when a microphone is clicked.
+System dictation and optional tools such as Handy remain usable in the composer.
+
+Codex's experimental realtime audio API is not equivalent to draft dictation.
+Claude and Antigravity's interactive voice controls do not supply a supported
+draft-transcription endpoint to these connections. Aura does not pretend those
+private controls are exposed. A ready Hermes speech service can fill a draft for
+any chat; that speech provider may differ from the selected chat model.
+
+Usage & spend puts provider limits and Aura-observed usage on each account's
+card. Totals appear above the cards. Joins use confirmed saved/native IDs, not
+names or masked email addresses. Reported API costs, estimated API costs and
+subscription-equivalent value stay separate. Provider allowances include activity
+outside Aura; today/month Aura totals cover finished requests in the selected
+workspace. Missing reports stay unknown. Native internal rotation that does not
+report a per-call credential cannot be fully assigned; totals are retained,
+without guessing which account paid. Native transcription responses currently do
+not report charges, so those charges are not invented or folded into chat tokens.
+
+Current Hermes connections attach through its native gateway client instead of
+starting a second owner for the same profile. Closing Aura's connection does not
+stop that gateway. Explicit API keys use the native launch/resume binding, and
+chat permissions use session-scoped native settings.

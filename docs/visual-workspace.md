@@ -1,6 +1,6 @@
 # Your local AURA workspace
 
-How the interface is designed, and the shared pieces to reuse when changing it: [Interface design](design.md).
+How the interface is designed, and the shared pieces to reuse when changing it: [Interface design](design.md). For messages during work, dictation, account usage and native connection details, see [workspace coordination](workspace-coordination.md).
 
 Ask your agent: **“Open my AURA visual workspace.”**
 

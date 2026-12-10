@@ -598,6 +598,12 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
                 if ident:seen_usage[ident]=len(measures)
                 measures.append(row)
             update(usage={**workspace_usage.combine(measures),'last':row})
+    if kind=='claude' and execution and not getattr(execution,'usage_account',None):
+        from workspace_accounts import claude_identity
+        report=claude_identity(base_command(command),env,cwd) or {}
+        if report.get('accountId') and report.get('authMethod') in {'claude.ai','oauth_token'}:
+            quota=workspace_usage.account('anthropic',report['accountId'],report.get('email',''),report.get('subscriptionType',''),'Claude Code')
+            update(usage_account=workspace_usage.native_selection('claude',quota))
     with (execution.popen if execution else subprocess.Popen)(argv,cwd=cwd,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                           text=True,encoding='utf-8',errors='replace',creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0) as process:
         errors = ErrorTail(process, env)
@@ -613,6 +619,7 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
                     execution=line.execution;update=line.update;prompt=line.prompt;native_id=line.native_id or execution.native_session.native_id
                     ident=native_id;final='';error='';measures=[];seen_usage={};session_cost=None;context_seen=None;request_started=time.time();delegation=Tracker(update)
                     update(native_id=ident,native_controls={'steer':True,'interrupt':True})
+                    if getattr(execution.native_session,'usage_account',None):update(usage_account=execution.native_session.usage_account)
                     continue
                 try:event=json.loads(line)
                 except ValueError:continue

@@ -38,6 +38,9 @@ class Execution:
         self.notices = []
         self.helpers = set()
         self.controls = {}
+        self.queued_inputs = []  # Native-owned follow-ups awaiting their next turn.
+        self.consumed_inputs = set()
+        self.wake = lambda: None
         self.native_session = None
         self.native_client_tools = None
         self.trace = None
@@ -48,16 +51,24 @@ class Execution:
         if self.stopped.is_set():
             raise Stopped()
 
-    def control(self,send,value):
+    def control(self,send,value,queued=None):
         ident='aura-control-'+secrets.token_hex(8);ready=threading.Event();result={}
-        with self.lock:self.controls[ident]=(ready,result)
+        with self.lock:
+            if queued is not None:self.queued_inputs.append(queued);result['queued']=queued
+            self.controls[ident]=(ready,result)
         try:
             send({**value,'id':ident})
             if not ready.wait(15):raise ValueError('The native app has not confirmed this update. Check the chat before sending it again.')
             if result.get('error'):raise ValueError(result['error'])
             return result.get('data')
+        except Exception:
+            with self.lock:
+                if queued is not None and queued in self.queued_inputs:self.queued_inputs.remove(queued)
+            self.wake()
+            raise
         finally:
             with self.lock:self.controls.pop(ident,None)
+            self.wake()
 
     def resolve_control(self,ident,error=None,data=None):
         with self.lock:
@@ -65,8 +76,28 @@ class Execution:
             if not row:return False
             ready,result=row
             if error:result['error']=str(error)
+            if result.get('queued') is not None:
+                entry=result['queued']
+                if error:
+                    if entry in self.queued_inputs:self.queued_inputs.remove(entry)
+                else:
+                    native=(data or {}).get('queuedSubmission') or {'id':(data or {}).get('admission_id')}
+                    if not native.get('id'):
+                        result['error']='The native app did not confirm a queued message. Check the chat before sending it again.'
+                        if entry in self.queued_inputs:self.queued_inputs.remove(entry)
+                    if native.get('id'):entry['id']=native['id']
+                    entry['accepted']=True
+                    if entry['id'] in self.consumed_inputs and entry in self.queued_inputs:self.queued_inputs.remove(entry)
             result['data']=data
             ready.set();return True
+
+    def consume_queued_input(self,ident):
+        if not ident:return
+        with self.lock:
+            self.consumed_inputs.add(ident)
+            entry=next((r for r in self.queued_inputs if ident in {r.get('id'),r.get('client_id')}),None)
+            if entry:self.queued_inputs.remove(entry)
+            return entry
 
     def close_controls(self):
         with self.lock:

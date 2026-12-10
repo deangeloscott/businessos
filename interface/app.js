@@ -901,6 +901,20 @@ function usageWindowName(a,w) {
   const name=a.provider==='openai'?({'Session':'5h','Weekly':'7d','5 hours':'5h','7 days':'7d'}[w.name]||w.name):w.name;
   return new Set((a.windows||[]).map(win=>win.bucket)).size>1?[w.bucket,name].filter(Boolean).join(' · '):name;
 }
+function usageCostText(row){
+  const costs=row?.costs||{};
+  return [['reported_api','API reported'],['estimated_api','API est.'],['subscription_value','Subscription value est.'],['unclassified','Value · billing unknown']].filter(([key])=>Number.isFinite(costs[key])).map(([key,name])=>name+' '+money(costs[key])).join(' · ')||'Cost not reported';
+}
+function usageAccountObserved(data,account){
+  const periods=data.periods||{},groups={};
+  for(const period of ['today','month']){
+    const rows=(periods[period]?.account_groups||[]).filter(r=>r.quota_id===account.id);
+    if(!rows.length)continue;
+    const sum={costs:{}};for(const row of rows){for(const key of ['input_tokens','output_tokens'])if(Number.isFinite(row[key]))sum[key]=(sum[key]||0)+row[key];sum.missing_token_reports=(sum.missing_token_reports||0)+(row.missing_token_reports||0);for(const [key,value] of Object.entries(row.costs||{}))sum.costs[key]=(sum.costs[key]||0)+value;}groups[period]=sum;
+  }
+  if(!Object.keys(groups).length)return '<p class="usage-scope-note">No Aura usage assigned to this account yet.</p>';
+  return '<div class="usage-api-stats">'+['today','month'].map(p=>{const row=groups[p];return `<span><small>Aura · ${p==='today'?'Today':'Month'}</small><strong>${row&&(Number.isFinite(row.input_tokens)||Number.isFinite(row.output_tokens))?(row.missing_token_reports?'Partial ':'')+usageShort((row.input_tokens||0)+(row.output_tokens||0))+' tokens':'—'}</strong><small>${esc(row?usageCostText(row):'No recorded requests')}</small></span>`;}).join('')+'</div>';
+}
 function usageAccounts(data) {
   const subscriptions=data.accounts.filter(a=>a.mode==='subscription');
   const apis=data.accounts.filter(a=>a.mode==='api');
@@ -910,10 +924,10 @@ function usageAccounts(data) {
     return `<div class="usage-window" ${w.resets_at?`data-usage-reset="${Number(w.resets_at)}"`:''}><div><span>${esc(label)}</span><span class="usage-window-remaining">${expired?'Unconfirmed':Number.isFinite(w.used_percent)?`${Math.max(0,Math.round(100-w.used_percent))}% left`:w.status==='rejected'?'Limit reached':'Unavailable'}</span></div>${Number.isFinite(w.used_percent)&&!expired?`<meter class="quota-meter" min="0" max="100" low="10" high="20" optimum="100" value="${100-w.used_percent}" aria-label="${esc(a.name+' '+label+' remaining')}"></meter>`:''}<small class="usage-reset-time" title="${w.resets_at?esc(new Date(w.resets_at*1000).toLocaleString()):''}">${esc(usageResetShort(w.resets_at))}</small></div>`;
   };
   const meta=a=>`<div class="usage-account-meta"><span title="Apps reporting this account">${esc((a.via||[]).join(' · '))}</span>${a.checked_at?`<span data-usage-checked="${a.limits_at||a.checked_at}" data-usage-saved="${a.available===false}" title="${esc(new Date(a.checked_at*1000).toLocaleString())}">${a.available===false?'Saved':'Checked'} ${esc(usageAge(a.limits_at||a.checked_at))}</span>`:''}${Number.isFinite(a.lifetime_tokens)?`<span title="Lifetime tokens: ${usageCount(a.lifetime_tokens)}">${usageShort(a.lifetime_tokens)} lifetime tokens</span>`:''}${usageAccountDetails(a,data)}</div>`;
-  const card=a=>`<article class="usage-account"><div class="usage-account-heading"><strong>${esc(a.identified?a.label:(a.via||[]).join(', ')+' connection')}${data.accounts.filter(other=>other.name===a.name&&other.label===a.label).length>1&&a.identified?' · '+esc(a.id.slice(0,4)):''}</strong><small>${esc(a.plan?human(a.plan):'')}${a.available===false?' · Last known':''}</small></div>${a.windows?.length?`<div class="usage-quota-grid">${a.windows.map(w=>quota(a,w)).join('')}</div>`:`<p class="usage-no-data">${esc(a.note||'Limits unavailable')}</p>`}${meta(a)}</article>`;
+  const card=a=>`<article class="usage-account"><div class="usage-account-heading"><strong>${esc(a.identified?a.label:(a.via||[]).join(', ')+' connection')}${data.accounts.filter(other=>other.name===a.name&&other.label===a.label).length>1&&a.identified?' · '+esc(a.id.slice(0,4)):''}</strong><small>${esc(a.plan?human(a.plan):'')}${a.available===false?' · Last known':''}</small></div>${a.windows?.length?`<div class="usage-quota-grid">${a.windows.map(w=>quota(a,w)).join('')}</div>`:`<p class="usage-no-data">${esc(a.note||'Limits unavailable')}</p>`}${usageAccountObserved(data,a)}${meta(a)}</article>`;
   const apiCard=a=>{
     const stats=[['Balance',a.balance_usd,'money'],['This month · UTC',a.spend_month_usd,'money'],['Credits left',a.credits_remaining,'number'],[(a.units_name||'Units')+' left',a.units_remaining,'number']].filter(([,v])=>Number.isFinite(v));
-    return `<article class="usage-account usage-api"><div class="usage-account-heading"><strong>${esc(a.name)}</strong><small>${esc(a.via?.includes('API connection')?a.label:'API')}${a.plan?' · '+esc(human(a.plan)):''}</small></div>${stats.length?`<div class="usage-api-stats">${stats.map(([label,value,type])=>`<span><small>${esc(label)}</small><strong>${type==='money'?money(value):new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(value)}</strong></span>`).join('')}</div>`:'<p class="usage-no-data">Key added · usage unavailable</p>'}${a.windows?.length?`<div class="usage-quota-grid">${a.windows.map(w=>quota(a,w)).join('')}</div>`:''}${meta(a)}</article>`;
+    return `<article class="usage-account usage-api"><div class="usage-account-heading"><strong>${esc(a.name)}</strong><small>${esc(a.via?.includes('API connection')?a.label:'API')}${a.plan?' · '+esc(human(a.plan)):''}</small></div>${stats.length?`<div class="usage-api-stats">${stats.map(([label,value,type])=>`<span><small>${esc(label)}</small><strong>${type==='money'?money(value):new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(value)}</strong></span>`).join('')}</div>`:'<p class="usage-no-data">Provider usage not reported</p>'}${a.windows?.length?`<div class="usage-quota-grid">${a.windows.map(w=>quota(a,w)).join('')}</div>`:''}${usageAccountObserved(data,a)}${meta(a)}</article>`;
   };
   const apiCompact=a=>{
     const stat=Number.isFinite(a.balance_usd)?money(a.balance_usd):Number.isFinite(a.spend_month_usd)?money(a.spend_month_usd)+' this month':Number.isFinite(a.credits_remaining)?usageShort(a.credits_remaining)+' credits':Number.isFinite(a.units_remaining)?usageShort(a.units_remaining)+' '+(a.units_name||'units'):'Usage unavailable';
@@ -972,28 +986,29 @@ function usagePartial(report,metric){
   return metric==='Cost'?report?.period!=='chat'&&report?.missing_costs>0&&Number.isFinite(t.cost_usd):metric==='Tokens'&&report?.missing_token_reports>0&&(Number.isFinite(t.input_tokens)||Number.isFinite(t.output_tokens));
 }
 function usagePeriodTable(periods) {
-  const keys=['chat','today','month'],metrics=[['Tokens',t=>Number.isFinite(t.input_tokens)||Number.isFinite(t.output_tokens)?usageShort((t.input_tokens||0)+(t.output_tokens||0)):'—'],['Cost',t=>Number.isFinite(t.cost_usd)?(t.cost_kind==='est'?'Est. ':'')+money(t.cost_usd):'—'],['Input / output',t=>Number.isFinite(t.input_tokens)||Number.isFinite(t.output_tokens)?usageShort(t.input_tokens)+' / '+usageShort(t.output_tokens):'—'],['Cache read / write',t=>Number.isFinite(t.cached_input_tokens)||Number.isFinite(t.cache_write_tokens)?usageShort(t.cached_input_tokens)+' / '+usageShort(t.cache_write_tokens):'—']];
+  const keys=['chat','today','month'],metrics=[['Tokens',t=>Number.isFinite(t.input_tokens)||Number.isFinite(t.output_tokens)?usageShort((t.input_tokens||0)+(t.output_tokens||0)):'—'],['Cost',t=>Number.isFinite(t.cost_usd)?(t.cost_kind==='est'?'Est. value ':'Reported value ')+money(t.cost_usd):'—'],['Input / output',t=>Number.isFinite(t.input_tokens)||Number.isFinite(t.output_tokens)?usageShort(t.input_tokens)+' / '+usageShort(t.output_tokens):'—'],['Cache read / write',t=>Number.isFinite(t.cached_input_tokens)||Number.isFinite(t.cache_write_tokens)?usageShort(t.cached_input_tokens)+' / '+usageShort(t.cache_write_tokens):'—']];
   return `<table class="usage-period-table"><thead><tr><th></th><th>Chat</th><th>Today</th><th>Month</th></tr></thead><tbody>${metrics.map(([name,value])=>`<tr><th scope="row">${name}</th>${keys.map(k=>`<td>${esc((usagePartial(periods[k],name)?'Partial ':'')+value(periods[k]?.totals||{}))}</td>`).join('')}</tr>`).join('')}</tbody></table><p class="usage-scope-note">Chat: reported totals${periods.chat?.in_progress?' including the current request':''}. Today/month: finished AURA requests. Missing reports stay unknown; partial totals include only reported values. Est. costs aren’t extra subscription charges.</p>`;
 }
 function usagePeriodCompact(periods) {
-  return ['chat','today','month'].map(k=>{
+  return ['chat'].map(k=>{
     const t=periods[k]?.totals||{},tokens=Number.isFinite(t.input_tokens)||Number.isFinite(t.output_tokens)?usageShort((t.input_tokens||0)+(t.output_tokens||0)):'—';
     return `<span><small>${{chat:'Chat',today:'Today',month:'Month'}[k]}</small><strong>${usagePartial(periods[k],'Tokens')?'Partial ':''}${tokens}</strong>${Number.isFinite(t.cost_usd)?`<small>${usagePartial(periods[k],'Cost')?'Partial ':''}${t.cost_kind==='est'?'Est. ':''}${money(t.cost_usd)}</small>`:''}</span>`;
   }).join('');
 }
-function usageByAccount(periods){
+function usageByAccount(periods,known=[]){
   const groups=new Map();
   for(const period of ['today','month'])for(const row of periods[period]?.account_groups||[]){
+    if(row.quota_id&&known.some(a=>a.id===row.quota_id))continue;
     const key=JSON.stringify([row.app,row.id]);if(!groups.has(key))groups.set(key,{...row});groups.get(key)[period]=row;
   }
   if(!groups.size)return '';
   const value=row=>{
     if(!row)return '—';
     const tokens=Number.isFinite(row.input_tokens)||Number.isFinite(row.output_tokens)?(row.missing_token_reports?'Partial ':'')+usageShort((row.input_tokens||0)+(row.output_tokens||0))+' tokens':'Tokens —';
-    const cost=Number.isFinite(row.cost_usd)?(row.missing_costs?'Partial ':'')+(row.cost_kind==='est'?'Est. ':'')+money(row.cost_usd):'Cost —';
+    const cost=(row.missing_costs?'Partial · ':'')+usageCostText(row);
     return esc(tokens)+'<small>'+esc(cost)+'</small>';
   };
-  return `<details class="usage-section" data-usage-disclosure="account-totals"><summary>By account</summary><table class="usage-period-table"><thead><tr><th>Account</th><th>Today</th><th>Month</th></tr></thead><tbody>${[...groups.values()].map(r=>`<tr><th scope="row">${esc(r.name)}${r.app?`<small>${esc(appName(r.app))}</small>`:''}</th><td>${value(r.today)}</td><td>${value(r.month)}</td></tr>`).join('')}</tbody></table><p class="usage-scope-note">This breaks down the totals above. Requests without a known account stay unassigned.</p></details>`;
+  return `<details class="usage-section" data-usage-disclosure="account-totals"><summary>Other recorded usage</summary><table class="usage-period-table"><thead><tr><th>Account</th><th>Today</th><th>Month</th></tr></thead><tbody>${[...groups.values()].map(r=>`<tr><th scope="row">${esc(r.name)}${r.app?`<small>${esc(appName(r.app))}</small>`:''}</th><td>${value(r.today)}</td><td>${value(r.month)}</td></tr>`).join('')}</tbody></table><p class="usage-scope-note">This breaks down the totals above. Account assignment uses the selection confirmed for the request. Internal account switches without an identity report stay unassigned; usage totals are still kept.</p></details>`;
 }
 function usageMaintenance(row) {
   if(!row||!Object.keys(row).length)return '';
@@ -1043,14 +1058,15 @@ function renderUsage(data) {
   const saved=usageDisclosures();
   for(const d of $('#detail-content').querySelectorAll('[data-usage-disclosure]'))saved[d.dataset.usageDisclosure]=d.open;
   const focused=document.activeElement?.closest('[data-usage-disclosure]')?.dataset.usageDisclosure;
-  $('#usage-accounts').innerHTML=usageAccounts(data);
+  const accountPeriods=data.periods||{};
+  $('#usage-accounts').innerHTML=`<div class="usage-overview">${['today','month'].map(p=>{const r=accountPeriods[p]||{},t=r.totals||{};return `<span><small>${p==='today'?'Today':'Month'} · Aura</small><strong>${Number.isFinite(t.input_tokens)||Number.isFinite(t.output_tokens)?usageShort((t.input_tokens||0)+(t.output_tokens||0))+' tokens':'No token report'}</strong><small>${esc(usageCostText(r))}</small></span>`;}).join('')}</div><p class="usage-scope-note">Account limits cover all activity reported by the provider. Aura totals cover finished requests in this workspace. Subscription values are estimates, not extra charges.</p>`+usageAccounts(data)+usageByAccount(accountPeriods,data.accounts);
   $('#detail-content').querySelectorAll('[data-usage-disclosure]').forEach(d=>{d.open=saved[d.dataset.usageDisclosure]??d.hasAttribute('open');if(d.dataset.usageDisclosure===focused)d.querySelector('summary').focus({preventScroll:true});});
   $('#usage-cache').innerHTML=usageCacheTable(data.chats||[]);
   $('#usage-cache-compact').innerHTML=usageCacheCompact(data.chats||[]);
   if(data.hidden_running_count)$('#usage-cache').insertAdjacentHTML('beforeend',`<p class="small-note">${data.hidden_running_count} more chats are working. This view shows up to five; all requests are tracked.</p>`);
   const periods=data.periods||{[data.period]:data};state.usageHadRunning=Boolean(data.running_count);
   if($('#usage-live-status'))$('#usage-live-status').textContent=data.refreshing?'Refreshing account reports…':periods.chat?.in_progress?'Current request · reported usage':'';
-  $('#usage-panel').innerHTML=usagePeriodTable(periods)+usageMaintenance(periods.chat?.maintenance)+usageByAccount(periods);
+  $('#usage-panel').innerHTML=usagePeriodTable(periods)+usageMaintenance(periods.chat?.maintenance);
   restoreUsageDisclosures($('#usage-panel'));
   $('#usage-token-compact').innerHTML=usagePeriodCompact(periods);
   $('#usage-alert-summary').textContent=usageBudgetSummary(data.settings||{});
@@ -1079,7 +1095,7 @@ async function loadUsage(refresh=false) {
 }
 async function openUsage() {
   state.usagePanelTicket=(state.usagePanelTicket||0)+1;state.usageGeneratedAt=0;state.usageRefreshing=false;state.usageSettingsLoaded=false;
-  details('Usage & spend',`<div class="usage-toolbar"><span class="small-note">Your connected accounts</span><span id="usage-live-status" class="small-note" role="status"></span><button class="text-button" id="usage-refresh">Refresh</button></div><div id="usage-accounts" aria-live="polite">Reading usage…</div><section class="usage-category usage-collapsible"><details data-usage-disclosure="cache"><summary>Cache &amp; context</summary><div id="usage-cache"></div></details><div class="usage-closed" id="usage-cache-compact"></div></section><section class="usage-category usage-collapsible"><details data-usage-disclosure="tokens"><summary>Tokens &amp; cost</summary><div id="usage-panel" aria-live="polite"></div></details><div class="usage-closed usage-token-compact" id="usage-token-compact"></div></section><details class="usage-section usage-budget-section" data-usage-disclosure="budget"><summary>Alerts &amp; budget <small id="usage-alert-summary"></small></summary><form id="usage-settings-form" class="usage-budget-form"><label class="startup-choice"><input type="checkbox" id="usage-alerts"> Quiet limit alerts</label><label class="usage-budget-field">Monthly API budget · USD<input id="usage-budget" type="number" min="0.01" step="0.01" placeholder="Optional"></label><button class="secondary">Save</button><span id="usage-settings-status" role="status"></span><p class="usage-scope-note">API costs recorded in AURA; estimates may apply.</p></form></details><section class="usage-category"><h3>What Usage reads</h3>${appRecordsToggle()}</section>`);
+  details('Usage & spend',`<div class="usage-toolbar"><span class="small-note">Your connected accounts</span><span id="usage-live-status" class="small-note" role="status"></span><button class="text-button" id="usage-refresh">Refresh</button></div><div id="usage-accounts" aria-live="polite">Reading usage…</div><section class="usage-category usage-collapsible"><details data-usage-disclosure="cache"><summary>Cache &amp; context</summary><div id="usage-cache"></div></details><div class="usage-closed" id="usage-cache-compact"></div></section><section class="usage-category usage-collapsible"><details data-usage-disclosure="tokens"><summary>Request details</summary><div id="usage-panel" aria-live="polite"></div></details><div class="usage-closed usage-token-compact" id="usage-token-compact"></div></section><details class="usage-section usage-budget-section" data-usage-disclosure="budget"><summary>Alerts &amp; budget <small id="usage-alert-summary"></small></summary><form id="usage-settings-form" class="usage-budget-form"><label class="startup-choice"><input type="checkbox" id="usage-alerts"> Quiet limit alerts</label><label class="usage-budget-field">Monthly API budget · USD<input id="usage-budget" type="number" min="0.01" step="0.01" placeholder="Optional"></label><button class="secondary">Save</button><span id="usage-settings-status" role="status"></span><p class="usage-scope-note">API costs recorded in AURA; estimates may apply.</p></form></details><section class="usage-category"><h3>What Usage reads</h3>${appRecordsToggle()}</section>`);
   restoreUsageDisclosures($('#detail-content'));
   const cache=$('[data-usage-disclosure="cache"]');
   cache.querySelector('summary').insertAdjacentHTML('afterend','<details class="usage-section" id="usage-native-settings"><summary>Cache &amp; context settings</summary><div id="usage-native-content" aria-live="polite"></div></details>');
@@ -1108,6 +1124,10 @@ async function pollJob(job) {
       if(!current())return;state.liveJob=result;
       if(result.status==='working'||result.queue_dispatch_pending) {
         state.stopping=!!result.stopping;
+        if(result.messages?.length){
+          const extra=result.messages,kept=state.chat.filter(m=>m.request_id!==result.id||(!m.native_update&&!m.native_reply&&!m.interaction_id));
+          const updated=[...kept,...extra];if(JSON.stringify(updated)!==JSON.stringify(state.chat))state.chat=updated;
+        }
         const elapsed=Math.max(0,Math.floor(Date.now()/1000-result.created));
         // A long silence after connecting is often an app retrying an unreachable service; say so instead of only "Connected".
         const quiet=elapsed>=60&&(!result.progress||result.progress==='Connected to your AI');
@@ -1175,6 +1195,7 @@ async function stopRequest() {
   catch(error){state.stopping=false;state.nextRequest=null;chatControls();throw error;}
 }
 async function sendUpdate(){
+  if(dictation){const result=await finishDictation('send');if(result?.cancelled)return;}
   const job=state.activeJob,text=$('#request').value,scope=chatScope(),files=[...(state.selectedFiles||[])],references=[...(state.contextReferences||[])];
   if(!job||state.steering||state.stopping||!text.trim())return;
   state.steering=true;chatControls();
@@ -1216,36 +1237,89 @@ function dictatedText(text,owner){
   else field.value=before+(before&&!/\s$/.test(before)?' ':'')+text+after;
   field.dispatchEvent(new Event('input',{bubbles:true}));field.focus();rememberChatDraft();
 }
-async function dictate(){
-  const button=$('#dictate');
-  if(dictation){
-    const owner=dictation;if(owner.finishing)return;owner.finishing=true;button.disabled=true;
-    try{if(owner.native){clearInterval(owner.heartbeat);const r=await api('/api/dictation',{action:'stop',id:owner.id});dictatedText(r.text,owner);}else{owner.recognition.stop();return;}}
-    finally{if(owner.native){dictation=null;button.disabled=false;button.textContent='🎙';button.setAttribute('aria-pressed','false');}}
-    return;
-  }
-  const field=$('#request');if(field.disabled)return;
-  const owner={scope:chatScope(),draft:field.value,start:field.selectionStart,end:field.selectionEnd};
-  button.disabled=true;
-  try{
-    const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
-    const local=Speech&&'processLocally' in Speech.prototype&&typeof Speech.available==='function'&&await Speech.available({langs:[navigator.language||'en-US'],processLocally:true})==='available';
-    if(local){
-      const rec=owner.recognition=new Speech();rec.lang=navigator.language||'en-US';rec.processLocally=true;rec.continuous=true;rec.interimResults=false;owner.text='';
-      rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)owner.text+=(owner.text?' ':'')+e.results[i][0].transcript;};
-      rec.onerror=e=>notice('Dictation: '+e.error+'. Your typed draft is kept.',true);
-      rec.onend=()=>{dictatedText(owner.text,owner);dictation=null;button.disabled=false;button.textContent='🎙';button.setAttribute('aria-pressed','false');};
-      rec.start();dictation=owner;notice('Listening on this device. Click Stop dictation when finished.');
-    }else if(state.data?.connection?.choices?.some(c=>c.id==='omp'&&c.available)){
-      const r=await api('/api/dictation',{action:'start'});Object.assign(owner,{native:true,id:r.id});dictation=owner;
-      owner.heartbeat=setInterval(()=>api('/api/dictation',{action:'heartbeat',id:owner.id}).catch(()=>{clearInterval(owner.heartbeat);if(dictation===owner){dictation=null;button.textContent='🎙';notice('Native dictation ended. Your draft is kept.',true);}}),5000);
-      notice('Listening through OMP’s configured speech service. Click Stop dictation when finished.');
-    }else{field.focus();notice(/Mac|iPhone|iPad/.test(navigator.platform)?'Use your system’s Dictation shortcut in this message box.':'Press Windows + H in this message box to use system dictation.');return;}
-    button.textContent='Stop dictation';button.setAttribute('aria-pressed','true');
-  }finally{button.disabled=false;}
+function dictationControls(recording=false,finishing=false){
+  const button=$('#dictate');button.innerHTML=recording?'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>':microphoneIcon;
+  button.disabled=finishing;button.setAttribute('aria-pressed',String(recording));button.setAttribute('aria-label',recording?'Stop dictation':'Dictate a message');button.title=recording?'Stop dictation':'Dictate a message';
+  let cancel=$('#dictation-cancel');if(!cancel){cancel=document.createElement('button');cancel.id='dictation-cancel';cancel.type='button';cancel.className='icon-button';cancel.setAttribute('aria-label','Cancel dictation');cancel.title='Cancel dictation';cancel.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';button.after(cancel);}
+  cancel.hidden=!recording;cancel.disabled=false;
 }
-document.addEventListener('click',event=>{if(event.target.closest('#dictate'))attempt(dictate);});
-window.addEventListener('pagehide',()=>{if(dictation?.recognition)dictation.recognition.abort();if(dictation?.heartbeat)clearInterval(dictation.heartbeat);});
+const microphoneIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg>';
+async function finishDictation(mode='stop'){
+  const owner=dictation;if(!owner)return;
+  if(mode==='cancel')owner.cancelled=true;
+  if(owner.finishing)return owner.finishing;
+  owner.finishing=(async()=>{
+    dictationControls(true,true);
+    try{
+      await owner.started;
+      clearInterval(owner.heartbeat);clearTimeout(owner.limit);
+      let text='';
+      if(owner.native){const r=await api('/api/dictation',{action:owner.cancelled?'cancel':'stop',id:owner.id});text=r.text||'';}
+      else if(owner.recognition){if(owner.cancelled){owner.recognition.abort();owner.resolve();}else if(!owner.ended)owner.recognition.stop();await owner.done;text=owner.text;}
+      else if(owner.recorder){
+        if(owner.recorder.state!=='inactive')owner.recorder.stop();
+        await owner.done;owner.stream.getTracks().forEach(t=>t.stop());
+        if(!owner.cancelled){
+          if(owner.error)throw owner.error;
+          const blob=new Blob(owner.chunks,{type:owner.recorder.mimeType});
+          if(blob.size>25*1024*1024)throw Error('This recording is too large. Your typed draft is kept.');
+          const audio=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=reject;reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(blob);});
+          const r=await api('/api/dictation',{action:'transcribe',audio,mime:blob.type,provider:owner.service.provider,model:owner.service.model,profile:owner.service.profile});text=r.text||'';
+        }
+      }
+      if(owner.error&&!owner.cancelled)throw owner.error;
+      if(!owner.cancelled)dictatedText(text,owner);
+      else notice(owner.error?.message||'Recording cancelled. Your draft is kept.');
+      return {cancelled:!!owner.cancelled};
+    }finally{
+      owner.stream?.getTracks().forEach(t=>t.stop());clearInterval(owner.heartbeat);clearTimeout(owner.limit);
+      if(dictation===owner)dictation=null;dictationControls();
+    }
+  })();
+  return owner.finishing;
+}
+async function dictate(){
+  if(dictation)return finishDictation();
+  const field=$('#request');if(field.disabled)return;
+  const owner={scope:chatScope(),draft:field.value,start:field.selectionStart,end:field.selectionEnd,text:'',chunks:[]};
+  owner.done=new Promise(resolve=>owner.resolve=resolve);dictation=owner;dictationControls(true,true);
+  owner.started=(async()=>{
+    const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+    const local=Speech&&'processLocally' in Speech.prototype&&typeof Speech.available==='function'&&await Speech.available({langs:[navigator.language||'en-US'],processLocally:true}).catch(()=>'unavailable')==='available';
+    if(owner.cancelled)return;
+    if(local){
+      const rec=owner.recognition=new Speech();rec.lang=navigator.language||'en-US';rec.processLocally=true;rec.continuous=true;rec.interimResults=false;
+      rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)owner.text+=(owner.text?' ':'')+e.results[i][0].transcript;};
+      rec.onerror=e=>{if(e.error!=='aborted')owner.error=Error('Dictation: '+e.error+'. Your typed draft is kept.');};
+      rec.onend=()=>{owner.ended=true;owner.resolve();if(!owner.finishing)attempt(()=>finishDictation());};rec.start();
+      notice('Listening on this device. Stop to keep a draft, Send to submit, or cancel.');
+    }else{
+      const service=owner.service=await api('/api/dictation',{action:'status'});
+      if(owner.cancelled)return;
+      if(!service.ready)throw Error(service.note||'Use your system’s dictation shortcut in the message box.');
+      if(service.capture==='browser'){
+        if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error('This browser cannot record here. Use your system’s dictation shortcut in the message box.');
+        owner.stream=await navigator.mediaDevices.getUserMedia({audio:true});
+        if(owner.cancelled){owner.stream.getTracks().forEach(t=>t.stop());return;}
+        const mime=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].find(m=>MediaRecorder.isTypeSupported(m));
+        owner.recorder=new MediaRecorder(owner.stream,mime?{mimeType:mime}:undefined);
+        let bytes=0;owner.recorder.ondataavailable=e=>{if(e.data.size){bytes+=e.data.size;owner.chunks.push(e.data);if(bytes>25*1024*1024){owner.error=Error('Recording reached the 25 MB limit. Your typed draft is kept.');attempt(()=>finishDictation('cancel'));}}};
+        owner.recorder.onstop=()=>owner.resolve();owner.recorder.onerror=()=>{owner.error=Error('Recording failed. Your typed draft is kept.');owner.resolve();};owner.recorder.start(500);
+      }else{
+        if(!['localhost','127.0.0.1','[::1]'].includes(location.hostname))throw Error('OMP records on the computer running Aura. Use system dictation on this device instead.');
+        const r=await api('/api/dictation',{action:'start'});Object.assign(owner,{native:true,id:r.id});
+        owner.heartbeat=setInterval(()=>api('/api/dictation',{action:'heartbeat',id:owner.id}).catch(()=>attempt(()=>finishDictation('cancel'))),5000);
+      }
+      notice('Listening · '+service.label+'. '+service.cost_note);
+    }
+    owner.limit=setTimeout(()=>attempt(()=>finishDictation()),5*60*1000);dictationControls(true);
+  })();
+  try{await owner.started;}
+  catch(error){owner.stream?.getTracks().forEach(t=>t.stop());if(dictation===owner)dictation=null;dictationControls();throw error;}
+}
+document.addEventListener('click',event=>{if(event.target.closest('#dictate'))attempt(dictate);if(event.target.closest('#dictation-cancel'))attempt(()=>finishDictation('cancel'));});
+window.addEventListener('pagehide',()=>{const owner=dictation;if(!owner)return;owner.cancelled=true;owner.recognition?.abort();if(owner.recorder?.state==='recording')owner.recorder.stop();owner.stream?.getTracks().forEach(t=>t.stop());clearInterval(owner.heartbeat);clearTimeout(owner.limit);if(owner.native)fetch('/api/dictation',{method:'POST',headers:{'Content-Type':'application/json','X-Aura-Token':token,'X-Aura-Workspace':state.data?.workspace||''},body:JSON.stringify({action:'cancel',id:owner.id}),keepalive:true}).catch(()=>{});});
+dictationControls();
 function usefulFile(f) {
   if(!f.asset&&(/\/imports\/[^/]+\/(instances|runtime|\.businessos)\//.test(f.path)||/\.source\.txt$/.test(f.path)))return false;
   return !!f.asset || !!f.location || f.path.startsWith('attachments/') || f.path.startsWith(`knowledge/${state.business}/notes/`) || rows('Asset').some(r=>r.data.location_reference===f.path);
@@ -3503,7 +3577,7 @@ function showMessages(latest=false) {
   if(state.formattedSource!==state.chat||state.formattedKey!==formatKey){
     const started=performance.now();
     const lastReply=state.chat.findLastIndex(m=>m.role==='assistant');const changes=chatChangeSlots(state.chat);
-    state.formattedHistory=state.chat.map((r,index)=>`<div class="message ${r.role}"><strong>${r.role==='user'?'YOU':esc(r.agent||state.data?.connection.name||'YOUR AGENT')}${r.at?` <time>${esc(clockTime(r.at))}</time>`:''}${r.role==='assistant'&&r.model?` · ${esc(modelDisplay(r.model))}${r.effort?' · '+esc(human(r.effort)):''}`:''}</strong>${r.role==='assistant'&&r.trace_id?`<div class="reply-steps" data-steps-for="${esc(r.trace_id)}"><button type="button" class="text-button steps-toggle" data-request-activity="${esc(r.trace_id)}" aria-expanded="false">Show steps</button></div>`:''}${r.role==='assistant'?(r.status==='stopped'&&!String(r.text||'').trim()?'<p class="small-note">Stopped before a reply.</p>':chatMarkdown(r.text)):esc(r.text)}${r.native_update?`<small class="small-note">${esc(r.delivery_status==='removed'?'Removed from the native queue':r.delivery_status==='unconfirmed'?'Delivery unconfirmed · check native chat':r.delivery==='queue'?'Queued in '+appName(state.chatMeta?.agent):'Sent during this request')}</small>`:''}${nativeMedia(r.native_media)}${savedFileActions(r.saved_outputs,r.output_destination)}${window.auraCompose?.actions(r,index)||''}${index===lastReply?replyExtras(r):''}</div>`).map((html,index)=>(changes.get(index)||'')+html).join('')+(changes.get(state.chat.length)||'');
+    state.formattedHistory=state.chat.map((r,index)=>`<div class="message ${r.role}"><strong>${r.role==='user'?'YOU':esc(r.agent||state.data?.connection.name||'YOUR AGENT')}${r.at?` <time>${esc(clockTime(r.at))}</time>`:''}${r.role==='assistant'&&r.model?` · ${esc(modelDisplay(r.model))}${r.effort?' · '+esc(human(r.effort)):''}`:''}</strong>${r.role==='assistant'&&r.trace_id?`<div class="reply-steps" data-steps-for="${esc(r.trace_id)}"><button type="button" class="text-button steps-toggle" data-request-activity="${esc(r.trace_id)}" aria-expanded="false">Show steps</button></div>`:''}${r.role==='assistant'?(r.status==='stopped'&&!String(r.text||'').trim()?'<p class="small-note">Stopped before a reply.</p>':chatMarkdown(r.text)):esc(r.text)}${r.native_update?`<small class="small-note">${esc(r.delivery_status==='removed'?'Removed from the native queue':r.delivery_status==='unconfirmed'?'Delivery unconfirmed · check native chat':r.delivery==='queue'?'After reply · '+appName(state.chatMeta?.agent):'Sent during this request')}</small>`:''}${nativeMedia(r.native_media)}${savedFileActions(r.saved_outputs,r.output_destination)}${window.auraCompose?.actions(r,index)||''}${index===lastReply?replyExtras(r):''}</div>`).map((html,index)=>(changes.get(index)||'')+html).join('')+(changes.get(state.chat.length)||'');
     state.formattedSource=state.chat;state.formattedKey=formatKey;clientPerformance.message_formats++;clientPerformance.message_format_ms+=performance.now()-started;
   }
   const markup=state.formattedHistory;
@@ -3530,6 +3604,12 @@ function showMessages(latest=false) {
   window.auraHQ?.sync();
 }
 async function submitRequest(text, scheduleId=null, organizationId=state.pendingOrganizationId||null) {
+  if(dictation){
+    if(state.dictationSending)return;
+    const scope=chatScope();state.dictationSending=true;
+    try{const result=await finishDictation('send');if(result?.cancelled||scope!==chatScope())return;text=$('#request').value;}
+    finally{state.dictationSending=false;}
+  }
   if(!state.business||!state.hydrated||state.navigating||state.organizationWorking||state.starting||state.goalSetting||state.stopping||state.settling||state.needsCheck||state.connectionInterrupted)return;
   if(state.chatMeta?.workspace&&!sameWorkspace(state.chatMeta.workspace,state.data?.workspace)){chatControls();$('#chat-location-note')?.scrollIntoView({block:'nearest'});return;}
   if(state.busy){await sendUpdate();return;}

@@ -3,7 +3,7 @@
    Checks: the expanded Connections diagram is visible with a long list beside it; following a link to something the
    world does not draw keeps the camera where it was; a still frame costs less than a drawn one; no page errors. */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -125,6 +125,28 @@ try {
   })()`);
   check(coverage[0]?.startsWith('Check recorded'), 'unknown source coverage is not presented as Checked: ' + coverage[0]);
   check(coverage[1]?.startsWith('Partly checked'), 'partial source coverage remains visible: ' + coverage[1]);
+  // Exercise the real account cards with exact identity joins and distinct cost
+  // kinds. Fixture reports stay in the browser; no account or model is used.
+  await evaluate(`(async()=>{
+    await openShellChat('browser-chat');await openUsage();
+    const base=await api('/api/usage?business='+encodeURIComponent(state.business));
+    const group=(id,quota_id,input,costs)=>({id,quota_id,app:'claude',name:id?'Personal':'Account not identified',input_tokens:input,output_tokens:5,costs,requests:1});
+    const today=[group('claude:one','quota-one',110,{subscription_value:.25}),group('key:work','quota-api',40,{reported_api:.12,estimated_api:.03}),group('',null,20,{unclassified:.01})];
+    const report={totals:{input_tokens:170,output_tokens:15},costs:{subscription_value:.25,reported_api:.12,estimated_api:.03,unclassified:.01},account_groups:today};
+    const account=(id,label,mode)=>({id,label,identified:true,name:mode==='api'?'OpenAI':'Anthropic',provider:mode==='api'?'openai':'anthropic',mode,scope:'account',via:['Claude Code','OMP'],checked_at:Date.now()/1000,windows:mode==='api'?[]:[{name:'5 hours',bucket:'account',used_percent:42,resets_at:Date.now()/1000+3600}]});
+    const fixture={...base,accounts:[account('quota-one','Personal','subscription'),account('quota-api','Work','api')],periods:{chat:{totals:{}},today:report,month:report},account_links:{},reporting:[]};
+    window.auraUsageFixture=fixture;renderUsage(fixture);
+  })()`);
+  check(await evaluate(`document.querySelector('#usage-accounts').textContent.includes('API reported $0.12') && document.querySelector('#usage-accounts').textContent.includes('Subscription value est. $0.25')`), 'account costs distinguish provider charges from subscription value');
+  check(await evaluate(`document.querySelectorAll('#usage-accounts .usage-account').length===2`), 'one card per connected account');
+  check(await evaluate(`document.querySelector('#usage-accounts').textContent.includes('Account not identified')`), 'unknown account usage remains visible');
+  check(await evaluate(`document.querySelector('#dictate svg') && document.querySelector('#dictation-cancel').hidden`), 'one microphone control while idle');
+  for (const width of [1400,390]) {
+    await page('Emulation.setDeviceMetricsOverride', {width,height:900,deviceScaleFactor:1,mobile:width<600});
+    await sleep(250);
+    check(await evaluate(`(()=>{const el=document.querySelector('#detail-content');return el.scrollWidth<=el.clientWidth+1;})()`), 'Usage fits the '+width+'px viewport without horizontal scrolling');
+    if(process.env.AURA_BROWSER_ARTIFACTS){mkdirSync(process.env.AURA_BROWSER_ARTIFACTS,{recursive:true});const shot=await page('Page.captureScreenshot',{format:'png'});writeFileSync(join(process.env.AURA_BROWSER_ARTIFACTS,'usage-'+width+'.png'),Buffer.from(shot.data,'base64'));}
+  }
   check(!errors.length, 'no page errors: ' + errors.join(' | '));
   console.log('world browser: ok' + (has3d ? '' : ' (3D unavailable here; layout checked)'));
 } catch (error) { failed = error; }

@@ -41,12 +41,22 @@ class ChatRun:
     def update(self, **values):
         app=self.app;bid=self.bid;chat=self.chat;execution=self.execution;job=self.job;native_spec=self.native_spec
         with app.lock:
+            if values.get('usage_account'):
+                execution.usage_account=values['usage_account']
+                if execution.native_session:execution.native_session.usage_account=values['usage_account']
             if 'native_queue' in values:
                 import hashlib
                 raw=values.pop('native_queue');execution.native_queue_raw=raw
                 values['native_queued_messages']=[{'id':hashlib.sha256(t.encode()).hexdigest(),'text':app.connections.redact(t)[:500],
                     'removable':bool(execution.queue_remove) and raw.get('followUp',[]).count(t)==1}
                     for t in raw.get('followUp',[]) if isinstance(t,str)]
+                values['native_queued_messages'].extend({'id':r['id'],'text':app.connections.redact(r.get('text',''))[:500],'removable':bool(execution.queue_remove)} for r in raw.get('followUp',[]) if isinstance(r,dict) and r.get('id'))
+            if 'native_reply' in values:
+                reply=values.pop('native_reply');ident=reply['id']
+                if reply.get('text') and not any(m.get('native_reply')==ident for m in job.get('messages',[])):
+                    job.setdefault('messages',[]).append({'role':'assistant','text':app.connections.redact(reply['text']),'at':time.time(),
+                        'request_id':job['id'],'native_reply':ident,'agent':job.get('agent'),'model':job.get('model')})
+                    app.save_chat_turn(chat,job,self.text)
             if 'native_maintenance' in values:
                 event=values['native_maintenance'];session=execution.native_session
                 if session and event.get('type') in {'cache_warming_start','cache_warming_end'}:

@@ -1690,3 +1690,6 @@ main.chat-stage #conversation{max-width:none;padding-inline:max(8px,calc((100% -
 #everywhere-section{margin:0 0 1rem;padding:.8rem 1rem;border:1px solid var(--line);border-radius:var(--radius-sm)}#everywhere-section>summary{cursor:pointer;font-weight:550}#everywhere-section[open]>summary{margin-bottom:.75rem}
 
 #message-delivery-label{margin:.5rem .7rem .2rem;padding-top:.5rem;border-top:1px solid var(--line)}[data-message-delivery][aria-checked=true]::after{content:"✓";margin-left:auto}.usage-period-table small{display:block;font-size:var(--text-xs);font-weight:400;color:var(--muted)}
+
+/* Account overview has two periods, independent of the three-column token table. */
+.usage-overview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px;padding-top:8px}.usage-overview>span{display:grid;align-content:start;gap:6px;min-width:0}.usage-overview small{font-size:var(--text-xs);color:var(--muted);line-height:1.6;overflow-wrap:anywhere}.usage-overview strong{font-size:var(--text-sm);font-weight:550}

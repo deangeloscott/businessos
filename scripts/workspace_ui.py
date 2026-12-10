@@ -1544,7 +1544,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                             'note':'Reply usage when reported; account limits not exposed'})
                     key=env.get('OPENROUTER_API_KEY')
                     if key:
-                        try:accounts['openrouter']=[workspace_usage.openrouter_limits(key)]
+                        try:accounts['openrouter']=[{**workspace_usage.openrouter_limits(key),'usage_refs':['key:openrouter']}]
                         except (ValueError,OSError,KeyError):
                             reporting.append({'name':'OpenRouter','note':'Couldn’t refresh. Check the API connection.'})
                     else:accounts.pop('openrouter',None)
@@ -1553,6 +1553,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                         api_key=env.get(service['env'])
                         if api_key:
                             row=workspace_usage.service_account(service['id'],service['name'],api_key)
+                            row['usage_refs']=['key:'+service['id']]
                             accounts['key-'+service['id']]=[row]
                     # Read bounded native history without opening/selecting chats or sending prompts.
                     with self.lock:
@@ -1630,6 +1631,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             native_rows=[a for group in self.usage_accounts.values() for a in group]
             native_rows=workspace_usage.attach_events(self.preferences,native_rows)
             result['accounts']=workspace_usage.remember_accounts(self.preferences,workspace_usage.linked_accounts(self.preferences,native_rows))
+            workspace_usage.join_account_usage(result['periods'],result['accounts'],workspace_accounts.load()['accounts'])
             result['account_links']=self.preferences.get('usage_account_links',{})
             result['link_sources']=[{'id':r['id'],'name':', '.join(r.get('via',[]))} for r in native_rows if r.get('linkable')]
             if json.dumps(self.preferences.get('usage_account_history',{}),sort_keys=True)!=prior:
@@ -4156,6 +4158,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 self.jobs.pop(old['id'],None);self.executions.pop(old['id'],None)
             self.jobs[job['id']]=job
             execution = self.execution = Execution()
+            execution.usage_account=job.get('usage_account')
             execution.output_project=output_project
             if native:
                 execution.temporary_chat=temporary_chat

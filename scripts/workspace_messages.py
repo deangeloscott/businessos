@@ -57,15 +57,17 @@ def submit(app,bid,data):
     if delivery=='interrupt':
         app.stop_chat(bid,job['id']);return result
     try:
-        send(wire,images)
+        if delivery=='queue':ack=send(wire,images,client_id=client_id)
+        else:ack=send(wire,images)
     except (OSError,ValueError):
         result['note']='Delivery was not confirmed. Check the native conversation before sending this message again.'
     else:
         result['status']='queued' if delivery=='queue' else 'sent';message['delivery_status']=result['status']
+        if isinstance(ack,dict) and ack.get('queue_id'):message['native_queue_id']=ack['queue_id']
     with app.lock:
         shown=json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
         for row in shown:
-            if row.get('client_id')==client_id:row.update(delivery_status=message['delivery_status'])
+            if row.get('client_id')==client_id:row.update(message)
         receipts[client_id]={k:v for k,v in result.items() if k!='message'}
         write_json_atomic(path,shown);app.save_preferences()
     return result
@@ -147,9 +149,9 @@ def remove_native(app,bid,data):
         if job.get('chat_id')!=data.get('chat_id'):raise ValueError('Choose this native chat.')
         execution=app.executions.get(job['id'])
         if not execution or not execution.queue_remove:raise ValueError('Manage this queue in its native app.')
-        matches=[t for t in getattr(execution,'native_queue_raw',{}).get('followUp',[]) if hashlib.sha256(t.encode()).hexdigest()==data.get('id')]
+        matches=[t for t in getattr(execution,'native_queue_raw',{}).get('followUp',[]) if (hashlib.sha256(t.encode()).hexdigest() if isinstance(t,str) else t.get('id'))==data.get('id')]
         if len(matches)!=1:raise ValueError('This message is no longer uniquely queued. Check the native conversation.')
-        remove=execution.queue_remove;text=matches[0]
+        remove=execution.queue_remove;text=matches[0] if isinstance(matches[0],str) else matches[0]['id']
     remove(text)
     with app.lock:
         path=app.chat_display_path(job['chat_id']);shown=json.loads(path.read_text(encoding='utf-8')) if path.exists() else []

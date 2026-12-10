@@ -545,7 +545,7 @@ def handler_for(app):
                 if self.headers.get_content_type() != 'application/json':
                     raise ValueError('Send JSON from the local view.')
                 length = int(self.headers.get('Content-Length', '0'))
-                if length <= 0 or length > (6*1024*1024 if urlsplit(self.path).path in {'/api/support/test','/api/support/prepare'} else 45*1024*1024 if urlsplit(self.path).path in {'/api/documents/save','/api/files/import'} else MAX_BODY):
+                if length <= 0 or length > (6*1024*1024 if urlsplit(self.path).path in {'/api/support/test','/api/support/prepare'} else 35*1024*1024 if urlsplit(self.path).path=='/api/dictation' else 45*1024*1024 if urlsplit(self.path).path in {'/api/documents/save','/api/files/import'} else MAX_BODY):
                     # Take the upload first so the page gets this answer, not a dropped connection that reads as
                     # "AURA is not responding".
                     remaining = length if 0 < length <= 256*1024*1024 else 0

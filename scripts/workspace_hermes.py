@@ -6,11 +6,9 @@ import re
 import shlex
 from pathlib import Path
 import subprocess
-from functools import lru_cache
 from contextlib import contextmanager
 
 
-@lru_cache(maxsize=16)
 def gateway_command(command):
     """Recognize installed native runtimes without bypassing custom launchers."""
     if len(command)!=1:return None
@@ -19,9 +17,20 @@ def gateway_command(command):
                 executable.parent.parent.parent/'hermes-agent']
     for root in candidates:
         if not (root/'tui_gateway'/'entry.py').is_file():continue
-        for python in (root/'venv'/'Scripts'/'python.exe',root/'.venv'/'Scripts'/'python.exe',
+        native_python=None
+        if (root/'hermes_cli'/'gateway_client.py').is_file():
+            try:
+                flags={'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}
+                done=subprocess.run([str(executable),'--print-runtime-command'],stdin=subprocess.DEVNULL,capture_output=True,text=True,encoding='utf-8',timeout=10,**flags)
+                launch=json.loads(done.stdout) if done.returncode==0 else None
+                if isinstance(launch,list) and launch and Path(launch[0]).is_file():native_python=Path(launch[0])
+            except (OSError,ValueError,subprocess.SubprocessError):pass
+        for python in (native_python,root/'venv'/'Scripts'/'python.exe',root/'.venv'/'Scripts'/'python.exe',
                        root/'venv'/'bin'/'python',root/'.venv'/'bin'/'python'):
-            if python.is_file():return (str(python),'-P','-m','tui_gateway.entry'),str(root)
+            if python and python.is_file():
+                if (root/'hermes_cli'/'gateway_client.py').is_file():
+                    return (str(python),'-P','-u',str(Path(__file__).with_name('workspace_hermes_bridge.py')),str(root)),str(root)
+                return (str(python),'-P','-m','tui_gateway.entry'),str(root)
     return None
 
 
@@ -184,6 +193,7 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
     if root:env={**env,'PYTHONPATH':os.pathsep.join([root,env.get('PYTHONPATH','')])}
     if execution.permission=='yolo':env={**env,'HERMES_YOLO_MODE':'1'}
     session=execution.native_session;runtime=None;stored=native_id;final='';usage={};goal=execution.native_goal;verdict=None;ended=False;setup=[];aliases=0;goal_prompt=None;children=set();active_children=0
+    canonical=False;generation=0;reply_id=0
     # Native counters cover the whole session, including autonomous goal turns.
     # Unknown resumed counters stay unknown until a baseline is available.
     baseline={} if native_id else {'input_tokens':0,'output_tokens':0};totals=dict(baseline);route={}
@@ -202,15 +212,28 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
             def current():
                 if session and (not session.active or session.active.execution is not owner):raise ValueError('This request has ended. Send a new message instead.')
             def interrupt():
-                current();request('aura-interrupt','session.interrupt',session_id=runtime)
+                current();request('aura-interrupt','session.interrupt',session_id=runtime,**({'execution_generation':generation,'hold_queue':True} if canonical else {}))
             def steer(text,attachments=None):
                 current()
                 if attachments:raise ValueError('Attach images to the next message in this connection.')
-                execution.control(send,{'jsonrpc':'2.0','method':'prompt.submit','params':{'session_id':runtime,'text':text}})
+                result=execution.control(send,{'jsonrpc':'2.0','method':'session.steer','params':{'session_id':runtime,'text':text,**({'execution_generation':generation} if canonical else {})}})
+                if result.get('status')=='rejected' or result.get('voice_stopped'):raise ValueError('Hermes did not confirm delivery to the current turn. Check the native chat.')
+            def follow_up(text,attachments=None,client_id=None):
+                current()
+                if attachments:raise ValueError('Attach images to the next message in this connection.')
+                entry={'id':client_id,'client_id':client_id,'text':text}
+                result=execution.control(send,{'jsonrpc':'2.0','method':'prompt.submit','params':{'session_id':runtime,'text':text,'queued':True,'submission_id':client_id}},queued=entry)
+                return {'queue_id':result.get('admission_id')}
+            def remove(ident):
+                current();result=execution.control(send,{'jsonrpc':'2.0','method':'prompt.cancel','params':{'session_id':runtime,'admission_id':ident}})
+                if result.get('outcome')!='cancelled':raise ValueError('This message already left the native queue. Check the chat.')
+                with execution.lock:execution.queued_inputs[:]=[r for r in execution.queued_inputs if r['id']!=ident]
+                execution.wake()
             def goal_control(action):
                 execution.control(send,{'jsonrpc':'2.0','method':'session.control','params':{'session_id':runtime,'action':'goal.clear' if action in {'clear','complete'} else 'goal.pause'}})
             execution.interrupt=interrupt;execution.steer=steer;execution.goal_control=goal_control
-            update(native_controls={'steer':True,'interrupt':True})
+            execution.follow_up=follow_up if canonical else None;execution.queue_remove=remove if canonical else None
+            update(native_controls={'steer':True,'interrupt':True,'follow_up':canonical})
         def submit():
             nonlocal goal
             goal=execution.native_goal
@@ -223,9 +246,9 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
                 method,params=setup.pop(0);request('aura-setup',method,session_id=runtime,**params)
             else:submit()
         def incoming(event):
-            nonlocal final,usage,verdict,ended,stored,active_children,totals
+            nonlocal final,usage,verdict,ended,stored,active_children,totals,generation,reply_id
             method=event.get('method');params=event.get('params') or {};ident=event.get('id')
-            if execution.resolve_control(ident,(event.get('error') or {}).get('message')):
+            if execution.resolve_control(ident,(event.get('error') or {}).get('message'),event.get('result')):
                 value=(event.get('result') or {}).get('control')
                 if value:observe_control(value)
                 return
@@ -251,9 +274,14 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
             if params.get('session_id') not in {None,runtime}:return
             if getattr(execution,'trace',None):execution.trace.observe('hermes',event,runtime)
             typ=params.get('type');p=params.get('payload') or {}
+            if isinstance(params.get('execution_generation'),int):generation=params['execution_generation']
             if typ.startswith('subagent.'):
                 delegation.observe('hermes',{'type':typ,'payload':p})
-            if typ=='message.start':final='';update(reply='')
+            if typ=='message.start':
+                if ended:
+                    if final:update(native_reply={'id':'hermes-'+str(reply_id),'text':final})
+                execution.consume_queued_input(params.get('admission_id'))
+                reply_id+=1;ended=False;verdict=None;final='';update(reply='',reply_ready=False)
             elif typ=='message.delta':final+=p.get('text','');update(reply=final)
             elif typ=='message.complete':
                 if p.get('status') in {'error','interrupted'}:raise Stopped() if execution.interrupt_requested else ValueError(p.get('error') or 'Hermes could not finish this request.')
@@ -275,6 +303,13 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
             elif typ=='session.control.update':
                 observe_control(p.get('control') or p)
             elif typ=='session.info':
+                if isinstance(p.get('execution_generation'),int):generation=p['execution_generation']
+                if isinstance(p.get('pending'),list):
+                    rows=[{'id':r['admission_id'],'text':r.get('text','')} for r in p['pending'] if r.get('status')=='queued' or r.get('steering')]
+                    update(native_queue={'followUp':rows})
+                    if p.get('running') is False and ended:
+                        pending={r['admission_id'] for r in p['pending']}
+                        with execution.lock:execution.queued_inputs[:]=[r for r in execution.queued_inputs if not r.get('accepted') or r['id'] in pending]
                 if p.get('stored_session_id') and stored and p['stored_session_id']!=stored:raise ValueError('Hermes changed the saved conversation identity. Check its native chat before continuing.')
                 if p.get('title'):update(native_title=p['title'])
                 if isinstance(p.get('usage'),dict) and 'active_subagents' in p['usage']:
@@ -304,10 +339,11 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
         try:
             for event in events:
                 ident=event.get('id');p=event.get('params') or {};result=event.get('result') or {}
-                if execution.resolve_control(ident,(event.get('error') or {}).get('message')):
+                if execution.resolve_control(ident,(event.get('error') or {}).get('message'),result):
                     if result.get('control'):
                         observe_control(result['control'])
                     continue
+                if ident=='aura-interrupt' and event.get('error'):raise ValueError('Hermes did not confirm Stop. Work may still be running; stop it in Hermes before retrying.')
                 if ident in {'aura-models','aura-session','aura-command','aura-prompt','aura-goal-status','aura-bound-goal','aura-setup','aura-initial-goal','aura-client'} and event.get('error'):raise ValueError(event['error'].get('message') or 'Hermes could not complete this operation.')
                 if event.get('method')=='event' and p.get('type')=='gateway.ready':
                     handler=execution.native_handler or {}
@@ -315,11 +351,22 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
                     extra=handler.get('methods',[])
                     if not isinstance(extra,list) or not all(isinstance(v,str) and v for v in extra):raise ValueError('Native provider methods must be a list of names.')
                     request('aura-client','client.capabilities',server_requests=list(dict.fromkeys(['approval','clarify','sudo','secret',*extra])))
+                    request('aura-capabilities','runtime.describe')
                     request('aura-models','model.options',explicit_only=True,**{k:v for k,v in session_options(execution.native_options).items() if k=='profile'})
+                elif ident=='aura-capabilities':canonical='durable-admission-v1' in result.get('capabilities',[])
                 elif ident=='aura-models':
                     route=model_route(result,model)
-                    request('aura-session','session.resume' if native_id else 'session.create',**({'session_id':native_id,'omit_messages':True} if native_id else {'cwd':str(cwd),'cwd_explicit':True,**route}),**session_options(execution.native_options))
+                    launch_options={}
+                    credential=getattr(execution,'connection',{}).get('credential')
+                    if canonical and credential:
+                        from workspace_connections import MODEL_ENV
+                        key=env.get(MODEL_ENV.get(credential,''))
+                        if not key:raise ValueError('The selected API key is unavailable. No message was sent.')
+                        launch_options['api_key']=key
+                    if canonical and not native_id and execution.permission=='yolo':launch_options['yolo']=True
+                    request('aura-session','session.resume' if native_id else 'session.create',**({'session_id':native_id,'omit_messages':True} if native_id else {'cwd':str(cwd),'cwd_explicit':True,**route}),**{**session_options(execution.native_options),**launch_options})
                 elif ident=='aura-session':
+                    generation=result.get('execution_generation',0)
                     runtime=result.get('session_id');stored=result.get('stored_session_id') or result.get('session_key') or (result.get('info') or {}).get('stored_session_id')
                     if not runtime or not stored or native_id and stored!=native_id:raise ValueError('Hermes did not confirm the requested saved conversation. No message was sent.')
                     if native_id:
@@ -336,6 +383,7 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
                     if native_id and model and (not same_model or getattr(execution,'native_model_changed',False)):
                         setup.append(('config.set',{'key':'model','value':shlex.join([route['model'],'--provider',route['provider']]),'scope':'session','confirm_expensive_model':True}))
                     if effort:setup.append(('config.set',{'key':'reasoning','value':effort,'scope':'session'}))
+                    if canonical and native_id and execution.permission=='yolo':setup.append(('config.set',{'key':'yolo','value':'on','scope':'session'}))
                     setup.extend(('image.attach_bytes',{'data':img['data']}) for img in execution.attachments)
                     request('aura-commands','commands.catalog',session_id=runtime)
                     request('aura-initial-goal','session.control.read',session_id=runtime)
@@ -374,7 +422,7 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
                     observe_control(result.get('control') or {},bound=True)
                     request('aura-prompt','prompt.submit',session_id=runtime,text=prompt+'\n\n'+goal_prompt)
                 else:incoming(event)
-                if ended and verdict and verdict['status']!='active' and not children and not active_children and not execution.helpers and not any(r['status']=='pending' for r in execution.requests.snapshot()):
+                if ended and verdict and verdict['status']!='active' and not any(not r[0].is_set() for r in execution.controls.values()) and not execution.queued_inputs and not children and not active_children and not execution.helpers and not any(r['status']=='pending' for r in execution.requests.snapshot()):
                     output={'reply':final or 'Native request completed.','native_id':stored,'usage':usage}
                     if not session:return output
                     call=session.next(output,events,incoming)
@@ -384,6 +432,6 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
                     execution.protocol_ready=True;update(native_id=stored);controls();prepare()
             raise ValueError(errors.message('The Hermes connection ended. Your request was not resent.'))
         finally:
-            execution.interrupt=None;execution.steer=None;execution.goal_control=None;execution.close_controls();execution.requests.close();close();errors.close_input(process)
+            execution.interrupt=None;execution.steer=None;execution.follow_up=None;execution.queue_remove=None;execution.goal_control=None;execution.close_controls();execution.requests.close();close();errors.close_input(process)
             try:process.wait(timeout=3)
             except subprocess.TimeoutExpired:execution._force_stop();process.wait(timeout=5)
