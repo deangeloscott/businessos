@@ -620,12 +620,25 @@ goal-control protocol or replace a harness's own goals.
 
 ## Dictation and account usage
 
-The microphone uses an already available on-device browser speech service or a
-ready native transcription service. Stop fills the draft; Send finalizes the
-recording and submits once; Cancel discards the recording and keeps typed text.
-A transcript that finishes after navigation is offered for copying into the
-intended chat. Browser recording uses that browser's microphone, including when
-Aura runs on another computer.
+The microphone first uses the browser's normal speech-recognition service,
+including browsers that expose only `webkitSpeechRecognition`. Recognition may
+run on-device or online; Aura explains that audio may be processed online when
+dictation starts. A local speech model, language pack, native AI app or speech
+API key is not required for this browser path. Aura never requests a language
+pack or model installation. Browser support, permissions and service/network
+availability still apply.
+
+When browser recognition is absent or its service cannot start, Aura tries the
+existing native transcription service. Denying microphone permission stops the
+attempt; Aura does not switch to another microphone to bypass that decision.
+An error after recording starts does not automatically begin a second recording.
+Words already recognized stay in the draft if recognition subsequently fails.
+
+Stop fills the draft; Send finalizes the recording and submits once; Cancel
+discards the recording and keeps typed text. Cancel also works while the browser
+is waiting for microphone permission. A transcript that finishes after navigation
+is offered for copying into the intended chat. Browser recording uses that
+browser's microphone, including when Aura runs on another computer.
 
 Hermes uses its configured speech provider and native transcription function.
 Its own dependency bootstrap selects its installed runtime. Aura disables lazy

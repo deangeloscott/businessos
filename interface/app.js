@@ -1246,7 +1246,7 @@ function dictationControls(recording=false,finishing=false){
 const microphoneIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg>';
 async function finishDictation(mode='stop'){
   const owner=dictation;if(!owner)return;
-  if(mode==='cancel')owner.cancelled=true;
+  if(mode==='cancel'){owner.cancelled=true;owner.cancelStart?.();}
   if(owner.finishing)return owner.finishing;
   owner.finishing=(async()=>{
     dictationControls(true,true);
@@ -1267,7 +1267,7 @@ async function finishDictation(mode='stop'){
           const r=await api('/api/dictation',{action:'transcribe',audio,mime:blob.type,provider:owner.service.provider,model:owner.service.model,profile:owner.service.profile});text=r.text||'';
         }
       }
-      if(owner.error&&!owner.cancelled)throw owner.error;
+      if(owner.error&&!owner.cancelled){if(text)dictatedText(text,owner);throw owner.error;}
       if(!owner.cancelled)dictatedText(text,owner);
       else notice(owner.error?.message||'Recording cancelled. Your draft is kept.');
       return {cancelled:!!owner.cancelled};
@@ -1278,6 +1278,53 @@ async function finishDictation(mode='stop'){
   })();
   return owner.finishing;
 }
+function browserDictation(owner,Speech){
+  if(typeof Speech!=='function')return Promise.resolve(false);
+  return new Promise((resolve,reject)=>{
+    let rec,settled=false;
+    const failure=code=>Error(({
+      'not-allowed':'Microphone access was denied. Allow it in this browser to dictate.',
+      'audio-capture':'The browser could not access a microphone. Check your microphone and try again.',
+      'network':'The browser’s speech service could not connect. Check your connection and try again.',
+      'service-not-allowed':'The browser’s speech service is unavailable.',
+      'language-not-supported':'The browser’s speech service does not support this language.'
+    }[code]||'Browser dictation could not finish.')+' Your typed draft is kept.');
+    const settle=(ok,error)=>{
+      if(settled)return;
+      settled=true;owner.cancelStart=null;
+      if(!ok){
+        if(rec){rec.onstart=rec.onend=rec.onerror=rec.onresult=null;try{rec.abort();}catch{}}
+        owner.recognition=null;owner.resolve();
+      }
+      if(error)reject(error);else resolve(ok);
+    };
+    try{
+      rec=owner.recognition=new Speech();rec.lang=navigator.language||'en-US';rec.continuous=true;rec.interimResults=false;
+      // Let the browser choose its native service, including online recognition.
+      // Never require/install an on-device model or language pack.
+      if('processLocally' in rec)rec.processLocally=false;
+      const segments=new Map();
+      rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)segments.set(i,e.results[i][0].transcript);owner.text=[...segments].sort((a,b)=>a[0]-b[0]).map(r=>r[1]).join(' ');};
+      rec.onstart=()=>{settle(true);notice('Listening through your browser · audio may be processed online. Stop to keep a draft, Send to submit, or cancel.');};
+      rec.onerror=e=>{
+        if(e.error==='no-speech'||e.error==='aborted'&&owner.cancelled)return;
+        if(!settled){
+          // A missing service may fall back before recording starts. Denying
+          // microphone access never switches to a different microphone.
+          if(['network','service-not-allowed','language-not-supported'].includes(e.error)){owner.browserIssue=true;settle(false);}
+          else settle(false,failure(e.error));
+        }else owner.error=failure(e.error);
+      };
+      rec.onend=()=>{owner.ended=true;owner.resolve();if(!settled){settle(false);return;}if(!owner.finishing)attempt(()=>finishDictation());};
+      owner.cancelStart=()=>settle(false);
+      notice('Starting browser dictation · your browser may process audio online.');
+      rec.start();
+    }catch(error){
+      if(error.name==='NotSupportedError'){owner.browserIssue=true;settle(false);}
+      else settle(false,failure(error.name==='NotAllowedError'?'not-allowed':''));
+    }
+  });
+}
 async function dictate(){
   if(dictation)return finishDictation();
   const field=$('#request');if(field.disabled)return;
@@ -1285,18 +1332,13 @@ async function dictate(){
   owner.done=new Promise(resolve=>owner.resolve=resolve);dictation=owner;dictationControls(true,true);
   owner.started=(async()=>{
     const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
-    const local=Speech&&'processLocally' in Speech.prototype&&typeof Speech.available==='function'&&await Speech.available({langs:[navigator.language||'en-US'],processLocally:true}).catch(()=>'unavailable')==='available';
+    const browser=await browserDictation(owner,Speech);
     if(owner.cancelled)return;
-    if(local){
-      const rec=owner.recognition=new Speech();rec.lang=navigator.language||'en-US';rec.processLocally=true;rec.continuous=true;rec.interimResults=false;
-      rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)owner.text+=(owner.text?' ':'')+e.results[i][0].transcript;};
-      rec.onerror=e=>{if(e.error!=='aborted')owner.error=Error('Dictation: '+e.error+'. Your typed draft is kept.');};
-      rec.onend=()=>{owner.ended=true;owner.resolve();if(!owner.finishing)attempt(()=>finishDictation());};rec.start();
-      notice('Listening on this device. Stop to keep a draft, Send to submit, or cancel.');
-    }else{
+    if(!browser){
+      owner.ended=false;owner.done=new Promise(resolve=>owner.resolve=resolve);
       const service=owner.service=await api('/api/dictation',{action:'status'});
       if(owner.cancelled)return;
-      if(!service.ready)throw Error(service.note||'Use your system’s dictation shortcut in the message box.');
+      if(!service.ready)throw Error((owner.browserIssue?'Your browser’s speech service is unavailable. ':'')+(service.note||'Use your system’s dictation shortcut in the message box.'));
       if(service.capture==='browser'){
         if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error('This browser cannot record here. Use your system’s dictation shortcut in the message box.');
         owner.stream=await navigator.mediaDevices.getUserMedia({audio:true});
@@ -1312,7 +1354,7 @@ async function dictate(){
       }
       notice('Listening · '+service.label+'. '+service.cost_note);
     }
-    owner.limit=setTimeout(()=>attempt(()=>finishDictation()),5*60*1000);dictationControls(true);
+    if(!owner.ended){owner.limit=setTimeout(()=>attempt(()=>finishDictation()),5*60*1000);dictationControls(true);}
   })();
   try{await owner.started;}
   catch(error){owner.stream?.getTracks().forEach(t=>t.stop());if(dictation===owner)dictation=null;dictationControls();throw error;}
