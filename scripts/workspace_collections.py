@@ -139,7 +139,7 @@ def findings(bid,ident,limit=30,at=None):
         try:due=bool(review) and timestamp(review)<=at
         except ValueError:due=False
         rows.append({'id':obj['id'],'title':headline(obj),'statement':str(obj.get('statement',''))[:800],'record':storage_ref(where),'status':obj.get('status'),'reviewed_at':obj.get('reviewed_at'),
-                     'review_after':review,'needs_review':due,'updated_at':obj.get('updated_at'),'supersedes':bos.get('supersedes'),
+                     'review_after':review,'needs_review':due,'updated_at':obj.get('updated_at'),'supersedes':bos.get('supersedes'),**({'kind':bos['kind']} if bos.get('kind') else {}),
                      'evidence':{'supports':count('supports')+count('derived_from'),'extends':count('extends'),'contradicts':count('contradicts')},
                      'sources':len(origins(obj,index)),
                      # Researched for this collection, or linked in from another field it was researched for.
@@ -178,6 +178,37 @@ def _known_refs(bid,d):
     return {i['id'] for i in d['items']}|{o['id'] for o,_ in object_index(bid).values() if o.get('object_type')=='Insight'}
 
 
+def outside_row(bid,ref,cache=None):
+    """A result kept in another collection, written "<collection id>/<result id>": a thing keeps one home, and other
+    collections show it from their outlines and findings point at it, without copies that drift apart."""
+    if not isinstance(ref,str) or not ref.startswith('col_') or '/' not in ref:return None,None
+    ident,item=ref.split('/',1);cache=cache if cache is not None else {}
+    if ident not in cache:
+        try:cache[ident]=read(bid,ident)
+        except (OSError,ValueError):cache[ident]=None
+    d=cache[ident];row=next((i for i in d['items'] if i['id']==item),None) if d else None
+    return (d,row) if row else (None,None)
+
+
+CADENCES=('day','week','month','quarter','year')
+
+
+def set_cadence(d,value):
+    """How often the collection should be checked and why. Earlier advice stays with its dates, so a change of pace
+    (a burst of new work, a quiet field) shows when and why it happened."""
+    old=d.get('cadence')
+    if value in (None,{}):
+        if old:d['cadence_history']=(d.get('cadence_history',[])+[{**d.pop('cadence'),'until':now()}])[-10:]
+        return
+    if not isinstance(value,dict) or value.get('every') not in CADENCES:raise ValueError('Say how often to check it as {"every": "day", "week", "month", "quarter" or "year", "reason": "why"}. Nothing has been saved.')
+    reason=string(value.get('reason',''),'reason for how often to check it',500).strip()
+    if old and old['every']==value['every']:
+        if old.get('reason')!=reason:d['cadence']={**old,'reason':reason}
+        return
+    if old:d['cadence_history']=(d.get('cadence_history',[])+[{**old,'until':now()}])[-10:]
+    d['cadence']={'every':value['every'],'reason':reason,'since':now()}
+
+
 def outline_value(bid,d,value):
     """A collection's own map: a short overview and a few sections in reading order, each with a short introduction and
     the findings and results it holds. Optional; a small collection needs none. Placement lives here, so a finding linked
@@ -186,20 +217,31 @@ def outline_value(bid,d,value):
     if not isinstance(value,dict):raise ValueError('Give the outline as an overview and a list of sections.')
     sections=value.get('sections',[])
     if not isinstance(sections,list) or len(sections)>OUTLINE_SECTIONS:raise ValueError(f'Keep the outline to {OUTLINE_SECTIONS} sections or fewer.')
-    known=_known_refs(bid,d);out=[];ids=set();unknown=[]
+    known=_known_refs(bid,d);out=[];ids=set();unknown=[];cache={}
+    exists=lambda r:r in known or outside_row(bid,r,cache)[1] is not None
+    before=d.get('outline') or {};prior=before.get('sections') or []
     # Entries already in the outline that have since gone (archived, forgotten) drop out quietly; new ones must exist.
-    earlier={r for x in (d.get('outline') or {}).get('sections') or [] for r in x['refs']}
+    earlier={r for x in prior for r in x['refs']}
     for section in sections:
         if not isinstance(section,dict):raise ValueError('Each section needs a name.')
         name=string(section.get('name'),'section name',120).strip()
-        sid=string(section.get('id') or 'sec_'+projects.digest([name.casefold()])[:10],'section identity',60).strip()
+        # A section sent without its refs keeps what it holds, so rewriting an introduction never empties a section.
+        old=next((x for x in prior if x['id']==section.get('id')),None) or next((x for x in prior if x['name'].casefold()==name.casefold()),None)
+        sid=string(section.get('id') or (old or {}).get('id') or 'sec_'+projects.digest([name.casefold()])[:10],'section identity',60).strip()
         if sid in ids:raise ValueError('Give each section its own name.')
-        ids.add(sid);refs=section.get('refs',[])
+        ids.add(sid);refs=section['refs'] if 'refs' in section else list((old or {}).get('refs') or [])
         if not isinstance(refs,list) or len(refs)>500 or any(not isinstance(r,str) for r in refs):raise ValueError("List each section's findings and results by their identities.")
-        unknown+=[r for r in refs if r not in known and r not in earlier]
-        out.append({'id':sid,'name':name,'intro':string(section.get('intro',''),'section introduction',2000,True).strip(),'refs':[r for r in dict.fromkeys(refs) if r in known]})
-    if unknown:raise ValueError('These are not saved findings or results of this collection: '+', '.join(unknown[:5])+('…' if len(unknown)>5 else '')+'. Nothing has been saved.')
-    return {'overview':string(value.get('overview',''),'overview',2000,True).strip(),'sections':out}
+        unknown+=[r for r in refs if r not in earlier and not exists(r)]
+        out.append({'id':sid,'name':name,'intro':string(section.get('intro',''),'section introduction',2000,True).strip(),'refs':[r for r in dict.fromkeys(refs) if exists(r)]})
+    if unknown:raise ValueError('These are not saved findings or results of this collection (a result kept in another collection is written "<collection id>/<result id>"): '+', '.join(unknown[:5])+('…' if len(unknown)>5 else '')+'. Nothing has been saved.')
+    value_out={'overview':string(value.get('overview',''),'overview',2000,True).strip(),'sections':out}
+    # The outline is the collection's readable page: when its words change, it says when and, if given, why.
+    words=lambda o:[o.get('overview',''),[(x['name'],x.get('intro','')) for x in o.get('sections') or []]]
+    changed=words(before)!=words(value_out);note=string(value.get('note',''),'note on what changed',300,True).strip()
+    value_out['updated_at']=now() if changed or not before.get('updated_at') else before['updated_at']
+    if changed and note:value_out['note']=note
+    elif not changed and before.get('note'):value_out['note']=before['note']
+    return value_out
 
 
 def place(bid,d,moves):
@@ -207,10 +249,10 @@ def place(bid,d,moves):
     if not isinstance(moves,list) or len(moves)>500:raise ValueError('Place findings and results as a list of {"ref", "section"}.')
     sections=(d.get('outline') or {}).get('sections') or []
     if moves and not sections:raise ValueError('This collection has no outline yet. Suggest one to the person, then save it with configure. Nothing has been saved.')
-    known=_known_refs(bid,d) if moves else set()
+    known=_known_refs(bid,d) if moves else set();cache={}
     for move in moves:
         if not isinstance(move,dict) or not isinstance(move.get('ref'),str):raise ValueError('Place each finding or result as {"ref", "section"}.')
-        if move['ref'] not in known:raise ValueError(f"{move['ref']} is not a saved finding or result of this collection. Nothing has been saved.")
+        if move['ref'] not in known and outside_row(bid,move['ref'],cache)[1] is None:raise ValueError(f"{move['ref']} is not a saved finding or result of this collection. Nothing has been saved.")
         target=str(move.get('section') or '').strip()
         chosen=next((x for x in sections if target and target in {x['id'],x['name']}),None)
         if target and not chosen:raise ValueError(f'Choose one of these sections for {move["ref"]}: '+', '.join(x['name'] for x in sections)+'. Nothing has been saved.')
@@ -271,10 +313,11 @@ def finding_context(bid,ref):
     index=object_index(bid);objects={o['id']:o for o,_ in index.values()};documents=_documents(bid,index);cited=cited_sources(bid,index)
     mine=set(cited.get(ref,set()));places=[];neighbours=[];shared=[];seen=set()
     target=objects.get(ref);refs=set(((target or {}).get('extensions') or {}).get('businessos',{}).get('collection_refs') or []) if target else set()
+    homes={d['id']+'/'+ref for d in documents.values() if any(i['id']==ref for i in d['items'])}
     for d in documents.values():
         item=next((i for i in d['items'] if i['id']==ref),None)
         if item:mine|={_url(s.get('reference')) for s in item.get('source_refs') or []}
-        sections=[x for x in (d.get('outline') or {}).get('sections') or [] if ref in x['refs']]
+        sections=[x for x in (d.get('outline') or {}).get('sections') or [] if ref in x['refs'] or homes&set(x['refs'])]
         if not (item or d['id'] in refs or sections):continue
         places.append({'collection_id':d['id'],'collection':d['name'],'revision':revision(d),'sections':[x['name'] for x in sections],
                        'outline':[{'id':x['id'],'name':x['name']} for x in (d.get('outline') or {}).get('sections') or []]})
@@ -382,6 +425,7 @@ def configure(bid,ident,data):
         if value:d['outline']=value
         else:d.pop('outline',None)
     if 'place' in data:place(bid,d,data['place'])
+    if 'cadence' in data:set_cadence(d,data['cadence'])
     if 'units' in data:d['units']=units(data['units'] or {})
     if 'project_refs' in data:
         values=data['project_refs']
@@ -490,7 +534,13 @@ def apply(bid,ident,data):
             if cursor['id'] in seen_chain:raise ValueError('Replacement links cannot form a cycle.')
             seen_chain.add(cursor['id']);cursor=index[cursor['supersedes']]
     cov=coverage(data,d);d['items']=[index[i] for i in order]+[v for k,v in index.items() if k not in set(order)];d['version']+=1;d['updated_at']=now()
+    # A run keeps the collection's readable page and its pace current in the same update as its results.
+    if 'outline' in data:
+        value=outline_value(bid,d,data['outline'])
+        if value:d['outline']=value
+        else:d.pop('outline',None)
     if 'place' in data:place(bid,d,data['place'])
+    if 'cadence' in data:set_cadence(d,data['cadence'])
     if 'upkeep' in data and not isinstance(data['upkeep'],bool):raise ValueError('Upkeep must be true or false.')
     # Findings this collection holds that were added or changed since its last check count as this run's changes too,
     # so a week that moved what is known never looks like a quiet one. Nothing is asked of the AI for this.
@@ -637,7 +687,7 @@ def show(bid,ident,q='',view='current',offset=0,limit=50,at=None,item_id='',hist
     if item_id:
         selected=next((effective(i,d['feedback'],at) for i in d['items'] if i['id']==item_id),None)
         if not selected:raise ValueError('This result is unavailable. Refresh the collection.')
-        return {'item':selected,'revision':revision(d),'collection_id':d['id'],'units':d.get('units',{})}
+        return {'item':selected,'revision':revision(d),'collection_id':d['id'],'units':d.get('units',{}),**about(bid,d,item_id)}
     from workspace_views import shapes
     rows=select(d,view,q,at)
     offset=max(0,int(offset));limit=max(1,min(100,int(limit)))
@@ -649,7 +699,8 @@ def show(bid,ident,q='',view='current',offset=0,limit=50,at=None,item_id='',hist
     where=placements(d);known=findings(bid,ident,limit=200,at=at)
     for row in known['findings']+known['replaced']:
         if row['id'] in where:row['sections']=where[row['id']]
-    return {**{k:d[k] for k in ('id','name','mode','purpose','project_refs','version','producer','last_upkeep_at','units','outline') if k in d},'source_copies':d.get('source_copies','quotes'),'revision':revision(d),
+    return {**{k:d[k] for k in ('id','name','mode','purpose','project_refs','version','producer','last_upkeep_at','units','outline','cadence','cadence_history') if k in d},
+            **({'outline_results':outline_results(bid,d)} if d.get('outline') else {}),'source_copies':d.get('source_copies','quotes'),'revision':revision(d),
             **known,'sources':source_dates(d),**({'related_findings':related_findings(bid,d)} if related else {}),
             'items':[compact(r) for r in rows[offset:offset+limit]],'total':len(rows),'offset':offset,'limit':limit,'latest_check':check_summary(latest(d['checks'])) if d['checks'] else None,
             'history':[check_summary(c) for c in reversed(d['checks'])] if history else [],'history_count':len(d['checks']),
@@ -657,29 +708,56 @@ def show(bid,ident,q='',view='current',offset=0,limit=50,at=None,item_id='',hist
             'asset_id':(asset(bid,ident) or {}).get('id'),'location':str(path(bid,ident)),'search_scope':'Saved collection text and fields; linked file bodies and native-only data are not searched.'}
 
 
+def outline_results(bid,d):
+    """The results an outline names, including those kept in other collections, so every section reads whole on any page."""
+    own={i['id']:i for i in d['items']};cache={d['id']:d};out={}
+    for ref in {r for x in d['outline']['sections'] for r in x['refs']}:
+        home,row=(d,own[ref]) if ref in own else outside_row(bid,ref,cache)
+        if row and row.get('state')!='superseded':out[ref]={'title':row['title'],'collection_id':home['id'],'item':row['id'],**({'collection':home['name']} if home is not d else {})}
+    return out
+
+
+def about(bid,d,item_id):
+    """What is known about one result and where else it appears: findings that name it in subject_refs, and other
+    collections that show it in their outlines."""
+    from workspace_lifecycle import archived
+    ref=d['id']+'/'+item_id;index=object_index(bid);findings_about=[];appears=[]
+    for obj,_ in index.values():
+        if obj.get('object_type')=='Insight' and not archived(obj) and obj.get('status') not in {'superseded','archived'} and ref in (obj.get('subject_refs') or []):
+            findings_about.append({'id':obj['id'],'title':headline(obj),'status':obj.get('status')})
+    for other in _documents(bid,index).values():
+        sections=[x['name'] for x in (other.get('outline') or {}).get('sections') or [] if ref in x['refs']]
+        if other['id']!=d['id'] and sections:appears.append({'collection_id':other['id'],'collection':other['name'],'sections':sections})
+    return {'ref':ref,'known_about':findings_about[:30],'appears_in':appears}
+
+
 def brief(result,chars=280):
     """What a scheduled run needs from its collection, in fewer tokens: every current finding (shortened, with the
     path to its full record), counts instead of replaced findings, and no interface-only details."""
     cut=lambda text:text if len(text)<=chars else text[:chars].rstrip()+'…'
-    out={k:v for k,v in result.items() if k not in {'views','location','search_scope','history','replaced','asset_id'}}
+    out={k:v for k,v in result.items() if k not in {'views','location','search_scope','history','replaced','asset_id','outline_results','cadence_history'}}
     out['items']=[{**{k:item[k] for k in ('id','title','fields','display_state','disposition','source_count','checked_at','updated_at','change_reason') if item.get(k) not in (None,'',{},False)},
                    'summary':cut(item.get('summary',''))} for item in result.get('items',[])]
     out['findings']=[{**{k:v for k,v in f.items() if v not in (None,'',False)},'statement':cut(f['statement'])} for f in result.get('findings',[])]
     if result.get('outline'):
-        out['outline']={'overview':cut(result['outline'].get('overview','')),'sections':[{'id':x['id'],'name':x['name'],'intro':cut(x.get('intro','')),'holds':len(x['refs'])} for x in result['outline']['sections']]}
+        out['outline']={'overview':cut(result['outline'].get('overview','')),'updated_at':result['outline'].get('updated_at'),'sections':[{'id':x['id'],'name':x['name'],'intro':cut(x.get('intro','')),'holds':len(x['refs'])} for x in result['outline']['sections']]}
+    new=not result.get('total') and not any(not f.get('linked_from') for f in result.get('findings') or [])  # nothing researched here yet
     out['findings_note']='Statements are shortened; read a finding\'s record file when its full text matters.'
     out['notes']=[
         'Saved knowledge is the starting point, not the limit: look wider whenever the purpose needs it.',
         'Before adding a finding, check the findings above and related_findings. When one already says it, add your evidence to it (and add this collection to its collection_refs) instead of writing a near-copy.',
-        'Give each new finding a one-line title as well as its statement.',
+        *(['This collection is new: start with a foundation pass that someone could learn the topic from: the works worth reading (landmark papers, books, courses) as results with a why_read field, the basics, the current state with evidence, the open questions and what is expected next, an outline, and how often to check it. Then say honestly what is covered well, thinly, or not yet.'] if new else []),
+        'Give each new finding a one-line title as well as its statement, and a kind unless it describes the current state: "basics" for settled concepts and methods, "open_question" for unresolved questions, bets and forecasts (with review_after for when to look again).',
+        'A thing that already has a result in another collection (search first) keeps that one home: show it here with "<collection id>/<result id>" in the outline, and name it in a finding\'s subject_refs when the finding is mainly about it.',
+        ('How often to check it: '+result['cadence']['every']+'ly ('+result['cadence']['reason'].rstrip('.')+'). When the pace of change in this topic shifts, send a new "cadence" with the reason.' if result.get('cadence') else 'Say how often this should be checked and why: "cadence": {"every": "week", "reason": "..."} (day, week, month, quarter or year).').replace('dayly','daily'),
         *(['Findings with "sources": 1 rest on a single saved source: find an independent second source, or keep them at status candidate.'] if any(f.get('sources')==1 and f.get('status')=='supported' for f in result.get('findings',[])) else []),
         'Link a finding to another collection only when it is mainly about that collection\'s topic, so a field\'s count shows what was researched there.',
         'Record how deeply each source was read in its result\'s read_depth field (full text, partial, or abstract only). At the end of a foundation or broad run, say honestly what is covered well, thinly, or not yet.',
         'A result update keeps every field you leave out, including its source_refs; send only what changed.',
         'When a correction changes a fact, update every finding and result that states it, with the evidence for the correction.',
         'A fact that depends on a future date (a deadline, an expected closing) gets that date as its review_after.',
-        *(['Place new findings and results in the outline with "place": [{"ref": "<id>", "section": "<section id or name>"}] in the same apply. Suggest outline changes to the person rather than making them.'] if result.get('outline') else
-          ["No outline yet. Once there are more than a handful of findings, an outline (a short overview and a few sections in reading order, each with a short introduction) makes the collection easier to learn from: suggest one to the person, and once they agree save it with configure and an input like {\"revision\": \"<current revision>\", \"outline\": {\"overview\": \"...\", \"sections\": [{\"name\": \"...\", \"intro\": \"...\", \"refs\": [\"<finding or result id>\"]}]}}."] if result.get('findings_total',0)>8 else []),
+        *(['The outline is this collection\'s readable page. Place new findings and results with "place": [{"ref": "<id>", "section": "<section id or name>"}] in the same apply. When what you found changes what a section teaches, rewrite its intro (or the overview) in the same apply with "outline" and a short "note" saying why; a section sent without "refs" keeps what it holds. Suggest adding, removing or renaming sections in your report.'] if result.get('outline') else
+          ["No outline yet. Once there are more than a handful of findings, write one in the apply: \"outline\": {\"overview\": \"...\", \"sections\": [{\"name\": \"...\", \"intro\": \"...\", \"refs\": [\"<finding or result id>\"]}]}: a short overview and a few sections in reading order, each with a short introduction that teaches the basics of what it holds."] if result.get('findings_total',0)>8 or new else []),
     ]
     return out
 
@@ -688,7 +766,12 @@ def inventory(bid,project='', *, documents=None, index=None):
     from workspace_lifecycle import archived
     out=[]
     p=projects.find(bid,project) if project else {};linked={r['id'] for r in p.get('members',[])};excluded={r['id'] for r in p.get('excluded_members',[])}
-    for obj,p in (index if index is not None else object_index(bid)).values():
+    index=index if index is not None else object_index(bid);researched={}
+    from workspace_lifecycle import archived as gone
+    for obj,_ in index.values():  # findings counted where they were researched (their first collection)
+        refs=((obj.get('extensions') or {}).get('businessos') or {}).get('collection_refs') or []
+        if obj.get('object_type')=='Insight' and refs and obj.get('status') not in {'superseded','archived'} and not gone(obj):researched[refs[0]]=researched.get(refs[0],0)+1
+    for obj,p in index.values():
         info=((obj.get('extensions') or {}).get('businessos',{}).get('collection') or {})
         if obj['object_type']!='Asset' or not info.get('id') or archived(obj):continue
         if project and (obj['id'] in excluded or info['id'] in excluded or project not in ((obj.get('extensions') or {}).get('businessos',{}).get('work') or {}).get('project_refs',[]) and not linked.intersection({obj['id'],info['id']})):continue
@@ -696,7 +779,8 @@ def inventory(bid,project='', *, documents=None, index=None):
             d=read(bid,info['id']);rows=[effective(i,d['feedback']) for i in d['items']]
             if documents is not None:documents[d['id']] = d
             out.append({'id':d['id'],'name':d['name'],'mode':d['mode'],'asset_id':obj['id'],'project_refs':d.get('project_refs',[]),'source_copies':d.get('source_copies','quotes'),
-                        'current_count':sum(r['display_state']=='active' and not r['hidden'] for r in rows),'latest_check':check_summary(latest(d['checks'])) if d['checks'] else None})
+                        'current_count':sum(r['display_state']=='active' and not r['hidden'] for r in rows),'latest_check':check_summary(latest(d['checks'])) if d['checks'] else None,
+                        'findings':researched.get(d['id'],0),**({'cadence':d['cadence']} if d.get('cadence') else {})})
         except (OSError,ValueError):out.append({'id':info['id'],'name':obj.get('business_role','Saved collection'),'unavailable':True})
     return {'items':out}
 
@@ -714,7 +798,7 @@ def instructions(bid,ident):
             copies_note+'When upkeep is due (about monthly), recheck findings past their review date and mark that run with "upkeep": true. '+
             'Apply JSON on stdin (--input -) with the current revision, stable item IDs and the same native run ID on retries. Record actual source coverage; a failed or missing source does not establish disappearance. '+
             ('Keep dated reports separate; amend only with a reason. ' if d['mode']=='series' else 'Update current entries, preserving feedback and distinct source dates. ')+
-            'Explain and surface only material changes; a report may also suggest a related area worth following (a new watch or next thing to learn), never starting one itself. '+
+            'Keep the collection\'s outline (its readable page) and how often to check it current, as the notes in show say. Explain and surface only material changes; a report may also suggest a related area worth following (a new watch or next thing to learn), never starting one itself. '+
             'When results are places, include an address field and, when known, numeric latitude and longitude fields (plus rank when the order matters, yours: true for the business itself, an area GeoJSON polygon for a territory, or radius_km for a service area) so they can be shown on a map. '+
             'Use native scheduling and tools normally. References when needed: '+str(PRODUCT_ROOT/'core/policies/keeping-knowledge-current.md')+'; '+str(PRODUCT_ROOT/'docs/projects-and-results.md')+'.\n[/Aura results]')
 

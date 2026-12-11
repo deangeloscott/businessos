@@ -178,6 +178,9 @@ def remember(business_id,payload):
             if headline is not None:
                 if not isinstance(headline,str) or not headline.strip() or len(headline)>160:raise ValueError(f'{row["key"]} title must be one line of up to 160 characters.')
                 supplied_extensions=_merge_extensions(supplied_extensions,{'businessos':{'title':' '.join(headline.split())}})
+            if 'kind' in content:  # basics, current or open question; kept beside the headline for the same reason
+                kind=finding_kind(content.pop('kind'),f'{row["key"]} kind')
+                supplied_extensions=_merge_extensions(supplied_extensions,{'businessos':{'kind':kind}})
         obj.update(content)
         if typ=='Asset' and 'location_reference' in content:
             obj['location_reference']=workspace_relative(obj['location_reference'])

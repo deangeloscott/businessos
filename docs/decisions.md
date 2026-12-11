@@ -2,6 +2,9 @@
 
 Choices that shape AURA, newest first, each with why. They were good calls when made and stay open to a better option; when the code and this list disagree, the code shows what is true today. Add a line when a choice would otherwise be re-argued or reversed by accident. See [how AURA is built](principles.md).
 
+- **2026-12-11 · A collection's outline is a living page that runs keep current; structural changes stay suggestions.** Briefings went stale the day after they were written. Rewriting introductions keeps placements (a section sent without refs keeps them) and records when and why.
+- **2026-12-11 · A thing has one home; other collections and findings point at it as `<collection id>/<result id>`.** No new record type: results already are things, and copies across fields drifted apart.
+- **2026-12-11 · Finding kinds (`basics`, `open_question`) and cadence live in extensions and collection files,** for the same rollback reason as headlines.
 - **2026-12-10 · Development memory lives in these docs.** Not in a separate workspace, so each fact has one home that every app and model reads.
 - **2026-12-10 · Sources record what they repeat and how deeply they were read** (`original_reference`, `read_depth`). Copies of one press release or paper count as one source, and a field shows how much was read in depth. Counting saved links alone overstated how well supported findings were.
 - **2026-12-10 · Fields count what was researched there apart from what was linked in.** A finding's first collection is the one it was researched for. Linked findings made unresearched fields look covered.

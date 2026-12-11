@@ -1,6 +1,6 @@
 # Focus and focus areas
 
-An organization's **focus** is its own description ("What does your business do?") plus the **focus areas** it chose, such as Local business, Nonprofit, Grants or Research. Areas combine freely: a food bank might choose Nonprofit + Grants + Local business, and a researcher who applies for grants might choose Research + Grants.
+An organization's **focus** is its own description ("What is this workspace for?") plus the **focus areas** it chose, such as Local business, Nonprofit, Grants or Research. Areas combine freely: a food bank might choose Nonprofit + Grants + Local business, and a researcher who applies for grants might choose Research + Grants.
 
 Focus changes emphasis, never capability. Nothing is hidden or locked, and the active model still decides what applies.
 

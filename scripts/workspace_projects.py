@@ -7,7 +7,7 @@ import re
 import secrets
 import time
 from pathlib import Path
-from _common import workspace_root,workspace_scope,resolve_business,write_json_atomic,object_index
+from _common import workspace_root,workspace_scope,resolve_business,write_json_atomic,object_index,now
 from workspace_sharing import destination_lock
 
 FILE='.businessos/projects.json'
@@ -97,6 +97,28 @@ def reference(bid,value,verify=True):
     return out
 
 
+def outline(bid,value,before=None):
+    """A project's own map, like a collection's: a short overview and sections in reading order, each listing the
+    project's collections (its fields), so groups and a path through them live in one place."""
+    import workspace_collections as collections
+    if value in (None,{}):return None
+    if not isinstance(value,dict) or not isinstance(value.get('sections',[]),list) or len(value.get('sections',[]))>15:raise ValueError('Give the outline as an overview and up to 15 sections.')
+    text=lambda v,label,limit:collections.string(v if v is not None else '',label,limit,True)
+    sections=[];seen=set()
+    for section in value.get('sections',[]):
+        if not isinstance(section,dict):raise ValueError('Each section needs a name.')
+        name=collections.string(section.get('name'),'section name',120)
+        if name.casefold() in seen:raise ValueError('Give each section its own name.')
+        seen.add(name.casefold());refs=section.get('refs',[])
+        if not isinstance(refs,list) or len(refs)>100:raise ValueError("List each section's collections by their IDs.")
+        for ref in refs:collections.read(bid,ref)
+        sections.append({'name':name,'intro':text(section.get('intro'),'section introduction',2000),'refs':list(dict.fromkeys(refs))})
+    out={'overview':text(value.get('overview'),'overview',2000),'sections':sections}
+    words=lambda o:[o.get('overview',''),[(x['name'],x.get('intro','')) for x in o.get('sections') or []]]
+    out['updated_at']=now() if words(before or {})!=words(out) or not (before or {}).get('updated_at') else before['updated_at']
+    return out
+
+
 def change(bid,data,legacy=()):
     check_business(bid)
     from workspace_chat_organization import project_name
@@ -128,6 +150,10 @@ def change(bid,data,legacy=()):
             if 'description' in data:
                 if not isinstance(data['description'],str) or len(data['description'])>2000:raise ValueError('Keep the project description within 2,000 characters.')
                 p['description']=data['description'].strip()
+            if 'outline' in data:
+                value=outline(bid,data['outline'],p.get('outline'))
+                if value:p['outline']=value
+                else:p.pop('outline',None)
         elif action in {'remove','restore'}:
             if action=='restore' and any(x['id']!=p['id'] and x['business_id']==bid and x['name'].casefold()==p['name'].casefold() and x.get('status')=='active' for x in doc['projects']):raise ValueError('Another active project uses this name. Rename this project before restoring it.')
             p['status']='archived' if action=='remove' else 'active'

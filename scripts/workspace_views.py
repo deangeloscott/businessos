@@ -219,6 +219,39 @@ def cadence(raw):
     return raw or 'On a schedule managed in its app'
 
 
+PERIODS = {'day': 1, 'week': 7, 'month': 30, 'quarter': 91, 'year': 365}
+
+
+def period(raw):
+    """Roughly how many days apart a schedule's runs are, or None when the schedule can't be read that way."""
+    raw = str(raw or '').strip();upper = raw.upper()
+    freq = re.search(r'(?:^|[;:])FREQ=(\w+)', upper)
+    if freq:
+        base = {'HOURLY': 1 / 24, 'DAILY': 1, 'WEEKLY': 7, 'MONTHLY': 30, 'YEARLY': 365}.get(freq[1])
+        if base is None:return None
+        every = re.search(r'INTERVAL=(\d+)', upper);n = int(every[1]) if every else 1
+        byday = re.search(r'BYDAY=([A-Z,]+)', upper)
+        return base * n / (len(byday[1].split(',')) if byday and freq[1] == 'WEEKLY' else 1)
+    parts = raw.split()
+    if len(parts) == 6 and parts[0] == '0':parts = parts[1:]
+    if len(parts) == 5:
+        hour, day, month, weekday = parts[1:]
+        if hour == '*' or hour.startswith('*/'):return 1 / 24
+        if day == '*' and month == '*':
+            if weekday == '*':return 1
+            if weekday == '1-5':return 7 / 5
+            return 7 / len(weekday.split(','))
+        if month == '*':return 30
+        if month.startswith('*/') and month[2:].isdigit():return 30 * int(month[2:])
+        return 365
+    # AURA's own tasks on the computer's scheduler describe themselves in words.
+    for pattern, days in ((r'every hour', 1 / 24), (r'every day', 1), (r'every (?:mon|tue|wed|thu|fri|sat|sun)\w*day', 7), (r'monthly', 30), (r'every three months', 91)):
+        if re.match(pattern, raw, re.I):return days
+    match = re.fullmatch(r'every (\d+)\s*([mhd])', raw, re.I)
+    if match:return int(match[1]) * {'m': 1 / 1440, 'h': 1 / 24, 'd': 1}[match[2].lower()]
+    return None
+
+
 def moment(value):
     if value in (None, ''):return None
     try:
@@ -288,15 +321,23 @@ def running(app, bid, project_id='', goal_id='', collection_id=''):
         serves = goal_name(link.get('goal_ref') or goal_links.get(ident) or '') if (link.get('goal_ref') or goal_links.get(ident)) else None
         health, state = _health(task)
         sentence = f'{cadence(task.get("schedule"))}, {task.get("app") or "its app"} runs “{task.get("name")}”.'
+        # A collection can say how often it should be checked; a task running at a very different pace is worth a look.
+        pace = ''
+        if watched and watched.get('cadence') and period(task.get('schedule')):
+            every, runs = PERIODS[watched['cadence']['every']], period(task.get('schedule'))
+            pace = 'slower' if runs > every * 1.5 else 'faster' if runs < every / 1.5 else ''
+            if pace:sentence += f' This runs {"less" if pace == "slower" else "more"} often than suggested ({watched["cadence"]["every"]}ly).'.replace('dayly', 'daily')
         if collection and not watched:sentence += f' Results go to {collection["name"]}' + (f' ({collection["waiting"]} waiting for review).' if collection['waiting'] else '.')
         if serves and not goal:sentence += f' Working toward: {serves}.'
-        items.append({'id': ident, 'name': task.get('name'), 'app': task.get('app'), 'schedule': cadence(task.get('schedule')), 'available': True,
+        items.append({'id': ident, 'name': task.get('name'), 'app': task.get('app'), 'schedule': cadence(task.get('schedule')), 'available': True, **({'pace': pace} if pace else {}),
                       'collection': collection, 'goal': serves, 'health': health, 'status': state, 'text': sentence + ' ' + state})
     goals = [] if goal or watched else [g for g in (goal_name(r['id']) for r in (project or {}).get('members', []) if r['kind'] == 'goal') if g]
     title = (project or goal or watched)['name']
     lines = [f'What’s running for {title}:'] + [f'- {i["text"]}' for i in items] if items else [f'Nothing is scheduled for {title} yet.']
     if goals:lines.append('Working toward: ' + '; '.join(goals) + '.')
-    return {'name': title, 'items': items, 'goals': goals, 'attention': sum(i['health'] in {'failed', 'missing'} for i in items), 'text': '\n'.join(lines)}
+    if watched and watched.get('cadence'):
+        c = watched['cadence'];lines.append(f'Suggested: check it {c["every"]}ly ({c["reason"].rstrip(".")}).'.replace('dayly', 'daily'))
+    return {'name': title, 'items': items, 'goals': goals, **({'cadence': watched['cadence'], 'cadence_history': watched.get('cadence_history', [])} if watched and watched.get('cadence') else {}), 'attention': sum(i['health'] in {'failed', 'missing'} for i in items), 'text': '\n'.join(lines)}
 
 
 # --- Deadlines: saved results whose deadline (expiry) is close -------------------------------

@@ -21,7 +21,8 @@ computer gains systemd, its tasks move with it the next time AURA starts.
   workspace_os_schedules.py run <id>        (what the scheduler calls)
   workspace_os_schedules.py remove-all      (before deleting AURA: removes every AURA task from this computer's scheduler)
 
-When: "hourly", "daily HH:MM", "weekly mon HH:MM" (mon..sun) or "monthly D HH:MM" (D 1-28), local time.
+When: "hourly", "daily HH:MM", "weekly mon HH:MM" (mon..sun), "monthly D HH:MM" or "quarterly D HH:MM" (D 1-28; quarterly runs in
+January, April, July and October), local time.
 """
 import argparse,hashlib,json,os,plistlib,re,subprocess,sys,time
 from contextlib import contextmanager
@@ -37,6 +38,7 @@ FULL = workspace_apps.unattended()
 APPS = tuple(FULL)
 NAMES = {kind:workspace_apps.name(kind) for kind in APPS}
 DAYS = ('mon','tue','wed','thu','fri','sat','sun')
+QUARTER_MONTHS = (1,4,7,10)  # quarterly runs in these months, the same on every system
 FLAGS = {'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}
 
 
@@ -78,8 +80,8 @@ def parse_when(text):
     if words==['hourly']:return {'every':'hourly'}
     if len(words)==2 and words[0]=='daily' and clock(words[1]):return {'every':'daily','time':words[1].zfill(5)}
     if len(words)==3 and words[0]=='weekly' and words[1][:3] in DAYS and clock(words[2]):return {'every':'weekly','day':words[1][:3],'time':words[2].zfill(5)}
-    if len(words)==3 and words[0]=='monthly' and words[1].isdigit() and 1<=int(words[1])<=28 and clock(words[2]):return {'every':'monthly','day':int(words[1]),'time':words[2].zfill(5)}
-    raise ValueError('Use "hourly", "daily 09:00", "weekly mon 09:00" or "monthly 15 09:00" (local time).')
+    if len(words)==3 and words[0] in {'monthly','quarterly'} and words[1].isdigit() and 1<=int(words[1])<=28 and clock(words[2]):return {'every':words[0],'day':int(words[1]),'time':words[2].zfill(5)}
+    raise ValueError('Use "hourly", "daily 09:00", "weekly mon 09:00", "monthly 15 09:00" or "quarterly 15 09:00" (local time).')
 def when_text(when):
     """The same timing in the format parse_when reads, for editing."""
     return ' '.join(str(v) for v in (when['every'],when.get('day'),when.get('time')) if v is not None)
@@ -88,13 +90,15 @@ def rrule(when):
     if when['every']=='hourly':return 'FREQ=HOURLY'
     hour,minute=(int(v) for v in when['time'].split(':'));base=f'FREQ={when["every"].upper()};BYHOUR={hour};BYMINUTE={minute}'
     if when['every']=='weekly':base+=';BYDAY='+when['day'][:2].upper()
-    if when['every']=='monthly':base+=f';BYMONTHDAY={when["day"]}'
+    if when['every']=='quarterly':base=base.replace('FREQ=QUARTERLY','FREQ=MONTHLY;INTERVAL=3')
+    if when['every'] in {'monthly','quarterly'}:base+=f';BYMONTHDAY={when["day"]}'
     return base
 def describe_when(when):
     if when['every']=='hourly':return 'Every hour'
     at=when['time']
     if when['every']=='daily':return f'Every day at {at}'
     if when['every']=='weekly':return f"Every {['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][DAYS.index(when['day'])]} at {at}"
+    if when['every']=='quarterly':return f"Every three months on day {when['day']} at {at} (January, April, July, October)"
     return f"Monthly on day {when['day']} at {at}"
 
 
@@ -128,6 +132,7 @@ def _win_create(task):
     argv=['schtasks','/Create','/F','/TN',name,'/TR','cmd.exe']
     every=when['every']
     if every=='hourly':argv+=['/SC','HOURLY']
+    elif every=='quarterly':argv+=['/SC','MONTHLY','/M','JAN,APR,JUL,OCT','/D',str(when['day']),'/ST',when['time']]
     else:argv+=['/SC',every.upper(),*(['/D',str(when['day']).upper()] if every!='daily' else []),'/ST',when['time']]
     _call(argv)
     program,*rest=_runner(task['id']);quote=lambda v:"'"+str(v).replace("'","''")+"'"
@@ -168,8 +173,8 @@ def _mac_create(task):
     else:
         hour,minute=(int(v) for v in when['time'].split(':'));slot={'Hour':hour,'Minute':minute}
         if when['every']=='weekly':slot['Weekday']=(DAYS.index(when['day'])+1)%7
-        if when['every']=='monthly':slot['Day']=when['day']
-        plist['StartCalendarInterval']=slot
+        if when['every'] in {'monthly','quarterly'}:slot['Day']=when['day']
+        plist['StartCalendarInterval']=[{**slot,'Month':m} for m in QUARTER_MONTHS] if when['every']=='quarterly' else slot
     path=_mac_plist(task['id']);path.parent.mkdir(parents=True,exist_ok=True)
     _mac_unload(task['id']);path.write_bytes(plistlib.dumps(plist))
     if not task.get('paused'):_call(['launchctl','bootstrap',f'gui/{os.getuid()}',str(path)])
@@ -204,6 +209,7 @@ def _calendar(when):
     at=when['time']+':00'
     if when['every']=='daily':return f'*-*-* {at}'
     if when['every']=='weekly':return f"{when['day'].capitalize()} *-*-* {at}"
+    if when['every']=='quarterly':return f"*-{','.join(f'{m:02d}' for m in QUARTER_MONTHS)}-{int(when['day']):02d} {at}"
     return f"*-*-{int(when['day']):02d} {at}"
 def _systemd_create(task):
     """A oneshot service that runs the task and a timer that starts it. systemd never starts a service that is still
@@ -246,6 +252,7 @@ def _cron_create(task):
     if every=='hourly':spec='0 * * * *'
     elif every=='daily':spec=f'{int(minute)} {int(hour)} * * *'
     elif every=='weekly':spec=f'{int(minute)} {int(hour)} * * {(DAYS.index(when["day"])+1)%7}'
+    elif every=='quarterly':spec=f'{int(minute)} {int(hour)} {when["day"]} {",".join(map(str,QUARTER_MONTHS))} *'
     else:spec=f'{int(minute)} {int(hour)} {when["day"]} * *'
     command=' '.join(_sh(a) for a in _runner(task['id']))
     # cron turns an unescaped % into a line break, even inside quotes

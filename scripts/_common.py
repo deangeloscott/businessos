@@ -26,6 +26,16 @@ _TRANSACTION_GUARD=threading.Lock()
 _TRANSACTION_LOCAL=threading.local()
 
 
+# What kind of knowledge a finding is, kept beside its headline: the current state is the default and needs no label.
+FINDING_KINDS={'basics':'Basics','current':'Current','open_question':'Open question'}
+
+
+def finding_kind(value,label='kind'):
+    if value in (None,'','current'):return None
+    if value not in FINDING_KINDS:raise ValueError(f'{label} must be one of: '+', '.join(FINDING_KINDS)+'.')
+    return value
+
+
 def new_id(nbytes=12):
     """A random URL-safe ID that never starts with "-", so it can follow a command-line flag."""
     import secrets

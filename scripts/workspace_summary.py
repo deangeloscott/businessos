@@ -416,8 +416,9 @@ def holdings(bid, *, limit=10, index=None):
     documents = {}
     try:rows = [r for r in collections.inventory(bid, documents=documents, index=index)['items'] if not r.get('unavailable')]
     except (OSError, ValueError):rows = []
-    try:named = {p['id']: p['name'] for p in collections.projects.list_projects(bid)}
-    except (OSError, ValueError):named = {}
+    try:listed_projects = collections.projects.list_projects(bid)
+    except (OSError, ValueError):listed_projects = []
+    named = {p['id']: p['name'] for p in listed_projects};outlines = {p['name']: (p.get('outline') or {}).get('sections') or [] for p in listed_projects}
     def describe(row, project=''):
         name = row['name']
         if project and name.casefold().startswith(project.casefold() + ' · '):name = name[len(project) + 3:]
@@ -442,6 +443,14 @@ def holdings(bid, *, limit=10, index=None):
         filled = [r for r in members if r['current_count'] or held.get(r['id'])];empty = [r for r in members if r not in filled]
         room = max(0, limit - shown);listed = filled[:room];shown += len(listed)
         text = ', '.join(describe(r, project) for r in listed)
+        if outlines.get(project):
+            # The project's own outline groups its collections in reading order: detail for the fullest, names for the rest.
+            ids = {r['id']: r for r in members};detailed = {r['id'] for r in listed};placed = set()
+            def short(r):return describe(r, project) if r['id'] in detailed else describe(r, project).split(' (')[0] + (' (empty)' if r in empty else '')
+            groups_text = [f"{x['name']}: " + ', '.join(short(ids[ref]) for ref in x['refs'] if ref in ids) for x in outlines[project] if any(ref in ids for ref in x['refs'])]
+            placed = {ref for x in outlines[project] for ref in x['refs']}
+            rest = [short(r) for r in members if r['id'] not in placed]
+            lines.append(f'- {project} project, in its own order: ' + '; '.join(groups_text + (['Other: ' + ', '.join(rest)] if rest else [])));continue
         if empty:text += ('; ' if text else '') + 'not filled yet: ' + ', '.join(describe(r, project).removesuffix(' (empty)') for r in empty[:6]) + (f' and {len(empty) - 6} more' if len(empty) > 6 else '')
         if len(filled) > len(listed):text += f'; and {len(filled) - len(listed)} more collections'
         lines.append(f'- {project} project: {text}' if project else f'- Collections: {text}')

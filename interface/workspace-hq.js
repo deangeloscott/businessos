@@ -219,7 +219,7 @@ window.auraHQ=(()=>{
     if(data&&key.startsWith(scope()+'|'))render(data);
     else if(host){host.innerHTML='';host.dataset.markup='';const top=$('#hq-head');if(top){top.innerHTML='';top.dataset.markup='';}}  // never show one business's summary under another's name
     try{const s=await load(force);if(s&&visible())render(s);}
-    catch(error){const host=$('#hq');if(host&&!host.innerHTML)host.innerHTML=`<div class="hq-card"><p class="small-note">Your business summary could not be read. ${esc(humanError(error))}</p></div>`;}
+    catch(error){const host=$('#hq');if(host&&!host.innerHTML)host.innerHTML=`<div class="hq-card"><p class="small-note">The workspace summary could not be read. ${esc(humanError(error))}</p></div>`;}
   }
   /* Called whenever the chat or page changes: home shows the business, a chat shows only the chat. */
   function sync(force=false){

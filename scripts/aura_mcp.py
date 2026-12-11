@@ -60,7 +60,7 @@ TOOLS = [
     {'name': 'aura_collection',
      'description': "Work with a maintained collection: list them, show one (its outline, results and checks), read its instructions, "
                     "or apply results, create, configure or give feedback with input in the collection's own shape (instructions shows it). "
-                    "Suggest an outline change to the person before saving it.",
+                    "Its outline is its readable page: keep it current; suggest new or removed sections.",
      'inputSchema': {'type': 'object', 'properties': {
          'action': {'type': 'string', 'enum': ['list', 'show', 'instructions', 'apply', 'create', 'configure', 'feedback']},
          'id': {'type': 'string', 'description': 'Collection ID (col_...).'},

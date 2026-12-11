@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+- **A collection's overview stays current.** The overview and section introductions at the top of a collection are its readable page, and each scheduled run now keeps them up to date when what it found changes what a section explains, saying when and why it changed. Earlier, the page stayed as first written unless you edited it. Rewriting an introduction never empties a section.
+- **How often to check it, and why.** A collection can say how often it should be checked (daily to yearly) and why, for example "weekly: new releases arrive every week". When a topic speeds up or quiets down, the run changes the advice with its reason, and the earlier advice stays visible. If the scheduled task behind it runs at a very different pace, the collection says so, with **Change in chat**.
+- **Every three months.** Scheduled tasks on the computer's own scheduler can now repeat every three months (January, April, July and October), for topics that change slowly.
+- **One home for each thing.** A paper, model, competitor or anything else kept in one collection can appear in another's overview without being copied, so its details never drift apart. Opening it shows **What we know about it** and **Also appears in**.
+- **Kinds of findings.** A finding can be marked **Basics** (a settled concept to learn first) or **Open question** (an unresolved question or forecast, with a date to see how it turned out), beside the default current state. So a topic can cover what was, what is and what is coming.
+- **Projects can have an overview too.** A project can group its collections into sections in reading order. Its page then leads with them, each with its findings, results and how often it's checked, and AIs see the project in the same order.
+- **New collections start with a foundation.** The first run of a new collection builds its base: the works worth reading, the basics, the current state, open questions, an overview and how often to check it.
+- **Words that fit any workspace.** A few places that said "your business" now say "workspace" or "your work", since AURA also holds research libraries and other kinds of work.
+
 ## 0.9.0 Alpha — 2026-12-08
 Your AI finds and uses what you already know, topics read like a guide, and AURA reaches the AI apps you use everywhere.
 
