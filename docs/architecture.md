@@ -13,6 +13,8 @@ The intended loop is:
 
 **identify organization → retrieve little → work normally → remember what matters → measure/learn when evidence supports it → continue**
 
+How AURA itself is built, and the choices made so far: [principles](principles.md) and [decisions](decisions.md).
+
 ## Durable state is semantic, not a mandatory lifecycle
 
 AURA does not require work to pass through one universal object pipeline. Canonical objects exist because their meanings can be useful later, not because every task must create each stage.

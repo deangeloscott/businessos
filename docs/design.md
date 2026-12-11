@@ -1,6 +1,6 @@
 # Interface design
 
-This is guidance, not a rulebook. It describes what good looks like in AURA and the defaults that usually get there, so the person or model doing the work can use their judgement. A few things protect people and are not up for trade; they are listed under **Musts**. Everything else is a strong default: depart from it when the result is clearly better for the person using AURA, and say why.
+This is guidance, not a rulebook. It describes what good looks like in AURA and the defaults that usually get there, so the person or model doing the work can use their judgement. A few things protect people and are not up for trade; they are listed under **Musts**. Everything else is a strong default: depart from it when the result is clearly better for the person using AURA, and say why. The values behind it are in [how AURA is built](principles.md).
 
 ## The idea
 

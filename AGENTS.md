@@ -8,4 +8,4 @@ Start with `scripts/list_businesses.py --json` when the organization is unclear.
 
 For first-time setup or genuinely unknown readiness, use `scripts/setup.py --organization "<name>" --json` and `scripts/doctor.py --business-id <id> --json`. Before initializing an apparently empty download, inspect `scripts/workspace_catalog.py --current --json` or a user-selected `--path <folder> --json`. Native Skill attachment belongs to the host; the bundled Skill is `skills/viraltrac-aura/`.
 
-During ordinary organizational work, do not modify AURA product source to solve an execution problem. Source changes belong to an explicit request to develop, repair, configure, migrate or upgrade AURA.
+During ordinary organizational work, do not modify AURA product source to solve an execution problem. Source changes belong to an explicit request to develop, repair, configure, migrate or upgrade AURA. For that work, [how AURA is built](docs/principles.md) and [decisions](docs/decisions.md) carry its values and the choices made so far.

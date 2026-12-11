@@ -447,15 +447,21 @@ def history(command, kind, cwd, env, native_id, source_file=''):
 
 
 QUIET_STEPS = {'reasoning', 'usermessage', 'agentmessage', 'hookprompt', 'agentthoughtchunk', 'usermessagechunk', 'agentmessagechunk',
-               'collabagenttoolcall', 'subagentactivity', 'error'}
+               'collabagenttoolcall', 'subagentactivity', 'error', 'functioncalloutput'}
+# Steps the apps define today that AURA has no special view for, in plain words (Codex, ACP apps such as Antigravity).
+STEP_WORDS = {'plan': 'Updating the plan', 'todolist': 'Updating the plan', 'imageview': 'Looking at an image', 'imagegeneration': 'Making an image',
+              'sleep': 'Waiting', 'enteredreviewmode': 'Reviewing'}
 
 
 def unfamiliar(kind):
     """A native step AURA has no special view for, as one plain activity line in the app's own word for it, so a
     feature an app adds shows up instead of vanishing. Echoes, thinking and steps shown elsewhere stay quiet."""
-    if not isinstance(kind, str) or not kind.strip() or kind.replace('_', '').replace('.', '').lower() in QUIET_STEPS:return ''
+    key = kind.replace('_', '').replace('.', '').lower() if isinstance(kind, str) else ''
+    if not key or key in QUIET_STEPS:return ''
+    if key in STEP_WORDS:return STEP_WORDS[key]
+    # A kind of step that doesn't exist yet: the app's own word for it, so it shows instead of vanishing.
     words = re.sub(r'(?<=[a-z0-9])(?=[A-Z])', ' ', kind).replace('_', ' ').replace('.', ' ').strip().lower()
-    return {'plan': 'Updating the plan', 'todo list': 'Updating the plan'}.get(words, words[:1].upper() + words[1:])[:80]
+    return (words[:1].upper() + words[1:])[:80]
 
 
 def tool_activity(name):

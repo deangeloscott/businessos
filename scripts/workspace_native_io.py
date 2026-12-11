@@ -307,7 +307,7 @@ def codex_run(command,cwd,prompt,native_id,model,effort,update,env,execution,chi
                         final='Conversation compacted.';update(reply=final)
                     else:
                         from workspace_agents import tool_activity,unfamiliar
-                        label=tool_activity(item.get('tool')) if typ=='mcpToolCall' else {'commandExecution':'Running a command','fileChange':'Updating files','webSearch':'Searching the web'}.get(typ)
+                        label=tool_activity(item.get('tool')) if typ in {'mcpToolCall','dynamicToolCall'} else {'commandExecution':'Running a command','fileChange':'Updating files','webSearch':'Searching the web'}.get(typ)
                         if not label and method=='item/started':label=unfamiliar(typ)
                         if label:update(progress=label)
                         if typ=='collabAgentToolCall':

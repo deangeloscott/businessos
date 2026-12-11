@@ -221,7 +221,7 @@ def run(command, cwd, prompt, native_id, model, effort, update, env=None, execut
                     update(reply=final, progress='Preparing a reply')
                 else:
                     from workspace_agents import tool_activity, unfamiliar
-                    label = tool_activity(item.get('tool')) if item.get('type') == 'mcp_tool_call' else {
+                    label = tool_activity(item.get('tool')) if item.get('type') in {'mcp_tool_call', 'dynamic_tool_call'} else {
                         'command_execution': 'Running a command', 'file_change': 'Updating files', 'web_search': 'Searching the web'}.get(item.get('type'))
                     if not label and kind == 'item.started':label = unfamiliar(item.get('type'))
                     if label:

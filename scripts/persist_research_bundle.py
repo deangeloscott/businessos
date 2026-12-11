@@ -64,6 +64,11 @@ def _method_extensions(workflow_id,method_type,method_ref):
     if method_type or method_ref:ext['businessos_method']={k:v for k,v in {'method_type':method_type,'method_ref':method_ref}.items() if v}
     return ext
 
+def _short(value,name,limit):
+    if value is None:return None
+    if not isinstance(value,str) or not value.strip() or len(value)>limit:raise ValueError(f'a source\'s {name} must be text of at most {limit} characters')
+    return value.strip()
+
 def _source(bid,item,workflow_id,method_type,method_ref,ts,created_paths):
     ref=str(item.get('source_reference') or '').strip()
     if not ref:raise ValueError('each source requires source_reference')
@@ -80,7 +85,7 @@ def _source(bid,item,workflow_id,method_type,method_ref,ts,created_paths):
     if text or payload is not None or asset_refs:status='captured';method='mixed' if sum(bool(x) for x in [text,payload is not None,asset_refs])>1 else ('text_excerpt' if text else ('api_record' if payload is not None else 'snapshot'))
     elif pointer:status='external_pointer';method='external_pointer'
     else:status='pointer_only';method='reference_only'
-    ev={'capture_status':status,'capture_method':item.get('capture_method') or method,'acquisition_method':acquisition,'acquisition_reference':item.get('acquisition_reference'),'captured_text':text,'title':item.get('title'),'author_label':item.get('author_label'),'rating':item.get('rating'),'context':item.get('context'),'asset_refs':asset_refs,'evidence_pointer':pointer,'record_payload':payload,'capture_notes':item.get('capture_notes'),'provenance_resolution':provenance['resolution']};ev={k:v for k,v in ev.items() if v is not None and v!=[]}
+    ev={'capture_status':status,'capture_method':item.get('capture_method') or method,'acquisition_method':acquisition,'acquisition_reference':item.get('acquisition_reference'),'captured_text':text,'title':item.get('title'),'author_label':item.get('author_label'),'rating':item.get('rating'),'context':item.get('context'),'asset_refs':asset_refs,'evidence_pointer':pointer,'record_payload':payload,'capture_notes':item.get('capture_notes'),'read_depth':_short(item.get('read_depth'),'read_depth',120),'original_reference':_short(item.get('original_reference'),'original_reference',2000),'provenance_resolution':provenance['resolution']};ev={k:v for k,v in ev.items() if v is not None and v!=[]}
     extensions={'businessos_evidence':ev,**_method_extensions(workflow_id,method_type,method_ref)}
     s=_base('SourceRecord',sid,bid,ts);s.update({'source_type':provenance['source_type'],'source_reference':ref,'subject_refs':item.get('subject_refs',[]),'origin':provenance['origin'],'retrieved_at':item.get('retrieved_at') or ts,'published_at':item.get('published_at'),'content_hash':ch,'access_scope':provenance['access_scope'],'extensions':extensions})
     if ch:s['content_hash_target']='captured_text' if isinstance(text,str) and text else 'record_payload'
@@ -217,6 +222,8 @@ def main():
   "observations": [{"statement":"Reviewer reported surprise charges.","subject_refs":["cmp_..."],"source_indexes":[0],"observation_type":"customer_complaint"}],
   "insights": [{"title":"Surprise charges keep coming up","statement":"Unexpected charges are a recurring concern in the sampled evidence.","subject_refs":["cmp_..."],"observation_indexes":[0],"status":"supported"}]
 }
+
+A source may say how deeply it was read (`read_depth`: full, partial, or abstract only, in a few words) and, when it repeats another (a press release, a paper), the original's address as `original_reference`, so copies count as one source.
 
 An insight's `title` is an optional one-line headline people and AIs can scan; the `statement` keeps the full finding. `workflow_id` is optional and should be supplied only when an AURA Workflow materially framed the research. `domain` is optional semantic classification for durable Insights, not an owner, router, or permission boundary. External Skills, model-created methods, and ad-hoc research may instead use method_type/method_ref or omit method provenance when it is not materially useful.
 

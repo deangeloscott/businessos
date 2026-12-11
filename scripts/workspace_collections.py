@@ -106,6 +106,17 @@ def source_ids(obj,index):
     return found
 
 
+def origin(source):
+    """Where a saved source really comes from: the original it repeats, when the run recorded one, else its own address."""
+    ev=((source or {}).get('extensions') or {}).get('businessos_evidence') or {}
+    return str(ev.get('original_reference') or (source or {}).get('source_reference') or (source or {}).get('id') or '').strip().rstrip('/').lower()
+
+
+def origins(obj,index):
+    """The distinct origins behind a finding's support: copies of one press release or paper count once."""
+    return {origin((index.get(ref) or (None,))[0]) or ref for ref in source_ids(obj,index)}
+
+
 def findings(bid,ident,limit=30,at=None):
     """Findings and source memory linked to a watch: what its things add up to, newest evidence first within each status."""
     from workspace_lifecycle import archived
@@ -130,7 +141,7 @@ def findings(bid,ident,limit=30,at=None):
         rows.append({'id':obj['id'],'title':headline(obj),'statement':str(obj.get('statement',''))[:800],'record':storage_ref(where),'status':obj.get('status'),'reviewed_at':obj.get('reviewed_at'),
                      'review_after':review,'needs_review':due,'updated_at':obj.get('updated_at'),'supersedes':bos.get('supersedes'),
                      'evidence':{'supports':count('supports')+count('derived_from'),'extends':count('extends'),'contradicts':count('contradicts')},
-                     'sources':len(source_ids(obj,index)),
+                     'sources':len(origins(obj,index)),
                      # Researched for this collection, or linked in from another field it was researched for.
                      **({'linked_from':(bos.get('collection_refs') or [None])[0]} if (bos.get('collection_refs') or [ident])[0]!=ident else {})})
     from workspace_search import replacement_refs

@@ -49,7 +49,7 @@ def _relevant_areas(chosen):
 
 def _knowledge(objects, at, relevant=None):
     labels = dict.fromkeys(('supported', 'unverified', 'challenged', 'needs_review', 'out_of_date'), 0)
-    areas = dict.fromkeys((key for key, _ in AREAS), 0);outside = dict.fromkeys(areas, 0);held = {}
+    areas = dict.fromkeys((key for key, _ in AREAS), 0);outside = dict.fromkeys(areas, 0);held = {};own = {}
     dated = fresh = total = 0
     for o in objects:
         if o.get('object_type') != 'Insight' or o.get('status') in {'superseded', 'archived'}:continue
@@ -58,14 +58,16 @@ def _knowledge(objects, at, relevant=None):
         labels[finding_label(o.get('status'), bool(review and review <= at))] += 1
         if o.get('domain') in areas:areas[o['domain']] += 1
         refs = (((o.get('extensions') or {}).get('businessos')) or {}).get('collection_refs') or []
-        for ref in refs:held[ref] = held.get(ref, 0) + 1
+        for n, ref in enumerate(refs):
+            held[ref] = held.get(ref, 0) + 1
+            if not n:own[ref] = own.get(ref, 0) + 1  # researched for its first collection, linked into the rest
         # Findings kept in a collection are shown with it; areas show the rest, so each finding has one obvious home.
         if not refs and o.get('domain') in outside:outside[o['domain']] += 1
         reviewed = _time(o.get('reviewed_at'))
         if reviewed:
             dated += 1
             if timedelta(0) <= at - reviewed <= timedelta(days=FRESH_DAYS):fresh += 1
-    return {'findings': total, 'by_status': labels, 'held': held,
+    return {'findings': total, 'by_status': labels, 'held': held, 'own': own,
             'by_area': [{'id': key, 'name': name, 'findings': areas[key], 'outside': outside[key], 'relevant': relevant is None or key in relevant} for key, name in AREAS],
             # How current the findings are, only among those that record when they were last reviewed.
             'reviewed': {'with_date': dated, 'within_days': FRESH_DAYS, 'recent': fresh}}
@@ -262,12 +264,12 @@ def summary(bid, at=None, days=7, *, index=None, watches_snapshot=None, document
     focus = [{'id': a['id'], 'name': a['name']} for a in chosen]
     relevant = _relevant_areas(chosen)
     knowledge = _knowledge(objects, at, relevant)
-    held = knowledge.pop('held')
+    held = knowledge.pop('held');own = knowledge.pop('own')
     try:named = {r['id']: r for r in collections.inventory(bid, index=index)['items'] if not r.get('unavailable')} if held else {}
     except (OSError, ValueError):named = {}
     try:projects = {p['id']: p['name'] for p in collections.projects.list_projects(bid)} if held else {}
     except (OSError, ValueError):projects = {}
-    knowledge['by_collection'] = sorted(({'id': ref, 'name': named[ref]['name'], 'findings': n,
+    knowledge['by_collection'] = sorted(({'id': ref, 'name': named[ref]['name'], 'findings': n, 'researched': own.get(ref, 0),
                                           'project': next((projects[p] for p in named[ref].get('project_refs') or [] if p in projects), '')}
                                          for ref, n in held.items() if ref in named), key=lambda r: (-r['findings'], r['name'].casefold()))
     attention, attention_total = _attention(objects, 5)
@@ -316,7 +318,8 @@ def text(s):
     if k['findings']:
         parts = [f"{by[key]} {label}" for key, label in (('supported', 'supported'), ('unverified', 'unverified'), ('challenged', 'challenged'), ('needs_review', 'due for review'), ('out_of_date', 'out of date')) if by[key]]
         lines.append(f"What we know: {k['findings']} finding{'' if k['findings'] == 1 else 's'} ({', '.join(parts)}).")
-        if k.get('by_collection'):lines.append('By collection: ' + ', '.join(f"{c['name']} {c['findings']}" for c in k['by_collection'][:10]) + '.')
+        borrowed = lambda c: '' if c.get('researched', c['findings']) >= c['findings'] else ' (all linked in)' if not c.get('researched') else f" ({c['findings'] - c['researched']} linked in)"
+        if k.get('by_collection'):lines.append('By collection: ' + ', '.join(f"{c['name']} {c['findings']}{borrowed(c)}" for c in k['by_collection'][:10]) + '.')
         known = [f"{a['name']} {a['outside']}" for a in k['by_area'] if a['outside']]
         if known:lines.append(('Other findings by area: ' if k.get('by_collection') else 'By area: ') + ', '.join(known) + '.')
     if s['changes']:
@@ -400,12 +403,16 @@ def holdings(bid, *, limit=10, index=None):
     if direction:lines.append(direction)
     counted = [plural(n, word) for word, n in kinds if n]
     lines.append('- Saved: ' + (', '.join(counted) if counted else 'nothing yet beyond its description') + '.')
-    held = {};linked_in = {}
+    held = {};linked_in = {};read = {}
     for o in findings:
         refs = ((o.get('extensions') or {}).get('businessos') or {}).get('collection_refs') or []
         for n, ref in enumerate(refs):
             held[ref] = held.get(ref, 0) + 1
             if n:linked_in[ref] = linked_in.get(ref, 0) + 1  # researched for its first collection, linked into the rest
+        if refs:  # how deeply the sources behind the field's own findings were read, where the run said
+            for source in collections.source_ids(o, index):
+                depth = ((((index.get(source) or (None,))[0] or {}).get('extensions') or {}).get('businessos_evidence') or {}).get('read_depth')
+                if depth:read.setdefault(refs[0], {})[collections.origin(index[source][0])] = str(depth).lower()
     documents = {}
     try:rows = [r for r in collections.inventory(bid, documents=documents, index=index)['items'] if not r.get('unavailable')]
     except (OSError, ValueError):rows = []
@@ -416,7 +423,8 @@ def holdings(bid, *, limit=10, index=None):
         if project and name.casefold().startswith(project.casefold() + ' · '):name = name[len(project) + 3:]
         total, borrowed = held.get(row['id'], 0), linked_in.get(row['id'], 0)
         found = (plural(total, 'finding') + (', all linked in from other fields' if borrowed == total else f' ({borrowed} linked in from other fields)' if borrowed else '')) if total else ''
-        depth = [str((i.get('fields') or {}).get('read_depth') or '').lower() for i in (documents.get(row['id']) or {}).get('items') or [] if i.get('state') == 'active']
+        depth = list((read.get(row['id']) or {}).values()) or [str((i.get('fields') or {}).get('read_depth') or '').lower()
+                 for i in (documents.get(row['id']) or {}).get('items') or [] if i.get('state') == 'active']  # earlier runs noted it on results
         # Only an abstract read counts as shallow: "abstract only", "author publication abstract", not "abstract and method passages".
         shallow = sum(bool(re.fullmatch(r'(?:[\w-]+ ){0,3}abstract(?: only)?', d.strip())) for d in depth);deeper = sum(bool(d.strip()) for d in depth) - shallow
         parts = [plural(row['current_count'], 'result') if row['current_count'] else '', found,

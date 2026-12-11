@@ -21,13 +21,14 @@ import threading
 SCRIPTS = Path(__file__).resolve().parent
 PROTOCOLS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 LIMIT = 60000
-WHERE = {'business': {'type': 'string', 'description': 'Organization ID from aura_map. Optional when only one is saved.'},
-         'workspace': {'type': 'string', 'description': 'Workspace name or folder from aura_map. Optional.'}}
+WHERE = {'business': {'type': 'string', 'description': 'Organization ID from aura_map; optional with only one.'},
+         'workspace': {'type': 'string', 'description': 'Workspace name from aura_map; optional.'}}
 TOOLS = [
     {'name': 'aura_map',
      'description': "What the person keeps in AURA: their workspaces and organizations, the collections and fields saved there, "
                     "and their current direction in their own words. Use it first when a request touches their own work or a topic they keep knowledge on.",
-     'inputSchema': {'type': 'object', 'properties': {**WHERE}}},
+     'inputSchema': {'type': 'object', 'properties': {**WHERE,
+         'changed_days': {'type': 'integer', 'description': 'Instead of the map: what changed in the last N days (1-90), with decisions, facts and what needs the person.'}}}},
     {'name': 'aura_search',
      'description': "Look up anything saved in AURA in one step: findings, decisions, facts, collections and their results, files, methods, "
                     "readable workspaces and past chats. Matches share words with the query, so judge relevance yourself and open what matters. "
@@ -35,8 +36,9 @@ TOOLS = [
      'inputSchema': {'type': 'object', 'properties': {'words': {'type': 'string', 'description': 'A few words to look up.'}, **WHERE},
                      'required': ['words']}},
     {'name': 'aura_open',
-     'description': "Open one thing aura_search or aura_map named: a record or finding ID, a collection ID, a workspace file, "
-                    "or a past chat (pass its open value as it was given). A finding comes with where it is placed and related findings.",
+     'description': "Open one thing aura_search or aura_map named: a record or finding ID, a collection ID, a past chat (pass its open value as it was given), "
+                    "or a file in another workspace. A finding comes with where it is placed and related findings. "
+                    "Files in the folder you're working in read just as well with your own file tools.",
      'inputSchema': {'type': 'object', 'properties': {
          'ref': {'type': 'string', 'description': "The item's ID, or its open value from aura_search."},
          'item': {'type': 'string', 'description': 'In a collection, one result or finding to open in full.'},
@@ -44,18 +46,17 @@ TOOLS = [
          'offset': {'type': 'integer', 'description': 'Continue a long file or collection from here.'}, **WHERE},
          'required': ['ref']}},
     {'name': 'aura_save',
-     'description': "Save durable knowledge to AURA when a capable future model would materially benefit from it. "
-                    "Saves go to the workspace this app is working in; other workspaces are read only from here. "
-                    "objects: records to create (object_type plus content) or update (object_ref plus content), as in AURA's shared guidance, e.g. "
-                    "{\"object_type\":\"Insight\",\"content\":{\"title\":\"One scannable line\",\"statement\":\"...\",\"domain\":\"industry-intelligence\",\"status\":\"supported\",\"evidence_links\":[\"<saved source or observation ID>\"]}} "
-                    "(status candidate when the evidence is thin); "
-                    "a DecisionRecord has decision, made_by, made_at and status current. For facts the person told you, pass their message as said and "
-                    "a BusinessClaim with a statement in their words. New sources with the text relied on go in research_bundle instead "
-                    "(the shape of scripts/persist_research_bundle.py --help). AURA adds IDs and dates, validates, and rejects what doesn't fit.",
+     'description': "Save durable knowledge a future model would materially benefit from. It goes to the workspace this app is working in; elsewhere, name business or workspace. "
+                    "objects create (object_type + content) or update (object_ref + content) records as in AURA's shared guidance, e.g. "
+                    "{\"object_type\":\"Insight\",\"content\":{\"title\":\"One line\",\"statement\":\"...\",\"domain\":\"industry-intelligence\",\"status\":\"supported\",\"evidence_links\":[\"<source or observation ID>\"]}} "
+                    "(status candidate when the evidence is thin). Facts the person told you: their message as said, plus a BusinessClaim in their words. "
+                    "New sources go in research_bundle (its shape: scripts/persist_research_bundle.py --help). AURA validates and says where it saved.",
      'inputSchema': {'type': 'object', 'properties': {
          'objects': {'type': 'array', 'items': {'type': 'object'}, 'description': 'Records to create or update.'},
          'said': {'type': 'string', 'description': "The person's own message, when saving facts they stated."},
-         'research_bundle': {'type': 'object', 'description': 'New sources, observations and findings with their evidence.'}, **WHERE}}},
+         'research_bundle': {'type': 'object', 'description': 'New sources, observations and findings with their evidence.'},
+         'change': {'type': 'object', 'description': 'An update kept through its own helper: {"helper": "upsert_attention" (needs the person), "set_attention_status", '
+                                                     '"upsert_preference_profile", "record_platform_change" or "forget" (an unreferenced record), "options": {...}}; "help": true returns its instructions.'}, **WHERE}}},
     {'name': 'aura_collection',
      'description': "Work with a maintained collection: list them, show one (its outline, results and checks), read its instructions, "
                     "or apply results, create, configure or give feedback with input in the collection's own shape (instructions shows it). "
@@ -90,7 +91,7 @@ def serve():
                 asked = params.get('protocolVersion')
                 result = {'protocolVersion': asked if asked in PROTOCOLS else PROTOCOLS[0], 'capabilities': {'tools': {}},
                           'serverInfo': {'name': 'aura', 'version': version()},
-                          'instructions': "AURA holds the person's saved knowledge and working memory. Start with aura_map or aura_search "
+                          'instructions': "AURA holds the person's saved knowledge and working memory; your own tools still do files, the web and everything else. Start with aura_map or aura_search "
                                           "when a request touches their work or a topic they keep knowledge on; ignore AURA for unrelated work."}
             elif method == 'tools/list':result = {'tools': TOOLS}
             elif method == 'tools/call':
@@ -188,9 +189,9 @@ def organizations(cwd, workspace=''):
 
 def choose(cwd, args, required=True, change=False):
     where = _choose(cwd, args, required)
-    # Other workspaces are open to reading from here, never to changes: those need the app working in that workspace.
-    if change and not where['here']:
-        raise ValueError(f"{where['workspace']} can be read from here, not changed. Save it from an app working in that workspace, or in AURA.")
+    # A change outside the app's own folder goes where the model names, never to a workspace AURA picked by itself.
+    if change and not where['here'] and not (args.get('business') or args.get('workspace')):
+        raise ValueError('This app isn\'t working in an AURA workspace, so say where to save: pass business (or workspace) from aura_map.')
     return where
 
 
@@ -223,6 +224,10 @@ def cli(script, argv, stdin=''):
 def tool_map(cwd, args):
     import workspace_summary
     from _common import workspace_scope, object_index
+    if args.get('changed_days'):
+        where = choose(cwd, args)
+        with workspace_scope(where['path']):
+            return workspace_summary.text(workspace_summary.summary(where['id'], days=max(1, min(90, int(args['changed_days'])))))
     rows = organizations(cwd, args.get('workspace'))
     if args.get('business') or len([r for r in rows if r['here']]) == 1:rows = [choose(cwd, args)]
     if not rows:raise ValueError('No AURA workspace is available from this folder. Open AURA, or allow reading in its workspace settings.')
@@ -289,15 +294,48 @@ def tool_open(cwd, args):
     raise ValueError('Nothing saved matches that reference. Use aura_search, then pass an item\'s open value.')
 
 
+HELPERS = {'upsert_attention': 'upsert_attention.py', 'set_attention_status': 'set_attention_status.py',
+           'upsert_preference_profile': 'upsert_preference_profile.py', 'record_platform_change': 'record_platform_change.py', 'forget': 'forget.py'}
+POSITIONAL = {'set_attention_status': ['attention_id', 'status'], 'forget': ['object_ref']}
+
+
+def governed(where, change):
+    """One of AURA's governed updates, through its own helper: options become its command-line options."""
+    helper = change.get('helper') if isinstance(change, dict) else None
+    if helper not in HELPERS:raise ValueError('Choose a helper: ' + ', '.join(HELPERS) + '.')
+    if change.get('help'):return cli(HELPERS[helper], ['--help'])
+    options = dict(change.get('options') or {});argv = [where['id']]
+    for name in POSITIONAL.get(helper, []):
+        if name not in options:raise ValueError(f'{helper} needs {name}.')
+        argv.append(str(options.pop(name)))
+    with tempfile.TemporaryDirectory() as folder:
+        if helper == 'upsert_preference_profile' and isinstance(options.get('preferences'), (dict, list)):
+            path = Path(folder) / 'preferences.json';path.write_text(json.dumps(options.pop('preferences'), ensure_ascii=False), encoding='utf-8')
+            options['preferences_file'] = str(path)
+        for name, value in options.items():
+            flag = '--' + str(name).replace('_', '-')
+            for one in (value if isinstance(value, list) else [value]):
+                if one is True:argv.append(flag)
+                elif one not in (None, False):argv += [flag, str(one)]
+        from _common import workspace_scope
+        with workspace_scope(where['path']):return cli(HELPERS[helper], argv)
+
+
 def tool_save(cwd, args):
+    if isinstance(args.get('change'), dict) and args['change'].get('help'):return governed(choose(cwd, args), args['change'])
     where = choose(cwd, args, change=True)
+    return f"Saved in {where['workspace']} (business {where['id']}):\n" + _save(where, args)
+
+
+def _save(where, args):
+    if args.get('change'):return governed(where, args['change'])
     if args.get('research_bundle'):
         if args.get('objects'):raise ValueError('Save a research bundle and other records in separate calls.')
         with tempfile.TemporaryDirectory() as folder:
             bundle = Path(folder) / 'bundle.json';bundle.write_text(json.dumps(args['research_bundle'], ensure_ascii=False), encoding='utf-8')
             from _common import workspace_scope
             with workspace_scope(where['path']):return cli('persist_research_bundle.py', [where['id'], '--bundle-file', str(bundle)])
-    if not args.get('objects'):raise ValueError('Give objects to save, or a research_bundle.')
+    if not args.get('objects'):raise ValueError('Give objects to save, a research_bundle, or a change.')
     payload = {'provenance': {'method': 'ad_hoc'}, 'objects': args['objects'], **({'said': args['said']} if args.get('said') else {})}
     from _common import workspace_scope
     with workspace_scope(where['path']):return cli('remember.py', [where['id'], '--input', '-'], json.dumps(payload, ensure_ascii=False))
