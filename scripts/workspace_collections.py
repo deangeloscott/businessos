@@ -8,7 +8,8 @@ from pathlib import Path
 from _common import workspace_root,workspace_scope,object_index,organization_transaction,write_json_atomic,now,storage_ref
 import workspace_projects as projects
 
-KEPT_CHECKS=50  # the most recent checks kept per collection; older ones fall off the front
+KEPT_CHECKS=50  # the most recent checks kept in the collection itself; older ones move to its archive
+ARCHIVE_AFTER_DAYS=365  # closed or replaced results untouched this long move to the archive
 
 MAX_BYTES=32*1024*1024
 SOURCE_COPIES={'quotes','full'}
@@ -59,9 +60,54 @@ def asset(bid,ident):
     return next((o for o,p in object_index(bid).values() if o['object_type']=='Asset' and ((o.get('extensions') or {}).get('businessos',{}).get('collection') or {}).get('id')==ident),None)
 
 
+def archive_path(bid,ident,year):return path(bid,ident).parent/'archive'/f'{ident}.{year}.json'
+
+
+def archived_files(bid,ident):
+    folder=path(bid,ident).parent/'archive'
+    return sorted(folder.glob(f'{ident}.*.json'),reverse=True) if folder.is_dir() else []
+
+
+def read_archive(bid,ident,year):
+    p=archive_path(bid,ident,year)
+    try:a=json.loads(p.read_text(encoding='utf-8')) if p.is_file() else None
+    except (ValueError,UnicodeError):raise ValueError(f'The {year} archive of this collection could not be read. The original file was kept.') from None
+    return a if isinstance(a,dict) else {'format':1,'collection_id':ident,'year':year,'items':[],'feedback':{},'checks':[]}
+
+
+def archive_old(bid,d):
+    """A collection keeps growing for years without its own file growing with it: results closed or replaced more than a
+    year ago, and checks beyond the most recent ones, move to a yearly archive beside it. Nothing is deleted; an archived
+    result still opens by its identity."""
+    cutoff=datetime.now(timezone.utc).timestamp()-ARCHIVE_AFTER_DAYS*86400;moving={}
+    placed={r for x in (d.get('outline') or {}).get('sections') or [] for r in x['refs']}
+    def year(value):
+        try:return timestamp(value).year
+        except (ValueError,TypeError):return datetime.now(timezone.utc).year
+    keep=[]
+    for item in d['items']:
+        try:old=timestamp(item.get('updated_at') or item.get('last_seen')).timestamp()<cutoff
+        except (ValueError,TypeError):old=False
+        if item.get('state') in {'closed','superseded'} and old and item['id'] not in placed:moving.setdefault(year(item.get('updated_at')),{'items':[],'checks':[]})['items'].append(item)
+        else:keep.append(item)
+    for check in d['checks'][:-KEPT_CHECKS] if len(d['checks'])>KEPT_CHECKS else []:moving.setdefault(year(check.get('at')),{'items':[],'checks':[]})['checks'].append(check)
+    if not moving:return
+    for y,part in moving.items():
+        a=read_archive(bid,d['id'],y);ids={i['id'] for i in a['items']};runs={c.get('run_id') for c in a['checks']}
+        a['items']+=[i for i in part['items'] if i['id'] not in ids]
+        a['feedback'].update({i['id']:d['feedback'][i['id']] for i in part['items'] if i['id'] in d['feedback']})
+        a['checks']+=[c for c in part['checks'] if c.get('run_id') not in runs]
+        archive_path(bid,d['id'],y).parent.mkdir(parents=True,exist_ok=True);write_json_atomic(archive_path(bid,d['id'],y),a)
+    gone={i['id'] for part in moving.values() for i in part['items']}
+    d['items']=keep;d['feedback']={k:v for k,v in d['feedback'].items() if k not in gone}
+    if len(d['checks'])>KEPT_CHECKS:d['checks']=d['checks'][-KEPT_CHECKS:]
+    d['archived']={'results':d.get('archived',{}).get('results',0)+len(gone),'files':[f.name for f in archived_files(bid,d['id'])]}
+
+
 def persist(bid,d,before=None):
     from remember import remember
     from workspace_history import capture
+    archive_old(bid,d)
     p=path(bid,d['id']);encoded=json.dumps(d,ensure_ascii=False,indent=2).encode()
     if len(encoded)>MAX_BYTES:raise ValueError('This collection is large. Split it by purpose or keep the larger dataset in its native tool and link it here.')
     previous=p.read_bytes() if p.exists() else None
@@ -568,7 +614,7 @@ def apply(bid,ident,data):
         # Only the newest check keeps what each finding said; older ones don't need it.
         for earlier in d['checks']:earlier.pop('findings_seen',None)
         check['findings_seen']=current
-        d['checks']=(d['checks']+[check])[-KEPT_CHECKS:]
+        d['checks']=d['checks']+[check]  # beyond the most recent, persist moves older checks to the archive
     receipt={'run_id':run_id,'payload_hash':payload_hash,'version':d['version'],'coverage':cov,'changes':changes[:250],'change_count':len(changes),'no_change_verified':check['no_change_verified']}
     d['receipts'][run_id]=receipt;d['receipts']=dict(list(d['receipts'].items())[-500:])
     saved=persist(bid,d)
@@ -686,6 +732,9 @@ def show(bid,ident,q='',view='current',offset=0,limit=50,at=None,item_id='',hist
     d=read(bid,ident)
     if item_id:
         selected=next((effective(i,d['feedback'],at) for i in d['items'] if i['id']==item_id),None)
+        for f in archived_files(bid,ident) if not selected else []:
+            a=read_archive(bid,ident,f.name.split('.')[-2]);found=next((i for i in a['items'] if i['id']==item_id),None)
+            if found:selected={**effective(found,a.get('feedback',{}),at),'archived':f.name.split('.')[-2]};break
         if not selected:raise ValueError('This result is unavailable. Refresh the collection.')
         return {'item':selected,'revision':revision(d),'collection_id':d['id'],'units':d.get('units',{}),**about(bid,d,item_id)}
     from workspace_views import shapes
@@ -699,13 +748,13 @@ def show(bid,ident,q='',view='current',offset=0,limit=50,at=None,item_id='',hist
     where=placements(d);known=findings(bid,ident,limit=200,at=at)
     for row in known['findings']+known['replaced']:
         if row['id'] in where:row['sections']=where[row['id']]
-    return {**{k:d[k] for k in ('id','name','mode','purpose','project_refs','version','producer','last_upkeep_at','units','outline','cadence','cadence_history') if k in d},
+    return {**{k:d[k] for k in ('id','name','mode','purpose','project_refs','version','producer','last_upkeep_at','units','outline','cadence','cadence_history','archived') if k in d},
             **({'outline_results':outline_results(bid,d)} if d.get('outline') else {}),'source_copies':d.get('source_copies','quotes'),'revision':revision(d),
             **known,'sources':source_dates(d),**({'related_findings':related_findings(bid,d)} if related else {}),
             'items':[compact(r) for r in rows[offset:offset+limit]],'total':len(rows),'offset':offset,'limit':limit,'latest_check':check_summary(latest(d['checks'])) if d['checks'] else None,
             'history':[check_summary(c) for c in reversed(d['checks'])] if history else [],'history_count':len(d['checks']),
             'views':shapes(effective(i,d['feedback'],at) for i in d['items']),
-            'asset_id':(asset(bid,ident) or {}).get('id'),'location':str(path(bid,ident)),'search_scope':'Saved collection text and fields; linked file bodies and native-only data are not searched.'}
+            'asset_id':(asset(bid,ident) or {}).get('id'),'location':str(path(bid,ident)),'search_scope':'Saved collection text and fields; linked file bodies, native-only data and archived results are not searched.'}
 
 
 def outline_results(bid,d):
@@ -735,7 +784,7 @@ def brief(result,chars=280):
     """What a scheduled run needs from its collection, in fewer tokens: every current finding (shortened, with the
     path to its full record), counts instead of replaced findings, and no interface-only details."""
     cut=lambda text:text if len(text)<=chars else text[:chars].rstrip()+'…'
-    out={k:v for k,v in result.items() if k not in {'views','location','search_scope','history','replaced','asset_id','outline_results','cadence_history'}}
+    out={k:v for k,v in result.items() if k not in {'views','location','search_scope','history','replaced','asset_id','outline_results','cadence_history','archived'}}
     out['items']=[{**{k:item[k] for k in ('id','title','fields','display_state','disposition','source_count','checked_at','updated_at','change_reason') if item.get(k) not in (None,'',{},False)},
                    'summary':cut(item.get('summary',''))} for item in result.get('items',[])]
     out['findings']=[{**{k:v for k,v in f.items() if v not in (None,'',False)},'statement':cut(f['statement'])} for f in result.get('findings',[])]
@@ -754,6 +803,7 @@ def brief(result,chars=280):
         'Link a finding to another collection only when it is mainly about that collection\'s topic, so a field\'s count shows what was researched there.',
         'Record how deeply each source was read in its result\'s read_depth field (full text, partial, or abstract only). At the end of a foundation or broad run, say honestly what is covered well, thinly, or not yet.',
         'A result update keeps every field you leave out, including its source_refs; send only what changed.',
+        'Keep working files (scripts, downloads, drafts, ledgers) under runtime/work/ in the workspace; the project folder is for what people read, such as a briefing.',
         'When a correction changes a fact, update every finding and result that states it, with the evidence for the correction.',
         'A fact that depends on a future date (a deadline, an expected closing) gets that date as its review_after.',
         *(['The outline is this collection\'s readable page. Place new findings and results with "place": [{"ref": "<id>", "section": "<section id or name>"}] in the same apply. When what you found changes what a section teaches, rewrite its intro (or the overview) in the same apply with "outline" and a short "note" saying why; a section sent without "refs" keeps what it holds. Suggest adding, removing or renaming sections in your report.'] if result.get('outline') else

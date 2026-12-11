@@ -117,7 +117,7 @@ def main():
 
             # Unknown monitoring state must not become an all-clear.
             profiles=ws/'instances'/bid/'intelligence/source-profiles';broken=profiles/'sprof_broken.json'
-            broken.write_text('{broken',encoding='utf-8')
+            profiles.mkdir(parents=True,exist_ok=True);broken.write_text('{broken',encoding='utf-8')  # record folders appear when first used
             monitoring=summarize(bid)
             assert not monitoring['complete'] and monitoring['read_diagnostics']
             broken.unlink()

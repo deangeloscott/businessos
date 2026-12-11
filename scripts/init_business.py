@@ -5,10 +5,10 @@ import shutil,argparse,json,hashlib,tempfile
 
 
 def _ensure_canonical_dirs(dest):
-    """Create the canonical organization-state directories from one source of truth."""
-    for rel in sorted(set(INSTANCE_PATHS.values())):
-        path=dest/rel
-        (path.parent if path.suffix.lower()=='.json' else path).mkdir(parents=True,exist_ok=True)
+    """Create the organization's record folder. Folders for each kind of record (brand, offers, findings...) appear when
+    something of that kind is saved: every save creates its folder and every reader treats a missing one as empty, so a
+    research library or a household never shows a business's empty folders."""
+    dest.mkdir(parents=True,exist_ok=True)
     # These are archive views for lifecycle helpers, not canonical object types.
     for rel in ('history/attention','history/platform-changes'):
         (dest/rel).mkdir(parents=True,exist_ok=True)

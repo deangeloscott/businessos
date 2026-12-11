@@ -38,6 +38,7 @@ def main():
         # Reference extraction must preserve every character allowed by the canonical ID
         # pattern, including a trailing separator in a schema-valid custom identifier.
         custom='clm_'+BID+'_custom-'
+        for folder in ('context/claims','intelligence/observations'):(BASE/folder).mkdir(parents=True,exist_ok=True)  # record folders appear when first used
         (BASE/'context'/'claims'/f'{custom}.json').write_text(json.dumps({'id':custom,'object_type':'BusinessClaim','business_id':BID},indent=2)+'\n')
         holder=BASE/'intelligence'/'observations'/f'obs_{BID}_holder.json'
         holder.write_text(json.dumps({'id':f'obs_{BID}_holder','object_type':'Observation','business_id':BID,'lineage':[custom]},indent=2)+'\n')

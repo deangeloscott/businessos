@@ -8,6 +8,10 @@
 - **Kinds of findings.** A finding can be marked **Basics** (a settled concept to learn first) or **Open question** (an unresolved question or forecast, with a date to see how it turned out), beside the default current state. So a topic can cover what was, what is and what is coming.
 - **Projects can have an overview too.** A project can group its collections into sections in reading order. Its page then leads with them, each with its findings, results and how often it's checked, and AIs see the project in the same order.
 - **New collections start with a foundation.** The first run of a new collection builds its base: the works worth reading, the basics, the current state, open questions, an overview and how often to check it.
+- **Collections can grow for years.** Results closed or replaced more than a year ago, and checks beyond the 50 most recent, move into yearly archive files beside the collection instead of being dropped. An archived result still opens from links to it.
+- **Edit a project's overview by hand.** **Edit overview** (or **Arrange in sections**) on a project page groups its collections into named sections in your order.
+- **No empty business folders.** A new workspace no longer starts with empty folders for brand, offers, competitors and the like; each appears when something of that kind is saved.
+- **Run working files stay out of the way.** Scheduled runs keep their scripts, downloads and ledgers in the workspace's `runtime/work` folder, so a project's files show what people read.
 - **Words that fit any workspace.** A few places that said "your business" now say "workspace" or "your work", since AURA also holds research libraries and other kinds of work.
 
 ## 0.9.0 Alpha — 2026-12-08
