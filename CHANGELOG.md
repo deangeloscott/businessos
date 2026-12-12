@@ -12,6 +12,11 @@
 - **Edit a project's overview by hand.** **Edit overview** (or **Arrange in sections**) on a project page groups its collections into named sections in your order.
 - **No empty business folders.** A new workspace no longer starts with empty folders for brand, offers, competitors and the like; each appears when something of that kind is saved.
 - **Run working files stay out of the way.** Scheduled runs keep their scripts, downloads and ledgers in the workspace's `runtime/work` folder, so a project's files show what people read.
+- **See who checked a finding.** When a finding is rechecked, AURA notes which app did it, so a finding can read "Reviewed Dec 12 by Codex" beside where it was made. Each collection's monthly upkeep now rechecks a few findings against their saved quotes, favouring ones no other app has checked: a model reviewing its own kind of writing tends to miss its overreach, and in testing another app's check caught errors the writer had passed.
+- **Work is credited to the app that did it.** Codex started from a Claude Code terminal used to save its work as Claude Code's, because it inherited Claude Code's session. AURA's tools now ask the app that connects to them who it is, and credit only that app.
+- **A correction says where else to look.** Saving a changed finding lists the other findings and results that rest on the same sources, so an AI can correct the same fact everywhere it appears.
+- **Scheduled runs wait out a plan limit.** A run stopped by a plan limit waits for the limit to reset and goes again, for up to six hours, instead of waiting for its next scheduled time. A longer limit, such as a weekly one, still rings the bell.
+- **Findings stay short.** A recheck may tighten a finding's wording as well as qualify it, so findings don't grow with every check.
 - **Corrections read as plain facts.** When a run corrects a finding, the finding now simply says what is true, as if written fresh; what the old wording got wrong is kept with the evidence for the correction, not in the finding's text.
 - **Words that fit any workspace.** A few places that said "your business" now say "workspace" or "your work", since AURA also holds research libraries and other kinds of work.
 

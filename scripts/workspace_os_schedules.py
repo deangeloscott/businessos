@@ -582,9 +582,12 @@ def run(ident):
         if task['app']=='codex':
             sandbox={'full':'danger-full-access','read-only':'read-only','workspace-write':'workspace-write'}.get(execution.permission)
             if sandbox:command[-1:-1]=['--sandbox',sandbox]
-            result=workspace_codex.run(command,Path(task['workspace']),prompt,None,task.get('model',''),task.get('effort',''),lambda **v:None,env,execution)
-        else:
-            result=workspace_agents.run(command,task['app'],Path(task['workspace']),env,prompt,None,task.get('model',''),task.get('effort',''),lambda **v:None,execution)
+        seen={}  # what the app reports while it works, such as when its plan limits reset
+        def once():
+            if task['app']=='codex':
+                return workspace_codex.run(command,Path(task['workspace']),prompt,None,task.get('model',''),task.get('effort',''),lambda **v:seen.update(v),env,execution)
+            return workspace_agents.run(command,task['app'],Path(task['workspace']),env,prompt,None,task.get('model',''),task.get('effort',''),lambda **v:seen.update(v),execution)
+        result=through_limit(once,seen,record)
         record.update(status='complete',reply=connections.redact(str(result.get('reply') or ''))[:4000])
         usage=result.get('usage') or {}
         cost=usage.get('session_cost_usd',usage.get('cost_usd'))  # what the app reported this run cost, when it does
@@ -624,6 +627,29 @@ def run(ident):
                 tmp.write_text(json.dumps(history,ensure_ascii=False,indent=2),encoding='utf-8');tmp.replace(path)
         except OSError:pass
         if hasattr(lock,'close'):lock.close()
+
+
+LIMIT_PATIENCE=6*3600
+
+
+def through_limit(once,seen,record,patience=LIMIT_PATIENCE,sleep=time.sleep,now=time.time):
+    """A plan limit usually lifts within hours, and a run checks what is already done before acting (and saves as it
+    goes), so a run stopped by one waits for the reset and goes again: until the reset the app reported, or an hour at a
+    time, for up to six hours. A longer limit, such as a weekly one, is left to the next scheduled run and the bell."""
+    from workspace_ui import setup_error,SETUP_ERRORS
+    deadline=now()+patience
+    while True:
+        try:return once()
+        except Exception as error:
+            if setup_error(str(error))!=SETUP_ERRORS['limit']:raise
+            import workspace_usage
+            resets=[workspace_usage.timestamp(w.get('resets_at')) for w in seen.get('quota_windows') or []
+                    if isinstance(w,dict) and ((workspace_usage.number(w.get('used_percent')) or 0)>=100 or w.get('status')=='rejected')]
+            resets=[r for r in resets if r and r>now()]
+            wait=(max(resets)-now()+120) if resets else 3600
+            if now()+wait>deadline:raise
+            record['waited_for_limit']=record.get('waited_for_limit',0)+1
+            sleep(wait)
 
 
 def _lock(ident):

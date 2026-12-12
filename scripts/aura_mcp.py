@@ -21,6 +21,9 @@ import threading
 SCRIPTS = Path(__file__).resolve().parent
 PROTOCOLS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 LIMIT = 60000
+# The name each app gives itself when it connects (MCP clientInfo), confirmed in the apps' own builds. Add one only once
+# confirmed; an app not listed is credited as before, from the session variables in its environment.
+CLIENTS = {'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex'}
 WHERE = {'business': {'type': 'string', 'description': 'Organization ID from aura_map; optional with only one.'},
          'workspace': {'type': 'string', 'description': 'Workspace name from aura_map; optional.'}}
 TOOLS = [
@@ -88,6 +91,7 @@ def serve():
         try:
             if method == 'initialize':
                 roots['offered'] = isinstance((params.get('capabilities') or {}).get('roots'), dict)
+                roots['app'] = CLIENTS.get(str((params.get('clientInfo') or {}).get('name') or ''), '')
                 asked = params.get('protocolVersion')
                 result = {'protocolVersion': asked if asked in PROTOCOLS else PROTOCOLS[0], 'capabilities': {'tools': {}},
                           'serverInfo': {'name': 'aura', 'version': version()},
@@ -96,7 +100,7 @@ def serve():
             elif method == 'tools/list':result = {'tools': TOOLS}
             elif method == 'tools/call':
                 if roots['asked']:roots['asked'].wait(3)
-                result = call(params.get('name'), params.get('arguments') or {}, cwd, roots['folders'])
+                result = call(params.get('name'), params.get('arguments') or {}, cwd, roots['folders'], roots.get('app', ''))
             elif method == 'ping':result = {}
             else:
                 send({'jsonrpc': '2.0', 'id': ident, 'error': {'code': -32601, 'message': 'Method not found'}});return
@@ -138,10 +142,13 @@ def folder(uri):
     return path
 
 
-def call(name, arguments, cwd, roots=()):
+def call(name, arguments, cwd, roots=(), app=''):
     if name not in {t['name'] for t in TOOLS}:return text_result('Unknown AURA tool.', True)
     flags = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
     env = {**os.environ, 'PYTHONUTF8': '1', 'PYTHONIOENCODING': 'utf-8'}
+    # Saves name the app that called, from its own session variable only: an app started from another app's terminal
+    # inherits that app's variable, which would otherwise credit its work to the wrong app.
+    if app:env['AURA_HOST_APP'] = app
     try:
         done = subprocess.run([sys.executable, str(Path(__file__).resolve()), 'call'], input=json.dumps({'tool': name, 'args': arguments, 'cwd': cwd, 'roots': list(roots)}),
                               capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300, env=env, cwd=cwd, **flags)

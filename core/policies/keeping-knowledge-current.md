@@ -24,7 +24,7 @@ A grants watch is mostly things; a research watch is mostly understanding; a com
    - **adds** a genuinely new finding, after checking the collection's findings and its related findings: when one elsewhere already says it, add the evidence there and link it to this collection instead;
    - **changes nothing** (the most common outcome).
 
-   Status follows the evidence: `candidate` for a single or unverified source, `supported` when inspected evidence supports it, `contradicted` while materially challenged, `stale` when it is due for review and not yet rechecked. Strength comes from visible factors: independent sources (a repost is not a second source), source quality, replication, and conflicts. State them briefly in the finding. Keep the source's claim separate from the conclusion drawn from it, and never state a conclusion more strongly than its evidence.
+   Status follows the evidence: `candidate` for a single or unverified source, `supported` when inspected evidence supports it, `contradicted` while materially challenged, `stale` when it is due for review and not yet rechecked. Strength comes from visible factors: independent sources (a repost is not a second source), source quality, replication, and conflicts. State them briefly in the finding. Keep the source's claim separate from the conclusion drawn from it, and never state a conclusion more strongly than its evidence. A finding stays as short as its evidence allows; a later check may tighten its wording as well as qualify it.
 6. **Set when to look again.** Give each finding `extensions.businessos.review_after` matching how fast the subject moves: weeks for news and prices, months for research. A fact that depends on a future date (a deadline, an expected closing, a launch) is reviewed on that date.
 7. **Report only real change.** A run with material changes is surfaced to the person once; a run without them records coverage and stays quiet. A report may also briefly name a related area the person would likely want to follow (a neighbouring idea, a new kind of source, a question the findings raise) as a possible new watch or next thing to learn. Suggest it; never start one without them.
 
@@ -46,6 +46,7 @@ Upkeep runs inside the watch's own task when it is due (about monthly, or as the
 - findings past `review_after`, which are rechecked, confirmed, marked `stale` or retired;
 - findings challenged since the last upkeep;
 - findings that overlap, which are merged with the older one marked `superseded`;
+- a few findings rechecked against their saved quotes, favouring those no app but their writer has checked (`made_by` and `checked_by` in `show`): a model reviewing its own kind of writing misses its overreach, so another app's eyes catch the most. Each finding checked gets a fresh `reviewed_at`, and AURA notes who checked it;
 - dismissed results, which sharpen triage.
 
 Do not rewrite the watch's purpose without the person; suggest a change in the run's report instead. Nothing is deleted. Evidence that no current finding cites simply stops appearing in current views.

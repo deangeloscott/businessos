@@ -163,6 +163,12 @@ def origins(obj,index):
     return {origin((index.get(ref) or (None,))[0]) or ref for ref in source_ids(obj,index)}
 
 
+def who(producer):
+    """An app's name, or where AURA ran the work: enough to tell one writer or checker from another."""
+    if not isinstance(producer,dict):return ''
+    return str(producer.get('app') or {'chat':'a chat in AURA','task':'a scheduled task','agent':'an agent'}.get(producer.get('kind'),'') or '')
+
+
 def findings(bid,ident,limit=30,at=None):
     """Findings and source memory linked to a watch: what its things add up to, newest evidence first within each status."""
     from workspace_lifecycle import archived
@@ -187,6 +193,9 @@ def findings(bid,ident,limit=30,at=None):
         rows.append({'id':obj['id'],'title':headline(obj),'statement':str(obj.get('statement',''))[:800],'record':storage_ref(where),'status':obj.get('status'),'reviewed_at':obj.get('reviewed_at'),
                      'review_after':review,'needs_review':due,'updated_at':obj.get('updated_at'),'supersedes':bos.get('supersedes'),**({'kind':bos['kind']} if bos.get('kind') else {}),
                      'evidence':{'supports':count('supports')+count('derived_from'),'extends':count('extends'),'contradicts':count('contradicts')},
+                     # Who wrote it and who last checked it, so a recheck can favour findings no other app has checked.
+                     **({'made_by':who(made)} if (made:=(bos.get('work') or {}).get('producer')) else {}),
+                     **({'checked_by':who(bos['reviewed_by'])} if bos.get('reviewed_by') else {}),
                      'sources':len(origins(obj,index)),
                      # Researched for this collection, or linked in from another field it was researched for.
                      **({'linked_from':(bos.get('collection_refs') or [None])[0]} if (bos.get('collection_refs') or [ident])[0]!=ident else {})})

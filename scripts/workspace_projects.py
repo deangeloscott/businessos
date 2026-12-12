@@ -199,7 +199,11 @@ HARNESS_SESSIONS=(('CLAUDE_CODE_SESSION_ID','Claude Code'),('PI_SESSION_ID','Pi'
 
 
 def harness_session():
+    # AURA's tools say which app called them (AURA_HOST_APP): only that app's own variable counts, and an app that gives
+    # its commands no session ID (Codex) is still named.
+    host=os.environ.get('AURA_HOST_APP','').strip()
     for name,app in HARNESS_SESSIONS:
+        if host and app!=host and not (app is None and host in {'Pi','OMP'}):continue
         value=os.environ.get(name,'').strip()
         if not value or len(value)>4096:continue
         if name=='PI_SESSION_FILE':
@@ -213,8 +217,8 @@ def harness_session():
             except (OSError,ValueError):continue
             value=str(head.get('id') or '')
             app='OMP' if '.omp' in {part.lower() for part in path.parts} else 'Pi'
-        if value and len(value)<=200:return {'kind':'session','app':app,'id':value,'project_refs':[]}
-    return {}
+        if value and len(value)<=200 and (not host or app==host):return {'kind':'session','app':app,'id':value,'project_refs':[]}
+    return {'kind':'session','app':host,'project_refs':[]} if host else {}
 
 
 def producer_context(bid,producer=None):
@@ -261,6 +265,18 @@ def saved_during(bid,obj):
     if not context:return obj
     obj=json.loads(json.dumps(obj))
     obj.setdefault('extensions',{}).setdefault('businessos',{}).setdefault('work',{}).setdefault('producer',{k:context[k] for k in ('kind','id','app') if k in context})
+    return obj
+
+
+def note_review(bid,obj,existing):
+    """When a save moves a finding's reviewed_at, note who checked it, the same way a save notes who made it: mechanical,
+    from the context AURA or the app already gives, so a finding can say "checked by Codex" beside "made in Claude Code".
+    A check AURA can't place clears an earlier name rather than leave it wrong."""
+    if not obj.get('reviewed_at') or obj.get('reviewed_at')==existing.get('reviewed_at'):return obj
+    context=producer_context(bid)
+    obj=json.loads(json.dumps(obj));bos=obj.setdefault('extensions',{}).setdefault('businessos',{})
+    if context:bos['reviewed_by']={k:context[k] for k in ('kind','id','app') if k in context}
+    else:bos.pop('reviewed_by',None)
     return obj
 
 

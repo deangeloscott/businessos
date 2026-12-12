@@ -2840,11 +2840,17 @@ function madeIn(data,file=''){
     return `<p class="small-note made-in">Made in ${esc(chat.agent?appName(chat.agent)+', in AURA':'a conversation in AURA')}${esc(title)}<span data-made-services="chat=${esc(encodeURIComponent(p.id))}"></span> · <button class="text-button" data-chat="${esc(p.id)}">Open it</button></p>`;}
   if(p?.kind==='task')return `<p class="small-note made-in">Made by a scheduled task · <button class="text-button" data-open-schedule="${esc(p.id)}">Open it</button></p>`;
   if(p?.kind==='agent')return '<p class="small-note made-in">Made by an agent</p>';
-  if(p?.kind==='session'){setTimeout(fillServices,0);return `<p class="small-note made-in">Made directly in ${esc(p.app||'an AI app')}<span data-made-services="session=${esc(encodeURIComponent(p.id))}&amp;app=${esc(encodeURIComponent(p.app||''))}"></span></p>`;}
+  if(p?.kind==='session'){if(!p.id)return `<p class="small-note made-in">Made directly in ${esc(p.app||'an AI app')}</p>`;  // an app that names no session (Codex)
+    setTimeout(fillServices,0);return `<p class="small-note made-in">Made directly in ${esc(p.app||'an AI app')}<span data-made-services="session=${esc(encodeURIComponent(p.id))}&amp;app=${esc(encodeURIComponent(p.app||''))}"></span></p>`;}
   const target=state.data?.read_app_records===false?'':data?.id?`data-made-in-record="${esc(data.id)}"`:file?`data-made-in-file="${esc(file)}"`:'';
   return target?`<p class="small-note made-in"><button type="button" class="text-button" ${target}>Where was this made?</button></p>`:'';
 }
 window.auraMadeIn=madeIn;
+/* Who last checked a finding, named the way madeIn names who made it. */
+window.auraCheckedBy=p=>{
+  if(p?.kind==='chat'){const chat=(state.chatList||[]).find(c=>c.id===p.id)||(state.preferences?.chats||[]).find(c=>c.id===p.id)||{};return chat.agent?appName(chat.agent)+' in AURA':'a chat in AURA';}
+  return p?.app||(p?.kind==='task'?'a scheduled task':p?.kind==='agent'?'an agent':'');
+};
 /* The connected services behind a piece of work (Gmail, Stripe...), counted from its AI app's own records of the calls
    it made. Read after the page is drawn; nothing shows when none were called or the app's records cannot be read. */
 async function fillServices(){
