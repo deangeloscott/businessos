@@ -12,6 +12,7 @@
 - **Edit a project's overview by hand.** **Edit overview** (or **Arrange in sections**) on a project page groups its collections into named sections in your order.
 - **No empty business folders.** A new workspace no longer starts with empty folders for brand, offers, competitors and the like; each appears when something of that kind is saved.
 - **Run working files stay out of the way.** Scheduled runs keep their scripts, downloads and ledgers in the workspace's `runtime/work` folder, so a project's files show what people read.
+- **Corrections read as plain facts.** When a run corrects a finding, the finding now simply says what is true, as if written fresh; what the old wording got wrong is kept with the evidence for the correction, not in the finding's text.
 - **Words that fit any workspace.** A few places that said "your business" now say "workspace" or "your work", since AURA also holds research libraries and other kinds of work.
 
 ## 0.9.0 Alpha — 2026-12-08
