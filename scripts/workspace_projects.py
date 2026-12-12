@@ -194,7 +194,7 @@ def binding(bid,kind,ident):return load().get('bindings',{}).get(bid+'\0'+kind+'
 # Add an app here only after confirming the variable in that app; nothing is guessed or asked of the AI.
 # The session each AI app names in the environment of the commands it runs. Pi and OMP name the session's file;
 # its first line holds the session's ID.
-HARNESS_SESSIONS=(('CLAUDE_CODE_SESSION_ID','Claude Code'),('PI_SESSION_ID','Pi'),('PI_SESSION_FILE',None),
+HARNESS_SESSIONS=(('CLAUDE_CODE_SESSION_ID','Claude Code'),('CODEX_THREAD_ID','Codex'),('PI_SESSION_ID','Pi'),('PI_SESSION_FILE',None),
                   ('HERMES_SESSION_ID','Hermes'),('ANTIGRAVITY_CONVERSATION_ID','Google Antigravity'))
 
 
@@ -202,6 +202,9 @@ def harness_session():
     # AURA's tools say which app called them (AURA_HOST_APP): only that app's own variable counts, and an app that gives
     # its commands no session ID (Codex) is still named.
     host=os.environ.get('AURA_HOST_APP','').strip()
+    # One app started from another's terminal carries both apps' variables, and nothing in them says which is doing the
+    # work: name neither rather than guess (AURA's own launches clear the others; its tools know their app).
+    if not host and len({app or 'Pi' for name,app in HARNESS_SESSIONS if os.environ.get(name,'').strip()})>1:return {}
     for name,app in HARNESS_SESSIONS:
         if host and app!=host and not (app is None and host in {'Pi','OMP'}):continue
         value=os.environ.get(name,'').strip()
