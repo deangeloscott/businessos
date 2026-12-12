@@ -554,6 +554,11 @@ def run(ident):
         if not lock:record.update(status='skipped',error='The previous run was still going.');return
         if not (Path(task['workspace'])/'instances'/task['business_id']).is_dir():
             raise ValueError('This business is no longer in its workspace. Remove the task, or move the business back.')
+        import workspace_guidance
+        # The app reads the workspace's instruction files first, so they describe this folder before it starts, not only
+        # after (a copied workspace still names the folder it came from until AURA next writes them).
+        try:workspace_guidance.refresh(PRODUCT_ROOT,Path(task['workspace']))
+        except Exception:pass  # the run itself also has the workspace in its environment
         # The search path of the AURA that set the task up, where its app was found; the scheduler's own comes after.
         os.environ['PATH']=os.pathsep.join(dict.fromkeys(p for p in (task.get('path','')+os.pathsep+os.environ.get('PATH','')).split(os.pathsep) if p))
         import workspace_ui

@@ -21,7 +21,9 @@ def attachment_block(product, workspace):
     app used directly (not through AURA's chat) sees it too. AURA refreshes the map when it opens and after work changes it."""
     product = Path(product)
     return (START + f'\nFor organizational work, read `{product / "CONTEXT.md"}` once, unless AURA already gave you its text in this chat. AURA product folder: `{product}`.\n'
-            f'Organization workspace: `{workspace}`. Use AURA helpers with BUSINESSOS_WORKSPACE set to this folder. '
+            # No path here: a copied or moved workspace keeps this text until AURA next opens it, and models follow a written
+            # path over the folder they are in, so work in the copy would land in the original.
+            'Organization workspace: the project folder that holds this file. Use AURA helpers with BUSINESSOS_WORKSPACE set to that folder. '
             'Resolve the intended business; do not guess across businesses.\n'
             'The user owns this workspace. Customize its optional visual interface in an organization-owned copy, '
             f'using `{product / "docs/visual-workspace.md"}`.\n' + workspace_map(product, workspace) + END)

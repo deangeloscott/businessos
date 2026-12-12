@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **A copied workspace saves to itself.** The note AURA keeps in a workspace for your AI apps now names "the project folder that holds this file" instead of a written path, so an AI opened in a copied or moved workspace saves there, not into the original. Scheduled runs also update that note before they start, not only after.
 - **A collection's overview stays current.** The overview and section introductions at the top of a collection are its readable page, and each scheduled run now keeps them up to date when what it found changes what a section explains, saying when and why it changed. Earlier, the page stayed as first written unless you edited it. Rewriting an introduction never empties a section.
 - **How often to check it, and why.** A collection can say how often it should be checked (daily to yearly) and why, for example "weekly: new releases arrive every week". When a topic speeds up or quiets down, the run changes the advice with its reason, and the earlier advice stays visible. If the scheduled task behind it runs at a very different pace, the collection says so, with **Change in chat**.
 - **Every three months.** Scheduled tasks on the computer's own scheduler can now repeat every three months (January, April, July and October), for topics that change slowly.

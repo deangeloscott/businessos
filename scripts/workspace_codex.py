@@ -148,7 +148,7 @@ def attach(product, workspace):
         raise ValueError('The AURA Skill points outside this workspace. Ask your AI to check it.')
     header = '---\nname: viraltrac-aura\ndescription: Reuse saved AURA business context and operating knowledge for organizational work.\n---\n'
     # Straight to the shared guidance: a pointer to the product Skill only sends the model one more hop to the same file.
-    pointer = marker + f'\nRead `{product / "CONTEXT.md"}` once, unless its current contents are already loaded. It is AURA\'s shared guidance.\n' + f'AURA product: `{product}`. Organization workspace: `{workspace}`.\n'
+    pointer = marker + f'\nRead `{product / "CONTEXT.md"}` once, unless its current contents are already loaded. It is AURA\'s shared guidance.\n' + f'AURA product: `{product}`. Organization workspace: the project folder that holds this Skill.\n'
     ending = '<!-- /AURA native Skill pointer -->'
     skill_text = header + pointer + ending + '\n'
     if skill.exists():
