@@ -67,28 +67,48 @@ def readable():
     return out[:5]
 
 
-def _topics(workspace):
-    """A workspace's organizations and main collections, as a few words for a description."""
-    import workspace_collections as collections
-    parts = []
+LEAD = ("The person's own knowledge in AURA: researched, sourced, dated findings (often newer than your training) plus their "
+        "work, decisions and files. Check it before answering from memory or the web when a request is about their work or "
+        "something they keep knowledge on")
+TAIL = ". A starting point, not a limit. A request that only mentions one of these in passing, or is unrelated, doesn't need it."
+BARE = ". A starting point, not a limit. An unrelated request doesn't need it."  # when no topics can be named
+LIMIT = 1000  # apps cut or reject longer skill descriptions
+
+
+def _organizations(workspace):
+    """A workspace's organizations, each with its id and name."""
     try:
         with workspace_scope(workspace['path']):
-            for business in business_directory()[:2]:
-                rows = sorted((r for r in collections.inventory(business['id'])['items'] if not r.get('unavailable')), key=lambda r: -r['current_count'])
-                names = [r['name'].split(' · ', 1)[-1] for r in rows[:5]]
-                parts.append({'id': business['id'], 'name': business.get('name') or business['id'], 'topics': names})
-    except (OSError, ValueError, KeyError):pass
-    return parts
+            return [{'id': b['id'], 'name': b.get('name') or b['id']} for b in business_directory()]
+    except (OSError, ValueError, KeyError):return []
+
+
+def _named(places):
+    """Each organization with every topic it keeps, sharing the description's room evenly. The topics come from what each
+    person saved and follow it as it changes, so the app can recognise a question on any of them."""
+    import workspace_summary
+    rows = [(w, b) for w, orgs in places for b in orgs]
+    if not rows:return ''
+    room = LIMIT - len(LEAD) - len(TAIL) - 2
+    share = max(0, room // len(rows) - 4)
+    parts = []
+    for workspace, b in rows:
+        with workspace_scope(workspace['path']):
+            kept = workspace_summary.topics(b['id'], max(0, share - len(b['name'])))
+        parts.append(b['name'] + (f' ({kept})' if kept else ''))
+    text = ' | '.join(parts)
+    while len(text) > room and parts:  # many organizations: names only, then as many as fit
+        parts = [p.split(' (', 1)[0] for p in parts] if any(' (' in p for p in parts) else parts[:-1]
+        text = ' | '.join(parts)
+    return text
 
 
 def skill_text():
     """The personal AURA skill, written from what is saved now."""
-    places = [(w, _topics(w)) for w in readable()]
-    named = '; '.join(f"{b['name']}" + (f" ({', '.join(b['topics'])})" if b['topics'] else '') for _, rows in places for b in rows)
-    description = ("The person's saved knowledge and working memory in AURA: their businesses, projects, research findings, decisions and files. "
-                   "Use it when a request touches their own work or a topic they keep knowledge on" + (f": {named}" if named else '') +
-                   ". Saved knowledge is a starting point, not a limit. Ignore it for unrelated work.")
-    if len(description) > 1000:description = description[:997].rstrip() + '…'
+    places = [(w, _organizations(w)) for w in readable()]
+    named = _named(places)
+    description = LEAD + (f": {named}" + TAIL if named else BARE)
+    if len(description) > LIMIT:description = description[:LIMIT - 3].rstrip() + '…'
     py, product = helper_python().as_posix(), PRODUCT_ROOT
     lines = ["When this app has AURA's tools (aura_map, aura_search, aura_open, aura_save, aura_collection), use them; the commands below do the same.",
              f"Run AURA's helpers with `{py}`.", f"Read `{product / 'CONTEXT.md'}` once unless its contents are already loaded; it is AURA's shared guidance."]

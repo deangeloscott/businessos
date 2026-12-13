@@ -215,7 +215,7 @@ def remember(business_id,payload):
             obj=saved_during(bid,obj)
         if typ=='Insight' and existing:
             from workspace_projects import note_review
-            obj=note_review(bid,obj,existing)
+            obj=note_review(bid,obj,existing,ts)
         if typ=='Asset':
             from workspace_projects import note_asset_save
             obj=note_asset_save(bid,obj)
@@ -251,14 +251,20 @@ def remember(business_id,payload):
         feedback=record(bid,[row for row in prepared if not (stated and row['key']=='said')],snapshots)
     except (OSError,ValueError,TypeError,KeyError):feedback=[]
 
-    # A changed finding names the others resting on its sources, where the same fact may need the same correction.
-    check_also={}
+    # A changed finding names what readers see first that may still say the old thing (its kept headline, the field-page
+    # sections citing it) and the others resting on its sources, where the same fact may need the same correction.
+    check_also={};in_step={}
     for row in [r for r in prepared if r['type']=='Insight' and r['existing'] and r['object'].get('statement')!=r['existing'].get('statement')][:5]:
         try:
             from workspace_collections import finding_context
-            shared=[{k:x[k] for k in ('kind','id','title','collection_id') if k in x} for x in finding_context(bid,row['id'])['shared_sources'][:6]]
-        except (OSError,ValueError,KeyError,TypeError):shared=[]
+            context=finding_context(bid,row['id'])
+        except (OSError,ValueError,KeyError,TypeError):context={}
+        shared=[{k:x[k] for k in ('kind','id','title','collection_id') if k in x} for x in (context.get('shared_sources') or [])[:6]]
         if shared:check_also[row['id']]=shared
+        title=((row['object'].get('extensions') or {}).get('businessos') or {}).get('title')
+        kept=title if title and 'title' not in row['content'] else None
+        sections=[{'collection_id':p['collection_id'],'collection':p['collection'],'section':s} for p in context.get('places') or [] for s in p.get('sections') or []][:6]
+        if kept or sections:in_step[row['id']]={**({'title':kept} if kept else {}),**({'sections':sections} if sections else {})}
     rows=[{
         'key':row['key'],'id':row['id'],'object_type':row['type'],
         'operation':'updated' if row['existing'] else 'created','removed_fields':list(row['remove_fields']),'path':storage_ref(row['path'])
@@ -266,6 +272,9 @@ def remember(business_id,payload):
     return {
         'format_version':'1.0','status':'persisted','business_id':bid,'objects':rows,'receipt':_receipt(rows),
         'corrections':corrections,'memory_feedback':[r['id'] for r in feedback],
+        **({'keep_in_step':{'note':"A finding's wording changed, but its headline was kept and these field-page sections cite it. If one still states what "
+                                   'the new wording changes, update it the same way (the headline with "title", a section in its collection\'s outline); otherwise leave it.',
+                            'by_finding':in_step}} if in_step else {}),
         **({'check_also':{'note':'These rest on the same sources as a finding whose statement changed. If one states the same fact, give it the same correction; otherwise leave it.','by_finding':check_also}} if check_also else {}),
         'validation':{'status':'clean' if not existing else 'no new problems','warnings':warnings[:5],'canonical_object_counts':counts,
                       **({'existing_problems':existing_problems(existing)} if existing else {}),'scope':'Schema, reference/provenance integrity and organization isolation; not factual accuracy, artifact quality, deployment or measured effect.'},

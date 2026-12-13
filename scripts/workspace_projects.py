@@ -271,15 +271,23 @@ def saved_during(bid,obj):
     return obj
 
 
-def note_review(bid,obj,existing):
-    """When a save moves a finding's reviewed_at, note who checked it, the same way a save notes who made it: mechanical,
-    from the context AURA or the app already gives, so a finding can say "checked by Codex" beside "made in Claude Code".
-    A check AURA can't place clears an earlier name rather than leave it wrong."""
-    if not obj.get('reviewed_at') or obj.get('reviewed_at')==existing.get('reviewed_at'):return obj
-    context=producer_context(bid)
+def note_review(bid,obj,existing,at=None):
+    """When a save moves a finding's reviewed_at, or rewords it, note who did it and when the save really happened, the
+    same way a save notes who made it: mechanical, from the context AURA or the app already gives, so a finding can say
+    "checked by Codex" beside "made in Claude Code", and a rewording is never credited to whoever checked the old text.
+    The times are AURA's own clock, beside the reviewed_at the AI wrote. Work AURA can't place is recorded without a
+    name rather than credited to an earlier one."""
+    reviewed=bool(obj.get('reviewed_at')) and obj.get('reviewed_at')!=existing.get('reviewed_at')
+    title=lambda o:((o.get('extensions') or {}).get('businessos') or {}).get('title')
+    reworded=bool(existing) and (obj.get('statement')!=existing.get('statement') or title(obj)!=title(existing))
+    if not (reviewed or reworded):return obj
+    context=producer_context(bid);at=at or now()
     obj=json.loads(json.dumps(obj));bos=obj.setdefault('extensions',{}).setdefault('businessos',{})
-    if context:bos['reviewed_by']={k:context[k] for k in ('kind','id','app') if k in context}
-    else:bos.pop('reviewed_by',None)
+    name={k:context[k] for k in ('kind','id','app') if k in context} if context else {}
+    if reviewed:
+        if name:bos['reviewed_by']={**name,'at':at}
+        else:bos.pop('reviewed_by',None)
+    if reworded:bos['changed_by']={**name,'at':at}
     return obj
 
 

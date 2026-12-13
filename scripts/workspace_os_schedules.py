@@ -583,7 +583,9 @@ def run(ident):
         execution.aura_title=(task['name']+' · scheduled')[:80]
         # Apps that title a chat by its first words (Codex here) show the task's name.
         prompt=(f"{task['name']} (scheduled run)\n\nThis is an unattended scheduled run of “{task['name']}” for AURA business {task['business_id']}, with no one watching. "
-                "Check what is already done before acting, and don't repeat anything that already happened.\n\n"+task['prompt']+_holdings(task))
+                "Check what is already done before acting, and don't repeat anything that already happened. "
+                "Nobody can answer a question during it: decide what is safe and within the task yourself, and report anything "
+                "you left for the person as left, not as a question.\n\n"+task['prompt']+_holdings(task))
         if task['app']=='codex':
             sandbox={'full':'danger-full-access','read-only':'read-only','workspace-write':'workspace-write'}.get(execution.permission)
             if sandbox:command[-1:-1]=['--sandbox',sandbox]

@@ -196,6 +196,7 @@ def findings(bid,ident,limit=30,at=None):
                      # Who wrote it and who last checked it, so a recheck can favour findings no other app has checked.
                      **({'made_by':who(made)} if (made:=(bos.get('work') or {}).get('producer')) else {}),
                      **({'checked_by':who(bos['reviewed_by'])} if bos.get('reviewed_by') else {}),
+                     **({'reworded_by':who(bos['changed_by']) or 'unknown'} if bos.get('changed_by') else {}),
                      'sources':len(origins(obj,index)),
                      # Researched for this collection, or linked in from another field it was researched for.
                      **({'linked_from':(bos.get('collection_refs') or [None])[0]} if (bos.get('collection_refs') or [ident])[0]!=ident else {})})

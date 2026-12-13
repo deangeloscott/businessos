@@ -465,8 +465,30 @@ def holdings(bid, *, limit=10, index=None):
     return '\n'.join(lines)
 
 
+def topics(bid, room, *, index=None):
+    """Every collection this organization keeps, by name and in its own order, in at most `room` characters: what lets an
+    app recognise a question on any of them, not only on the biggest. When they don't all fit, the fullest are named in
+    that order and the rest counted, so the text gets shorter as a workspace grows instead of dropping topics silently."""
+    try:rows = [r for r in collections.inventory(bid, index=index)['items'] if not r.get('unavailable')]
+    except (OSError, ValueError, KeyError):return ''
+    try:listed = collections.projects.list_projects(bid)
+    except (OSError, ValueError):listed = []
+    order = [ref for p in listed for section in (p.get('outline') or {}).get('sections') or [] for ref in section.get('refs') or []]
+    place = {ref: n for n, ref in enumerate(dict.fromkeys(order))}
+    rows.sort(key=lambda r: (place.get(r['id'], len(place)), -r['current_count'], r['name'].casefold()))
+    names = list(dict.fromkeys(r['name'].split(' · ', 1)[-1] for r in rows))
+    if len('; '.join(names)) <= room:return '; '.join(names)  # semicolons: topic names often contain commas
+    size = {r['name'].split(' · ', 1)[-1]: r['current_count'] for r in rows}
+    kept = list(names)
+    while kept:
+        text = '; '.join(kept) + f'; and {len(names) - len(kept)} more'
+        if len(text) <= room:return text
+        kept.remove(min(reversed(kept), key=lambda n: size.get(n, 0)))  # the emptiest goes first; ties drop from the end
+    return f'{len(names)} topics' if len(f'{len(names)} topics') <= room else ''
+
+
 def _covers(workspace):
-    """A readable workspace in one line: its name, what it is for, and its main collections."""
+    """A readable workspace in one line: its name, what it is for, and what it keeps."""
     name = workspace['name']
     try:
         from _common import business_directory
@@ -475,9 +497,8 @@ def _covers(workspace):
             for business in business_directory()[:2]:
                 record = next((o for o, _ in object_index(business['id']).values() if o.get('object_type') == 'Business'), {})
                 about = ' '.join(str(record.get('description') or '').split())
-                topics = sorted((r for r in collections.inventory(business['id'])['items'] if not r.get('unavailable')), key=lambda r: -r['current_count'])
-                names = [r['name'].split(' · ', 1)[-1] for r in topics[:6]]
-                parts.append((about[:160] + ('…' if len(about) > 160 else '') if about else '') + (' Topics: ' + ', '.join(names) + ('…' if len(topics) > 6 else '') if names else ''))
+                kept = topics(business['id'], 300)
+                parts.append((about[:160] + ('…' if len(about) > 160 else '') if about else '') + (' Topics: ' + kept if kept else ''))
         return name + (': ' + ' '.join(p for p in parts if p).strip() if any(parts) else '')
     except (OSError, ValueError, KeyError):return name
 
