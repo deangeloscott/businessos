@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 Alpha — 2026-12-13
 - **Nothing is left pointing at a deleted AURA.** If you open a copy of AURA to try it and later delete it, the AURA you use takes back what pointed at the copy: the skill in your AI apps, and the sign-in entry when its workspace is gone too. A folder only counts as gone when its drive is connected, so an unplugged drive is never mistaken for a deleted folder.
 - **Helpers save to the workspace they run in.** When an AI app runs one of AURA's helpers inside a workspace folder without saying which workspace, the helper now uses that folder. Earlier it fell back to AURA's own folder, so a small model that skipped the setting could save somewhere unexpected.
 - **A second model checks what was saved.** A new recipe shows how to have a different AI app check saved findings against their sources, and when to stop.
