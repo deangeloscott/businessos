@@ -337,9 +337,12 @@ def governed(where, change):
 
 
 def tool_save(cwd, args):
-    if isinstance(args.get('change'), dict) and args['change'].get('help'):return governed(choose(cwd, args), args['change'])
+    change = args.get('change') if isinstance(args.get('change'), dict) else {}
+    if change.get('help'):return governed(choose(cwd, args), change)
     where = choose(cwd, args, change=True)
-    return f"Saved in {where['workspace']} (business {where['id']}):\n" + _save(where, args)
+    # A view's status only reads; everything else here saves.
+    reading = change.get('helper') == 'asset_view' and (change.get('options') or {}).get('action') == 'status'
+    return (f"In {where['workspace']} (business {where['id']}):\n" if reading else f"Saved in {where['workspace']} (business {where['id']}):\n") + _save(where, args)
 
 
 def _save(where, args):

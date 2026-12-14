@@ -39,8 +39,11 @@ export async function openFile(ctx){
 }
 /* Where the file is shown natively: an app's artifact or published page, a view of this file kept in step with it. */
 function views(info){
-  const rows=(info.views||[]).filter(v=>v.url);if(!rows.length)return '';
-  return `<p class="small-note file-views">Also shown in ${rows.map(v=>`<a href="${esc(v.url)}" target="_blank" rel="noopener noreferrer" title="${esc([v.version&&'Version '+v.version,v.synced_at&&'In step '+new Date(v.synced_at).toLocaleString()].filter(Boolean).join(' · '))}">${esc(v.app)} ↗</a>${v.status==='unavailable'?' (no longer available)':v.file_changed_since?' (this file changed since)':''}`).join(' · ')}</p>`;
+  const rows=info.views||[];if(!rows.length)return '';
+  const state=v=>v.status==='unavailable'?' (no longer available)':v.edited_in_app?' (edited there since)':v.file_changed_since?' (this file changed since)':'';
+  const tip=v=>[v.version&&'Version '+v.version,v.synced_at&&'In step '+new Date(v.synced_at).toLocaleString(),v.last_note].filter(Boolean).join(' · ');
+  // Web views open in the browser; a view that lives in an app on this computer is named, not linked.
+  return `<p class="small-note file-views">Also shown in ${rows.map(v=>(/^https?:\/\//.test(v.url||'')?`<a href="${esc(v.url)}" target="_blank" rel="noopener noreferrer" title="${esc(tip(v))}">${esc(v.app)} ↗</a>`:`<span title="${esc(tip(v))}">${esc(v.app)}</span>`)+esc(state(v))).join(' · ')}</p>`;
 }
 async function render(view){
   if(!live(view))return;destroyWidgets(view);const info=view.info;

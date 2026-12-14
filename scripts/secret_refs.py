@@ -94,7 +94,9 @@ def resolve(ref, timeout=TIMEOUT):
         raise ValueError(f'{name} couldn’t be started: {error.strerror or error}.') from None
     if done.returncode:
         # Its own words, which say "not signed in" or "no such item"; never the value, which a failed read doesn't have.
-        reason = ' '.join((done.stderr or done.stdout or '').split())[:200]
+        reason = ' '.join((done.stderr or done.stdout or '').split())
+        # The tool's own words often name the signed-in account; the reason is shown in AURA and may reach an AI app.
+        reason = re.sub(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+', 'your account', reason)[:200]
         raise ValueError(f'{name} couldn’t read it' + (f': {reason}' if reason else '. Check that you’re signed in and can open that item.'))
     value = done.stdout.strip('\r\n')
     if kind == 'bws':
