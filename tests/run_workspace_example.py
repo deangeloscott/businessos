@@ -1,4 +1,5 @@
 """The example business: invented, labelled, built through the normal validated helpers, and kept apart from real workspaces."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json,os,re,subprocess,sys,tempfile,threading,urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path

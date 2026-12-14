@@ -228,10 +228,33 @@ def _real(path):
     return Path(path).resolve()
 
 
+_AROUND={}
+
+
+def _workspace_around(folder):
+    """The AURA workspace a command runs inside, if any. An AI app works in the workspace folder, and its guidance names
+    "the project folder that holds this file"; when a model then runs a helper without saying which workspace, it
+    means that one, not AURA's own folder or another workspace selected elsewhere."""
+    key=str(folder)
+    if key in _AROUND:return _AROUND[key]
+    try:
+        product=_real(str(PRODUCT_ROOT))
+        for candidate in [folder,*folder.parents][:8]:
+            if (candidate/'.businessos/workspace.json').is_file() and _real(str(candidate))!=product:
+                _AROUND[key]=found=_real(str(candidate));return found
+    except OSError:pass
+    return None  # not remembered: a workspace made here later is still found
+
+
 def _raw_workspace_root():
     scoped=_WORKSPACE_SCOPE.get()
     if scoped:return Path(scoped)
-    raw=os.environ.get(_WORKSPACE_ENV) or _read_workspace_link().get('workspace_root')
+    raw=os.environ.get(_WORKSPACE_ENV)
+    if not raw:
+        try:here=_workspace_around(Path.cwd())
+        except OSError:here=None
+        if here:return here
+        raw=_read_workspace_link().get('workspace_root')
     if not raw: return PRODUCT_ROOT
     p=Path(os.path.expanduser(os.path.expandvars(str(raw))))
     return _real(str(p)) if p.is_absolute() else _real(str(PRODUCT_ROOT/p))

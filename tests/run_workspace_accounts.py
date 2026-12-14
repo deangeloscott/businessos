@@ -1,4 +1,5 @@
 """Accounts and continuing at reset: the parts where a mistake would cost a working sign-in or repeat work."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import base64
 import json
 import os

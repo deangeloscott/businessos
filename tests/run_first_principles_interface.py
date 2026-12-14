@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Protect first-principles AURA organization entry and memory mechanics."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json,os,tempfile,sys
 

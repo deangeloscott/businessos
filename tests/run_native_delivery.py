@@ -1,4 +1,5 @@
 """Native steering acknowledgements, follow-up ownership and named OMP accounts without inference."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json,os,sys,tempfile,threading,time
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'scripts'))

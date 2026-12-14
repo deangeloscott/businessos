@@ -1,4 +1,5 @@
 """One upgrade/copy/export/restore journey, without models or provider accounts."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 from urllib.request import Request, urlopen

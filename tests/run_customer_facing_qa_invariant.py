@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Protect strong customer-facing QA as reusable expertise, not execution orchestration."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import sys
 

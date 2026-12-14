@@ -17,6 +17,7 @@ import time
 import subprocess
 
 from _common import PRODUCT_ROOT, helper_python, workspace_scope, business_directory, write_json_atomic
+from workspace_startup import gone
 
 NAME = 'viraltrac-aura'
 MARK = '<!-- AURA personal skill: written and kept current by AURA. Remove it in AURA > AI apps. -->'
@@ -167,8 +168,11 @@ def refresh_skills(home=None):
             source = path if path.is_file() else previous
             current = source.read_text(encoding='utf-8') if source else ''
             if MARK not in current:continue  # not added, or not AURA's
-            # Opening a development copy must not retarget personal skills installed by the person's daily AURA.
-            if str(PRODUCT_ROOT / 'CONTEXT.md') not in current and not any(str(p/'CONTEXT.md') in current for p in daily_owners()):continue
+            # Opening a development copy must not retarget personal skills installed by the person's daily AURA, but a
+            # skill naming an AURA folder that was deleted or moved can never work again, so the AURA in use takes it over.
+            named = re.search(r'`([^`]*CONTEXT\.md)`', current)
+            if (str(PRODUCT_ROOT / 'CONTEXT.md') not in current and not any(str(p/'CONTEXT.md') in current for p in daily_owners())
+                    and not (named and gone(named.group(1)))):continue
             text = text if text is not None else skill_text()
             if current != text or source != path:
                 path.parent.mkdir(parents=True, exist_ok=True)

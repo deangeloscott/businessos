@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Focused regressions for durable Asset truth, evidence origin, and optional receipts."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json,os,subprocess,sys,tempfile
 

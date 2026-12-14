@@ -1,4 +1,5 @@
 """A skill file, a shared skill, a disabled skill and native discovery are different facts. No model calls."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json,os,sys,tempfile
 from pathlib import Path
 from unittest.mock import patch

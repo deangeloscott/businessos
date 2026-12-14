@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regression coverage for durable memory plus one-way optional work receipts."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json,shutil,subprocess,sys
 

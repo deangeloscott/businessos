@@ -1,4 +1,5 @@
 """Continue in another app and the built-in terminal: real terminals, honest handoffs, verified imports, linked chats."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json,os,sys,tempfile,textwrap,threading,time
 from pathlib import Path
 from unittest.mock import patch

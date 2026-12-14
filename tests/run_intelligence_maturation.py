@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regression checks for durable intelligence without semantic/runtime control."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json,sys
 ROOT=Path(__file__).resolve().parents[1]

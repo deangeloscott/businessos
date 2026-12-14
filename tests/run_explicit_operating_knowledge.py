@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Protect explicit organization-authored Workflow knowledge as first-class AURA state."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import os,sys,tempfile
 

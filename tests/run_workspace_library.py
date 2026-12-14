@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Read-only discovery, package identity, and native result boundaries."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json
 import os

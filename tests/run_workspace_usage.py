@@ -1,4 +1,5 @@
 """Usage accounting: missing data, duplicate events, cumulative costs and isolation."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json
 import os

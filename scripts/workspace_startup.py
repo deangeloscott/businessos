@@ -396,6 +396,15 @@ def trust_launchers(*roots):
     return cleared
 
 
+def gone(path):
+    """A folder or file that was deleted or moved, as opposed to one on a drive that isn't connected right now: what
+    pointed at it can never work again, so the AURA in use takes it over instead of leaving it to fail unseen."""
+    try:
+        target = Path(path)
+        return target.is_absolute() and Path(target.anchor).exists() and not target.exists()
+    except (OSError, ValueError, TypeError):return False
+
+
 def takes_over(product, old):
     """Whether AURA opening from `product` takes over what was set up to open the AURA folder `old`. A Git checkout is
     someone working on AURA: opening it to try a change leaves another AURA folder that is still there as what the
@@ -404,11 +413,12 @@ def takes_over(product, old):
     return old == product or not (product / '.git').exists() or not (old / 'scripts/open_aura.py').is_file()
 
 
-def follow(product, launch_target=None):
+def follow(product, launch_target=None, workspace=None):
     """When AURA opens from another folder (a new version unpacked beside the old one), "Start AURA when I sign in"
     follows it, so the old folder doesn't start at the next sign-in and its scheduled tasks don't move back to it.
     An automatic update keeps the original launcher, which already opens the current version. AURA's shortcut follows
-    the same way."""
+    the same way. An entry whose workspace was deleted or moved would start nothing useful at sign-in, so it opens
+    this AURA and the workspace it has open instead."""
     product = Path(product).resolve()
     # AURA's own update copies are cleared once unused, so what starts AURA moves off them to this folder.
     copies = (state_dir() / 'updates/versions').resolve()
@@ -423,6 +433,9 @@ def follow(product, launch_target=None):
             except (OSError, ValueError, subprocess.SubprocessError):pass  # the old shortcut still opens the old folder
     current = status()
     if not current.get('enabled') or not current.get('product') or not current.get('workspace'):return False
+    if workspace and gone(current['workspace']) and Path(workspace).is_dir():
+        configure(True, product, workspace)
+        return True
     if opens_here(Path(current['product']).resolve()) or not takes_over(product, current['product']):return False
     configure(True, product, current['workspace'])
     return True

@@ -1,4 +1,5 @@
 """Focus and focus areas: valid built-ins, safe overrides, bounded context, and measurable goals that notify once."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import os,sys,tempfile
 from pathlib import Path
 from unittest.mock import patch

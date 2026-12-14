@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regression checks for the maintainer-only real-world qualification library and focused Workflow diagnostic entry."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json, os, subprocess, sys, tempfile
 

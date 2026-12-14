@@ -1,4 +1,5 @@
 """Repeated work stays scoped, current, recoverable and safe under retries and conflicts."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json,os,sys,tempfile,threading,subprocess
 from pathlib import Path
 from unittest.mock import patch

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Packaging boundary checks; native archive/first-use proof runs on each OS."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import hashlib
 import json

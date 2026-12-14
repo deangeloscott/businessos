@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Updater boundaries: real staged bytes, bad archives, idle gating, and failed starts."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import io
 import json

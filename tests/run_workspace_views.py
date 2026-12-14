@@ -1,4 +1,5 @@
 """Map, chart, board and running views: the parts where a mistake would leak data, mislead, or break offline."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import io,json,os,sys,tempfile,time
 from pathlib import Path
 from unittest.mock import patch

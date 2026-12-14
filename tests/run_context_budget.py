@@ -4,6 +4,7 @@
 Measures the shared guidance, the bundled and personal skills, and AURA's tool definitions. A ceiling is raised only
 on purpose, when the added words earn their place; a failure here asks that question, it doesn't forbid growth.
 """
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json
 import os

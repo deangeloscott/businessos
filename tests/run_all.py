@@ -5,6 +5,7 @@ Run every product-owned regression even when one fails so one local execution re
 the complete failure set. Qualification-harness self-tests run separately under
 `qualification/self_test.py` and are not counted as AURA product tests.
 """
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import argparse
 from pathlib import Path
 import os,subprocess,sys,time
@@ -18,14 +19,11 @@ for name in ('CLAUDE_CODE_SESSION_ID','PI_SESSION_ID','PI_SESSION_FILE','HERMES_
 # Legacy fixtures use repository-relative paths. Never follow a user's selected
 # workspace; individual external-workspace suites set their own isolated roots.
 env['BUSINESSOS_WORKSPACE']=str(ROOT)
-# Tests keep their settings, history and recent-workspace list away from the person's own AURA.
-import shutil,tempfile
-state=tempfile.mkdtemp(prefix='aura-tests-state-');env['AURA_STATE_DIR']=state
-# Personal skill refreshes and native configuration checks must never touch the person's real app homes.
-test_home=Path(state)/'home';test_home.mkdir()
-env.update(USERPROFILE=str(test_home),HOME=str(test_home),CODEX_HOME=str(test_home/'.codex'),
-           CLAUDE_CONFIG_DIR=str(test_home/'.claude'),PI_CODING_AGENT_DIR=str(test_home/'.pi/agent'),
-           HERMES_HOME=str(test_home/'.hermes'))
+# Tests keep their settings, the AI apps' homes, the sign-in entry and AppData away from the person's own computer.
+sys.path.insert(0,str(ROOT/'tests'))
+import shutil
+from _isolation import isolate
+isolate(env);state=env['AURA_STATE_DIR']
 TESTS=[
     'tests/run_viraltrac_connection.py',
     'tests/run_distribution.py',

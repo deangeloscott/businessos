@@ -1,4 +1,5 @@
 """The world feed: what the aura view draws. Read-only, bounded, and built only from saved records."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import hashlib,json,os,subprocess,sys,tempfile
 from pathlib import Path
 from unittest.mock import patch

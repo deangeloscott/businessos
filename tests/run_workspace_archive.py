@@ -1,4 +1,5 @@
 """Archive/recovery parity and chat-scoped native permissions, without a model request."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 from http.server import ThreadingHTTPServer

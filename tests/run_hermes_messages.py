@@ -2,6 +2,7 @@
 else stay for you to add; an open phone chat updates from Hermes's records; one message at a time while Hermes is
 answering the phone; notices go to your phone only while you're away, through Hermes's own send command. Also the
 small helpers that came with it: screen-control tools, where each app keeps its conversations, and the other apps."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json,os,sqlite3,sys,tempfile,textwrap,time
 from pathlib import Path
 from unittest.mock import patch

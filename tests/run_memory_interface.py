@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Protect AURA memory as a first-class primitive independent of Runs/contracts."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json,os,sys,tempfile
 

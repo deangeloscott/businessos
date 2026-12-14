@@ -2186,7 +2186,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
     def follow_product(self):
         import workspace_os_schedules
         for step in (workspace_os_schedules.follow,
-                     lambda:workspace_startup.follow(PRODUCT_ROOT, workspace_updates.launch_target),
+                     lambda:workspace_startup.follow(PRODUCT_ROOT, workspace_updates.launch_target, workspace_root()),
                      lambda:any(r.get('status','pending')=='pending' for r in workspace_resume.pending()) and self.resume_wake()):
             try:step()
             except (OSError, ValueError, subprocess.SubprocessError) as error:

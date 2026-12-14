@@ -1,4 +1,5 @@
 """Shared context, goal continuity and composer boundaries without model calls."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 from urllib.request import Request,urlopen

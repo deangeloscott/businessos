@@ -1,4 +1,5 @@
 """Real local HTTP + isolated workspace: pairing, tenancy, credentials and CLI access."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json
 import os
 from pathlib import Path

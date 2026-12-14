@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Protect durable attention/platform history without making age or attention an execution gate."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json, shutil, subprocess, sys
 

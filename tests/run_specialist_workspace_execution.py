@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regressions for governed specialist execution and external-workspace media paths."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json, os, subprocess, sys, tempfile
 

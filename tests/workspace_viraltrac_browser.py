@@ -5,6 +5,7 @@ Playwright separately, or set AURA_PLAYWRIGHT_MODULE to its module directory.
 Run: python tests/workspace_viraltrac_browser.py
 The ViralTrac dashboard's own approval UI is covered in its component tests.
 """
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json
 import os
 from pathlib import Path

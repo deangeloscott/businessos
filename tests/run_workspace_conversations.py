@@ -1,4 +1,5 @@
 """Independent real processes, exact Stop ownership, and cross-workspace recovery."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json, os, sys, tempfile, time, threading
 from http.server import ThreadingHTTPServer

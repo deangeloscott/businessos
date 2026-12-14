@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regression: AURA remembers work without fabricating AURA contract execution."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json, shutil, subprocess, sys
 

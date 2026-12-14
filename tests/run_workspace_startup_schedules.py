@@ -1,4 +1,5 @@
 """Verify opt-in login launch and read-only discovery of real scheduler formats."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 import json

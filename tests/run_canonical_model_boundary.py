@@ -6,6 +6,7 @@ but durable reads/writes/context must stay inside the explicit organization-owne
 Auxiliary runtime/config/package schemas must not quietly become required business state.
 This regression protects those boundaries, not today's exact object count.
 """
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json,sys
 

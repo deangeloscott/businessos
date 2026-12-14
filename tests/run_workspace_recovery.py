@@ -1,4 +1,5 @@
 """Focused regressions for lost requests, native errors, and safe workspace handoffs."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import io
 import json

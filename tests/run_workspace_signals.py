@@ -1,5 +1,6 @@
 """What AURA notices on its own, from records the apps and AURA already keep: a connected service that work relied on
 being turned off or removed, and work saved outside an AURA chat. Each rings the bell once; nothing is asked of the AI."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json,os,sys,tempfile,time
 from pathlib import Path
 from unittest.mock import patch

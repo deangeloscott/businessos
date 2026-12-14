@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Regression that every named non-full AURA edition packages current Core through a relative output path."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json,os,shutil,sys,tempfile
 ROOT=Path(__file__).resolve().parents[1]

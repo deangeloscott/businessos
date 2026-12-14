@@ -3,6 +3,7 @@
 Builds the medium sample workspace with one conversation tied to a collection, runs AURA on it, and drives an
 installed Chrome or Edge (tests/workspace_world_browser.mjs). Skips, saying so, when no browser or Node is installed.
 """
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json,os,shutil,socket,subprocess,sys,tempfile,time,urllib.request
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]

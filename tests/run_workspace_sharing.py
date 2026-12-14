@@ -1,4 +1,5 @@
 """Sharing journeys and integrity boundaries, using disposable businesses only."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json
 import os

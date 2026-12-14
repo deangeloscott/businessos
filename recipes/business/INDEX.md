@@ -13,6 +13,7 @@ A small shelf for moments when a business wants to see where it stands, decide s
 | Show the business in one picture | [A portrait of the business](05-business-portrait.md) |
 | Rehearse how customers might react | [An imagined customer panel](06-imagined-customer-panel.md) |
 | Think a change through before making it | [A what-if before a decision](07-what-if.md) |
+| Have another AI check what was saved | [A second model checks what was saved](08-second-checker.md) |
 
 ## Use with AURA
 

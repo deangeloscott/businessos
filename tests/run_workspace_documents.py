@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """File saves, conflict recovery, ownership, streamed reads and shipped components."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 from urllib.request import Request,urlopen

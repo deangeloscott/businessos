@@ -1,4 +1,5 @@
 """Watches keep knowledge current: findings fold in, change notices fire once, and other workspaces are read-only."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json,os,subprocess,sys,tempfile
 from pathlib import Path
 from unittest.mock import patch

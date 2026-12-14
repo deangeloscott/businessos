@@ -1,5 +1,6 @@
 """A chat sent through AURA's own chat path reaches a reply with each interactive app's first events, and a failure while
 reading those events ends the request with an error instead of leaving it waiting forever. Fixture apps only; no model calls."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json,os,sys,tempfile,time
 from pathlib import Path
 from unittest.mock import patch

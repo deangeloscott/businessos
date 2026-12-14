@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Protect reusable organization-local Workflow knowledge and explicit sharing without runtime authority."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 import json,os,shutil,sys,tempfile
 

@@ -1,4 +1,5 @@
 """Recovery stays scoped, read-only until reviewed, and independent of workstation helpers."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch

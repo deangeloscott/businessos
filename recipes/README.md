@@ -20,7 +20,7 @@ Open the smallest useful reference:
 - [Creative localization](creative/creative-localization.md) — adapting meaning, performance, subtitles, graphics, and timing for another language or market.
 - [Information design and presentations](creative/information-design/INDEX.md) — starting points for comparisons, process/maps, data graphics, decision briefs, and proposal decks.
 - [Copy and messaging](creative/copy-messaging/INDEX.md) — starting points for announcements, offers, objections, outreach, education, stories, and openings.
-- [Showing and deciding](business/INDEX.md) — second opinions from several models, a morning brief, a page of claims and proof, a website check against memory, a portrait of the business, an imagined customer panel, and a what-if before a decision.
+- [Showing and deciding](business/INDEX.md) — second opinions from several models, a morning brief, a page of claims and proof, a website check against memory, a portrait of the business, an imagined customer panel, a what-if before a decision, and a second model checking what was saved.
 
 A menu points to a track, scale, assembly, or note; it does not require loading the linked material. If the task already identifies a specific recipe, open that file directly. Read deeper notes only when they materially improve the decision or prompt.
 

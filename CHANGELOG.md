@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Nothing is left pointing at a deleted AURA.** If you open a copy of AURA to try it and later delete it, the AURA you use takes back what pointed at the copy: the skill in your AI apps, and the sign-in entry when its workspace is gone too. A folder only counts as gone when its drive is connected, so an unplugged drive is never mistaken for a deleted folder.
+- **Helpers save to the workspace they run in.** When an AI app runs one of AURA's helpers inside a workspace folder without saying which workspace, the helper now uses that folder. Earlier it fell back to AURA's own folder, so a small model that skipped the setting could save somewhere unexpected.
+- **A second model checks what was saved.** A new recipe shows how to have a different AI app check saved findings against their sources, and when to stop.
 - **Your AI apps see everything you keep.** The AURA skill in your AI apps used to name only your five biggest collections, so a question on any other topic looked like general knowledge. It now names every collection you keep, in your own order, and gets more general instead of dropping topics when there are too many to fit. It also says why saved knowledge helps: it is researched, sourced and dated, often newer than the app's own training. Requests that only mention a topic in passing still leave it alone. The same applies to the line describing other workspaces you may read.
 - **Corrections reach the headline.** When a finding's wording changes, the save now names its headline and the overview sections that cite it, so the AI can bring them in line in the same step. Earlier, a corrected finding could keep a headline that still said the old thing.
 - **Who changed the wording, and when.** A finding now records which app or chat last reworded it, and AURA notes its own time beside each check, so a correction is never credited to whoever checked the earlier text. The finding's page shows "Reworded … by …".

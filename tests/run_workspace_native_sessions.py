@@ -1,4 +1,5 @@
 """Native process/session state survives ordinary messages; no inference."""
+import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
 import json,os,sys,tempfile,threading,time
 from unittest.mock import patch
 from types import SimpleNamespace
