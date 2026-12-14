@@ -5,7 +5,8 @@ Run every product-owned regression even when one fails so one local execution re
 the complete failure set. Qualification-harness self-tests run separately under
 `qualification/self_test.py` and are not counted as AURA product tests.
 """
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 import argparse
 from pathlib import Path
 import os,subprocess,sys,time

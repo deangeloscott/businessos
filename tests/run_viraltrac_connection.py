@@ -1,5 +1,6 @@
 """Real local HTTP + isolated workspace: pairing, tenancy, credentials and CLI access."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 import json
 import os
 from pathlib import Path

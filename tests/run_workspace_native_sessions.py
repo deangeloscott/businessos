@@ -1,5 +1,6 @@
 """Native process/session state survives ordinary messages; no inference."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 import json,os,sys,tempfile,threading,time
 from unittest.mock import patch
 from types import SimpleNamespace

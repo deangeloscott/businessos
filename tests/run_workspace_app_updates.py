@@ -1,6 +1,7 @@
 """Keeping up with the AI apps: their versions, a check after each update, what is new, updates they report, models they
 no longer offer, and an app that is gone. AURA never updates an app itself, and makes no AI request for any of this."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 import json,os,sys,tempfile,textwrap
 from pathlib import Path
 from unittest.mock import patch

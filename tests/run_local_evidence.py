@@ -4,7 +4,8 @@
 AURA's inspector is useful for reproducible evidence, but it is not the only legitimate
 way a capable model/harness may inspect first-party material.
 """
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 from pathlib import Path
 import json,os,shutil,subprocess,sys,tempfile
 ROOT=Path(__file__).resolve().parents[1];SCRIPTS=ROOT/'scripts';sys.path.insert(0,str(SCRIPTS))

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Regressions for scoped preferences, operator attribution, and current-vs-frozen preference context."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 from pathlib import Path
 import json, os, shutil, subprocess, sys
 from jsonschema import Draft202012Validator

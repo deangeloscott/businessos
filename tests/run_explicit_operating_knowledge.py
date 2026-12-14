@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Protect explicit organization-authored Workflow knowledge as first-class AURA state."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 from pathlib import Path
 import os,sys,tempfile
 

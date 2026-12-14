@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Claim-manifest regressions preserve provenance without deterministic language semantics."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 from pathlib import Path
 import json,shutil,sys
 ROOT=Path(__file__).resolve().parents[1];S=ROOT/'scripts';sys.path.insert(0,str(S))

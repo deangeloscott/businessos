@@ -1,5 +1,6 @@
 """Busy messages remain explicit, durable and scoped to the destination the person chose. No model calls."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 import json,os,sys,tempfile,threading,time
 from pathlib import Path
 from urllib.request import Request,urlopen

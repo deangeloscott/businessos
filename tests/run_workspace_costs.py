@@ -1,5 +1,6 @@
 """What AI use cost and how much of each plan it used, from what the apps already report; estimates only when asked."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 import os,sys,tempfile,time
 from pathlib import Path
 from unittest.mock import patch

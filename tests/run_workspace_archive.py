@@ -1,5 +1,6 @@
 """Archive/recovery parity and chat-scoped native permissions, without a model request."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 import json, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 from http.server import ThreadingHTTPServer

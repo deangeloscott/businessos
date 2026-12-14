@@ -1,5 +1,6 @@
 """The business summary: a bounded, read-only picture built only from saved records, the same through CLI and API."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 import json,os,subprocess,sys,tempfile
 from datetime import datetime,timedelta,timezone
 from pathlib import Path

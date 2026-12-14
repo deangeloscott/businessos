@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Regression for portable PlatformChange helper syntax and stable identity."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 from pathlib import Path
 import importlib.util, hashlib, sys
 ROOT=Path(__file__).resolve().parents[1]

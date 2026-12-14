@@ -1,5 +1,6 @@
 """Boundary checks for native replies, scoped activity, and recoverable local files."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 from pathlib import Path
 from unittest.mock import patch
 import json

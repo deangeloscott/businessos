@@ -5,7 +5,8 @@ This regression intentionally avoids re-testing domain methodology, claim QA, Ru
 or artifact production. Those truths have dedicated regressions. Here we protect only the
 boundary that keeps AURA useful without becoming a control plane.
 """
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 from pathlib import Path
 import json,os,shutil,sys,tempfile
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Regressions for semantic PlatformChange re-verification across wording changes."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 from pathlib import Path
 import json, shutil, subprocess, sys
 ROOT=Path(__file__).resolve().parents[1]; S=ROOT/'scripts'

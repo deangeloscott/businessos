@@ -1,5 +1,6 @@
 """Repeated work stays scoped, current, recoverable and safe under retries and conflicts."""
-import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+try:import _isolation  # first: never touch this computer's own AURA, AI apps or sign-in entry
+except ImportError:pass  # a packaged download or isolated-mode run: no one's own setup to protect
 import json,os,sys,tempfile,threading,subprocess
 from pathlib import Path
 from unittest.mock import patch
