@@ -37,6 +37,11 @@ export async function openFile(ctx){
     if(view.imported){view.dirty=true;view.mode='version';}$('#detail-title').textContent=ctx.title||info.name;await render(view);
   }catch(error){if(live(view))view.host.innerHTML=`<p class="error">${esc(readableError(error))}</p>`;}
 }
+/* Where the file is shown natively: an app's artifact or published page, a view of this file kept in step with it. */
+function views(info){
+  const rows=(info.views||[]).filter(v=>v.url);if(!rows.length)return '';
+  return `<p class="small-note file-views">Also shown in ${rows.map(v=>`<a href="${esc(v.url)}" target="_blank" rel="noopener noreferrer" title="${esc([v.version&&'Version '+v.version,v.synced_at&&'In step '+new Date(v.synced_at).toLocaleString()].filter(Boolean).join(' · '))}">${esc(v.app)} ↗</a>${v.status==='unavailable'?' (no longer available)':v.file_changed_since?' (this file changed since)':''}`).join(' · ')}</p>`;
+}
 async function render(view){
   if(!live(view))return;destroyWidgets(view);const info=view.info;
   const editing=view.editing||view.dirty;
@@ -46,7 +51,7 @@ async function render(view){
       <span class="file-location-path">${esc(info.location||view.ctx.ref)}</span>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h4"/></svg>
     </button>
-    ${view.ctx.summary||''}${view.ctx.resultActions?.(info)||''}
+    ${view.ctx.summary||''}${view.ctx.resultActions?.(info)||''}${views(info)}
     <div class="file-toolbar">
       <div class="filters file-modes">
         <button type="button" data-file-mode="preview" class="${view.editing?'':'active'}" aria-pressed="${!view.editing}">Preview</button>

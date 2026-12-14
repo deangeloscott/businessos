@@ -55,6 +55,8 @@ Preferences, attention items and platform changes have their own helpers that ke
 
 Keep useful deliverables somewhere durable and remember them as an `Asset` (`asset_type`, `business_role` saying what it is for, `location_reference`, `version`, `status`); prefer `attachments/<business-id>/work/` unless the user chooses another location, with a relative `location_reference` for workspace files. Do not ingest every temporary file.
 
+Your app's own artifact, canvas or published page can show a saved file natively; the file stays the work. Record the view with `scripts/asset_views.py <business-id> add` (app, link, its version). Before changing a file that has views, check `status`, bring edits made in the app back with `pulled`, and record a republish with `pushed`. In a workspace several people share, pass the `updated_at` you read as `expected_updated_at` when updating a record, and settle copies a sync service made with `scripts/sync_conflicts.py`.
+
 When your app lists AURA's tools (aura_map, aura_search, aura_open, aura_save, aura_collection), use them: they do what the helpers here do, with no commands to compose.
 
 To look anything up (saved findings and records, collections and their results, files, methods, readable workspaces and past chats), use `scripts/workspace_context.py search --business-id <id> --workspace <folder> --search <words>`, then open what matters; a past chat opens with `result` and its chat and variant. Retrieve matching answers, not whole histories. Saved replies are context, not canonical truth or proof of current native work. Keep native memory and skills in their owning app.

@@ -656,11 +656,21 @@ def object_index(business_id,diagnostics=None):
 def _object_index(business_id,diagnostics):
     index={}
     for obj,path in iter_instance_objects(business_id,diagnostics):
-        if obj['id'] in index:
-            row={'path':storage_ref(path),'reason':f'duplicate canonical id {obj["id"]}; resolve ambiguity before relying on it'}
+        oid=obj['id']
+        if oid in index:
+            # A record's own file is named after its ID. Another file with the same ID is almost always a copy a sync
+            # service (OneDrive, Dropbox, Google Drive, iCloud) made when two computers changed it at once: the record's
+            # own file is used, whichever was read first, and the copy is reported so the two can be compared and merged.
+            kept=index[oid][1]
+            if Path(str(path)).stem==oid and Path(str(kept)).stem!=oid:index[oid],copy=(obj,path),kept
+            else:copy=path
+            own=Path(str(index[oid][1])).stem==oid
+            row={'path':storage_ref(copy),'id':oid,'sync_copy':own,
+                 'reason':(f'sync conflict copy of {oid} (AURA uses {storage_ref(index[oid][1])}); compare and merge with scripts/sync_conflicts.py'
+                           if own else f'duplicate canonical id {oid}; resolve ambiguity before relying on it')}
             if diagnostics is not None:diagnostics.append(row)
             else:print(f'WARNING {row}',file=sys.stderr)
-        else:index[obj['id']]=(obj,path)
+        else:index[oid]=(obj,path)
     return index
 
 def object_title(obj):

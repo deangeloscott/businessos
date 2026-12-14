@@ -1,4 +1,5 @@
-"""Optional machine-local API keys. Business files never contain credentials."""
+"""Optional machine-local API keys, and team references to keys in a password manager. Business files never contain
+credentials: a shared workspace may name where a key lives (secret_refs), and each person reads it with their own sign-in."""
 from pathlib import Path
 import ctypes
 import json
@@ -6,6 +7,7 @@ import os
 import re
 from _native_secrets import NativeSecrets
 from _process_errors import redact
+import secret_refs
 
 
 PRESETS = [
@@ -124,6 +126,16 @@ class Connections:
         self.session = {}
         self.native = NativeSecrets()
         self.session_only = False
+        self.reference_problems = {}  # the latest reason each team reference couldn't be read here
+
+    @staticmethod
+    def workspace():
+        from _common import workspace_root
+        return workspace_root()
+
+    def references(self):
+        try:return secret_refs.load(self.workspace())
+        except (OSError, ValueError):return {}
 
     @property
     def persistent(self):
@@ -175,10 +187,19 @@ class Connections:
         for ident, record in saved.items():
             if ident not in {p[0] for p in PRESETS}:
                 rows.append({k: record[k] for k in ('name', 'env')} | {'id': ident, 'url': ''})
+        team = self.references()
+        for ident, record in team.items():
+            if ident not in {r['id'] for r in rows}:
+                rows.append({'id': ident, 'name': record.get('name') or ident, 'env': record['env'], 'url': ''})
         for row in rows:
-            row['category'] = ('models' if row['id'] in MODEL_PROVIDERS else 'tools') if row['id'] in {p[0] for p in PRESETS} else saved.get(row['id'], {}).get('category', 'tools')
+            row['category'] = ('models' if row['id'] in MODEL_PROVIDERS else 'tools') if row['id'] in {p[0] for p in PRESETS} else (saved.get(row['id']) or team.get(row['id']) or {}).get('category', 'tools')
             row['status'] = ('This session' if row['id'] in self.session else 'Saved on this computer') if row['id'] in saved else ('Available in environment' if os.environ.get(row['env']) else 'Not added')
             row['saved'] = row['id'] in saved
+            if row['id'] in team and row['id'] not in saved:
+                # The person's own key wins; a team reference is read with their password manager sign-in when an app starts.
+                manager = secret_refs.manager(team[row['id']]['ref']) or 'password manager'
+                problem = self.reference_problems.get(row['id'])
+                row.update(status=f'Team reference · {manager}' + (f' · {problem}' if problem else ''), reference=team[row['id']]['ref'], team=True)
         return {'items': rows, 'persistent': self.persistent, 'storage_name': self.storage_name, 'storage_note': storage_note}
 
     def save(self, ident, key, storage='session', name='', env='', category='tools'):
@@ -191,6 +212,14 @@ class Connections:
             ident, name = 'custom-' + env, name.strip()
         else:
             raise ValueError('Choose an API service.')
+        if storage == 'reference':
+            # Only where the key lives, for everyone who shares this workspace; each person reads it with their own sign-in.
+            team = self.references()
+            team[ident] = {'name': name, 'env': env, 'ref': secret_refs.check(key.strip()),
+                           'category': 'models' if ident in MODEL_PROVIDERS else category if category in {'models', 'tools'} else 'tools'}
+            secret_refs.save(self.workspace(), team)
+            self.reference_problems.pop(ident, None)
+            return
         if not isinstance(key, str) or not key.strip() or len(key) > 8192 or any(c.isspace() for c in key):
             raise ValueError('Paste the complete API key without spaces or line breaks.')
         if storage not in {'session', 'computer'}:
@@ -219,7 +248,13 @@ class Connections:
                 self.write(rows)
             self.session[ident] = record
 
-    def remove(self, ident):
+    def remove(self, ident, team=False):
+        """This person's own key; with team, the workspace's shared reference instead (it stays for others otherwise)."""
+        if team:
+            references = self.references()
+            if references.pop(ident, None) is not None:secret_refs.save(self.workspace(), references)
+            self.reference_problems.pop(ident, None)
+            return
         rows = self.stored()
         if ident in rows:
             del rows[ident]
@@ -229,7 +264,10 @@ class Connections:
     def environment(self, app='', credential=''):
         """Every saved key, except the one this app would bill its own requests to, unless its API route was chosen."""
         held = set() if credential else OWN_KEY_ENV.get(app, set())
-        return {r['env']: r['key'] for r in self.all().values() if r['env'] not in held}
+        own = {r['env']: r['key'] for r in self.all().values() if r['env'] not in held}
+        team, problems = secret_refs.environment(self.workspace(), skip={*own, *held})
+        self.reference_problems = problems
+        return {**team, **own}
 
     def request_environment(self, app, credential='', routes=API_ROUTE):
         if credential and credential != routes.get(app):
@@ -247,7 +285,8 @@ class Connections:
 
     def guidance(self, app='', credential=''):
         held = set() if credential else OWN_KEY_ENV.get(app, set())
-        rows = [r for r in self.rows()['items'] if r['status'] != 'Not added' and r['env'] not in held]
+        rows = [r for r in self.rows()['items'] if r['status'] != 'Not added' and r['env'] not in held
+                and not (r.get('team') and r['id'] in self.reference_problems)]
         if not rows:
             return ''
         # Each service's account page goes with it: when one runs out of credits or reaches a spending limit, the AI can say

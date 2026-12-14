@@ -3287,6 +3287,12 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         while pending:
             for key in neighbors.get(pending.pop(),set())-family:family.add(key);pending.append(key)
         result['related']=[{'ref':'asset/'+key,'name':Path(assets[key].get('location_reference') or '').name,'version':assets[key].get('version','1')} for key in sorted(family) if key in assets][:50]
+        # Where this file is shown natively (an app's artifact or published page) and whether it changed since.
+        if asset and asset.get('extensions',{}).get('businessos',{}).get('views'):
+            try:
+                import asset_views
+                result['views']=asset_views._describe(path,asset_views._views(asset))
+            except (OSError,ValueError):pass
         result['libreoffice_installed']=bool(workspace_documents.libreoffice())
         try:workspace_history.managed(path,bid);result['history_available']=True
         except ValueError:result['history_available']=False

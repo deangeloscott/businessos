@@ -235,14 +235,34 @@ def producer_context(bid,producer=None):
     return {**(current or {k:producer[k] for k in ('kind','id','business_id') if k in producer}),'project_refs':[p for p in current.get('project_refs',[]) if p in active]}
 
 
+def person():
+    """Who is working, credited beside the app: the label this session sets (BUSINESSOS_OPERATOR_REF), otherwise the name
+    in AURA's profile on this computer, which setup already asks for. Optional: without either, credit names the app only."""
+    label=os.environ.get('BUSINESSOS_OPERATOR_REF','').strip()
+    if not label:
+        try:
+            from workspace_startup import state_dir
+            label=str(json.loads((state_dir()/'ui-profile.json').read_text(encoding='utf-8')).get('display_name') or '').strip()
+        except (OSError,ValueError,AttributeError,TypeError):label=''
+    return ' '.join(label.split())[:80]
+
+
+def credit(context):
+    """The app (and its session) from context, and the person, as one credit line for made, checked or reworded."""
+    who={k:context[k] for k in ('kind','id','app') if k in (context or {})}
+    name=person()
+    return {**who,'person':name} if name else who
+
+
 def asset_context(bid,obj):
     """Attach proven producer context only when an actual Asset is deliberately saved."""
     context=producer_context(bid)
-    if not context:return obj
+    who=credit(context)
+    if not who:return obj
     obj=json.loads(json.dumps(obj));bos=obj.setdefault('extensions',{}).setdefault('businessos',{})
     # Existing explicit associations survive; moving a chat does not move earlier work.
     work=bos.setdefault('work',{})
-    work.setdefault('producer',{k:context[k] for k in ('kind','id','app') if k in context})
+    work.setdefault('producer',who)
     work.setdefault('project_refs',context.get('project_refs',[]))
     if context.get('goal_ref'):bos.setdefault('goal_ref',context['goal_ref'])
     return obj
@@ -264,10 +284,10 @@ def saved_during(bid,obj):
 
     It is mechanical: AURA set that context itself when it started the work, so the AI does nothing extra.
     It records where the save happened, not what caused it, and makes no project or goal claim."""
-    context=producer_context(bid)
-    if not context:return obj
+    who=credit(producer_context(bid))
+    if not who:return obj
     obj=json.loads(json.dumps(obj))
-    obj.setdefault('extensions',{}).setdefault('businessos',{}).setdefault('work',{}).setdefault('producer',{k:context[k] for k in ('kind','id','app') if k in context})
+    obj.setdefault('extensions',{}).setdefault('businessos',{}).setdefault('work',{}).setdefault('producer',who)
     return obj
 
 
@@ -281,9 +301,9 @@ def note_review(bid,obj,existing,at=None):
     title=lambda o:((o.get('extensions') or {}).get('businessos') or {}).get('title')
     reworded=bool(existing) and (obj.get('statement')!=existing.get('statement') or title(obj)!=title(existing))
     if not (reviewed or reworded):return obj
-    context=producer_context(bid);at=at or now()
+    at=at or now()
     obj=json.loads(json.dumps(obj));bos=obj.setdefault('extensions',{}).setdefault('businessos',{})
-    name={k:context[k] for k in ('kind','id','app') if k in context} if context else {}
+    name=credit(producer_context(bid))
     if reviewed:
         if name:bos['reviewed_by']={**name,'at':at}
         else:bos.pop('reviewed_by',None)

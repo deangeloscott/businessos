@@ -147,6 +147,14 @@ def remember(business_id,payload):
         if key in aliases:raise ValueError(f'Duplicate local memory key: {key}')
         if existing_ref:
             existing,path=index[existing_ref]
+            # Optional: the version the change was based on. In a workspace several people share, a save based on an
+            # older read is refused instead of quietly replacing someone else's newer change.
+            based=item.get('expected_updated_at')
+            if based is not None and str(based)!=str(existing.get('updated_at')):
+                who=((existing.get('extensions') or {}).get('businessos') or {}).get('changed_by') or {}
+                by=' by '+' in '.join(x for x in (who.get('person'),who.get('app')) if x) if (who.get('person') or who.get('app')) else ''
+                raise ValueError(f'{existing_ref} changed since it was read (now updated {existing.get("updated_at")}{by}). '
+                                 'Read it again and apply your change to the current version; nothing was saved.')
             missing=[field for field in remove_fields if field not in existing]
             if missing:raise ValueError('Cannot remove fields that are not present on the current object: '+', '.join(sorted(missing)))
             oid=existing_ref

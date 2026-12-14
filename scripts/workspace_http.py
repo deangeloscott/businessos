@@ -1154,7 +1154,7 @@ def handler_for(app):
                         from workspace_viraltrac_report import report
                         self.send(200, report(selected(data.get('business')), data.get('start'), data.get('end'), data.get('save') is True, data.get('source')))
                     elif route == '/api/connections/remove':
-                        app.connections.remove(data.get('provider'))
+                        app.connections.remove(data.get('provider'), data.get('team') is True)
                         app.option_cache.clear()
                         self.send(200, app.connections.rows())
                     elif route == '/api/startup':

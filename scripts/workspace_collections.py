@@ -166,7 +166,9 @@ def origins(obj,index):
 def who(producer):
     """An app's name, or where AURA ran the work: enough to tell one writer or checker from another."""
     if not isinstance(producer,dict):return ''
-    return str(producer.get('app') or {'chat':'a chat in AURA','task':'a scheduled task','agent':'an agent'}.get(producer.get('kind'),'') or '')
+    app=str(producer.get('app') or {'chat':'a chat in AURA','task':'a scheduled task','agent':'an agent'}.get(producer.get('kind'),'') or '')
+    person=str(producer.get('person') or '')
+    return f'{person} in {app}' if person and app else person or app
 
 
 def findings(bid,ident,limit=30,at=None):

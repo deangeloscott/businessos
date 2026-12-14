@@ -22,10 +22,16 @@ The practical rule is: use host memory as working memory, use AURA as organizati
 
 Optional work receipts may record stable `operator_ref`, `team_ref`, and `role_ref` values when attribution or scoped preferences materially help continuity. These are context labels, not permissions or execution authority. `BUSINESSOS_OPERATOR_REF`, `BUSINESSOS_TEAM_REF`, and `BUSINESSOS_ROLE_REF` may provide workspace/session defaults; explicit arguments win where a helper accepts them.
 
+Saved records credit the person beside the app (`person` in who made, checked or reworded them), from `BUSINESSOS_OPERATOR_REF` or the name in AURA's profile on that computer. It is optional and grants nothing.
+
 ## Multi-session behavior
 
 Sequential shared-state use is supported: later sessions should inspect current canonical state and any relevant durable handoffs or work receipts rather than depending on another conversation's private memory.
 
-AURA does **not** currently claim that arbitrary simultaneous independent writes to the same canonical object are conflict-safe. Without a concurrency-safe mutation primitive for the target state, serialize conflicting writes or allocate distinct work. Do not assume that last-writer-wins, a filesystem write, or a model's belief that it is the only worker provides safe coordination.
+A team may share one workspace through a folder their sync service already shares (OneDrive, Dropbox, Google Drive, iCloud, or Git). AURA builds no sync service; it makes writes safe with these primitives:
 
-Potential concurrent-writer controls such as atomic claiming, leases, expected-version/compare-and-swap guards, idempotency keys, or file locking should be introduced only as shared AURA integrity primitives when validated need justifies them. Do not build harness-specific worker pools or schedulers into AURA merely to obtain parallel execution.
+- Each record is its own file named after its ID. When two computers change one before it syncs, the service keeps a second copy; AURA uses the file named after the record and reports the copy, which `scripts/sync_conflicts.py` compares and settles without deleting.
+- Expected-version guards: a collection save carries the `revision` it read and is refused if the collection changed; a record update may carry `expected_updated_at`; a file save carries the revision it was opened at (`scripts/asset_views.py` uses the same guard for edits made in an app's own artifact or page).
+- Locks in `.businessos/locks` serialize writers on one computer only; across computers the guards above apply.
+
+These guards make lost updates visible rather than impossible: a refused save is re-read and reapplied by the model, and every statement change also keeps a correction record. Beyond these, do not assume that last-writer-wins, a filesystem write, or a model's belief that it is the only worker provides safe coordination. Do not build harness-specific worker pools or schedulers into AURA merely to obtain parallel execution.

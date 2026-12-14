@@ -59,7 +59,8 @@ TOOLS = [
          'said': {'type': 'string', 'description': "The person's own message, when saving facts they stated."},
          'research_bundle': {'type': 'object', 'description': 'New sources, observations and findings with their evidence.'},
          'change': {'type': 'object', 'description': 'An update kept through its own helper: {"helper": "upsert_attention" (needs the person), "set_attention_status", '
-                                                     '"upsert_preference_profile", "record_platform_change" or "forget" (an unreferenced record), "options": {...}}; "help": true returns its instructions.'}, **WHERE}}},
+                                                     '"upsert_preference_profile", "record_platform_change", "forget" (an unreferenced record) or "asset_view" (a saved file shown natively in an app: '
+                                                     'its artifact, canvas or published page, kept in step with the file), "options": {...}}; "help": true returns its instructions.'}, **WHERE}}},
     {'name': 'aura_collection',
      'description': "Work with a maintained collection: list them, show one (its outline, results and checks), read its instructions, "
                     "or apply results, create, configure or give feedback with input in the collection's own shape (instructions shows it). "
@@ -295,15 +296,22 @@ def tool_open(cwd, args):
         offset = max(0, int(args.get('offset') or 0))
         try:data = path.read_text(encoding='utf-8')
         except UnicodeDecodeError:return f'{path} is not a text file. Open it in its own app.'
-        piece = data[offset:offset + LIMIT - 200]
+        views = ''
+        try:
+            import asset_views
+            with workspace_scope(where['path']):shown = asset_views.status(where['id'], str(path))
+            if shown['views']:views = '\n\nShown natively in: ' + json.dumps(shown['views'], ensure_ascii=False) + '\n' + shown['note']
+        except (ValueError, OSError):pass
+        piece = data[offset:offset + LIMIT - 200 - len(views)]
         more = f'\n… continues; pass offset {offset + len(piece)}' if offset + len(piece) < len(data) else ''
-        return piece + more
+        return piece + more + views
     raise ValueError('Nothing saved matches that reference. Use aura_search, then pass an item\'s open value.')
 
 
 HELPERS = {'upsert_attention': 'upsert_attention.py', 'set_attention_status': 'set_attention_status.py',
-           'upsert_preference_profile': 'upsert_preference_profile.py', 'record_platform_change': 'record_platform_change.py', 'forget': 'forget.py'}
-POSITIONAL = {'set_attention_status': ['attention_id', 'status'], 'forget': ['object_ref']}
+           'upsert_preference_profile': 'upsert_preference_profile.py', 'record_platform_change': 'record_platform_change.py', 'forget': 'forget.py',
+           'asset_view': 'asset_views.py'}
+POSITIONAL = {'set_attention_status': ['attention_id', 'status'], 'forget': ['object_ref'], 'asset_view': ['action']}
 
 
 def governed(where, change):

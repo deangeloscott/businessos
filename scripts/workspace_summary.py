@@ -403,6 +403,23 @@ def holdings(bid, *, limit=10, index=None):
     if direction:lines.append(direction)
     counted = [plural(n, word) for word, n in kinds if n]
     lines.append('- Saved: ' + (', '.join(counted) if counted else 'nothing yet beyond its description') + '.')
+    # A workspace several people share says who, from the credit on its records, so work can be attributed and asked about.
+    people = {}
+    for o in objects:
+        bos = ((o.get('extensions') or {}).get('businessos') or {})
+        for credit in (((bos.get('work') or {}).get('producer')), bos.get('reviewed_by'), bos.get('changed_by')):
+            name = (credit or {}).get('person') if isinstance(credit, dict) else None
+            if isinstance(name, str) and name.strip():people[name.strip()] = people.get(name.strip(), 0) + 1
+    try:
+        import sync_conflicts
+        copies = len(sync_conflicts.find(bid))
+    except (OSError, ValueError, ImportError):copies = 0
+    if copies:
+        lines.append(f'- Sync conflicts: {copies} file{"s" if copies != 1 else ""} changed on two computers at once; AURA uses the original. '
+                     'Compare and settle with scripts/sync_conflicts.py.')
+    if len(people) > 1:
+        named = sorted(people, key=lambda n: -people[n])
+        lines.append('- People who work here: ' + ', '.join(named[:8]) + (f' and {len(named) - 8} more' if len(named) > 8 else '') + '.')
     held = {};linked_in = {};read = {}
     for o in findings:
         refs = ((o.get('extensions') or {}).get('businessos') or {}).get('collection_refs') or []

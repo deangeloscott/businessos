@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- **Work shown natively in your AI apps stays in step.** A file you keep in AURA can also be an artifact, canvas or published page in an AI app, where you edit it the app's own way. AURA records each of these as a view of the file: which app, the link and its version. Edits made there come back into the file, keeping the earlier version in its history, and if the file changed too, the two are merged rather than one overwriting the other. A view that's deleted or made private loses nothing, because the file is still the work. Views show under the file's location.
+- **A workspace a team shares.** Put a workspace in a folder your sync service already shares and everyone can work in it. When two people change the same thing before it syncs, AURA keeps using the original and reports the copy the sync service made, to settle without deleting anything. A change based on an older version can be refused instead of overwriting a newer one.
+- **Credit names the person.** What someone makes, checks or rewords is credited to them beside the app ("Sam in Codex"), from the name in their profile, and a shared workspace's summary lists who works there.
+- **Team keys by reference.** In Settings → API keys, a team can save where a key lives in its password manager (1Password, Bitwarden, Doppler, or AWS, Google or Azure secret stores) instead of the key. Each person's AI apps read it with their own sign-in, and a key that can't be read is left out with the reason.
+
 ## 0.10.0 Alpha — 2026-12-13
 - **Nothing is left pointing at a deleted AURA.** If you open a copy of AURA to try it and later delete it, the AURA you use takes back what pointed at the copy: the skill in your AI apps, and the sign-in entry when its workspace is gone too. A folder only counts as gone when its drive is connected, so an unplugged drive is never mistaken for a deleted folder.
 - **Helpers save to the workspace they run in.** When an AI app runs one of AURA's helpers inside a workspace folder without saying which workspace, the helper now uses that folder. Earlier it fell back to AURA's own folder, so a small model that skipped the setting could save somewhere unexpected.
