@@ -96,6 +96,12 @@ def check_handoff(bid,root):
     target=second['findings'][-1]
     assert call('aura_open',ref=cid,item=target['id'])['record']['id']==target['id']
     assert _saved_work_candidates('Apricot smoke 42',object_index(bid))[0]['object_type']=='Insight'
+    from persist_research_bundle import persist
+    finding={'title':'Cranberry review','statement':'Shared fruit comparison','collection_refs':[cid,cid]}
+    written,_=persist(bid,{'insights':[finding]})
+    assert written[0][0]['extensions']['businessos']['collection_refs']==[cid]
+    rejects(lambda:persist(bid,{'insights':[{**finding,'collection_refs':['col_'+'c'*20]}]}),'unavailable')
+    rejects(lambda:persist(bid,{'insights':[{**finding,'extensions':{'businessos':{'collection_refs':[]}}}]}),'different collections')
 
 
 def main():

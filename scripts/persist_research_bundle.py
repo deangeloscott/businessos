@@ -159,6 +159,7 @@ def _persist(bid,bundle,created_paths):
     obs_ids=[o['id'] for o in obs_objs]
 
     ins_objs=[]
+    verified_collections=set()
     for n,item in enumerate(bundle.get('insights',[])):
         links=[]
         for i in item.get('observation_indexes',[]):
@@ -167,6 +168,21 @@ def _persist(bid,bundle,created_paths):
         links += item.get('evidence_links',[]);status=item.get('status') or 'candidate'
         if status in {'supported','active'} and not links:raise ValueError(f'insight {n} status={status} requires supporting observations/evidence')
         iid=item.get('id') or _id('ins',f'{bid}:{seed}:{item.get("statement")}');ext=dict(item.get('extensions',{}));ext.update({k:v for k,v in _method_extensions(workflow_id,method_type,method_ref).items() if k not in ext})
+        # Collect the way the brief describes it, in the same write as the evidence.
+        if 'collection_refs' in item:
+            from workspace_collections import read
+            refs=item['collection_refs']
+            if not isinstance(refs,list) or any(not isinstance(r,str) or not r for r in refs):
+                raise ValueError(f'insight {n} collection_refs must list collection IDs.')
+            refs=list(dict.fromkeys(refs))
+            bos=ext.get('businessos') or {}
+            if 'collection_refs' in bos and bos['collection_refs']!=refs:
+                raise ValueError(f'insight {n} lists different collections in collection_refs and extensions.')
+            for ref in refs:
+                if ref not in verified_collections:
+                    read(bid,ref)
+                    verified_collections.add(ref)
+            ext['businessos']={**bos,'collection_refs':refs}
         if isinstance(item.get('title'),str) and item['title'].strip():  # the one-line headline, kept where every AURA version reads it
             ext['businessos']={**(ext.get('businessos') or {}),'title':' '.join(item['title'].split())[:160]}
         if finding_kind(item.get('kind'),f'insight {n} kind'):ext['businessos']={**(ext.get('businessos') or {}),'kind':item['kind']}
@@ -223,6 +239,8 @@ def main():
   "observations": [{"statement":"Reviewer reported surprise charges.","subject_refs":["cmp_..."],"source_indexes":[0],"observation_type":"customer_complaint"}],
   "insights": [{"title":"Surprise charges keep coming up","statement":"Unexpected charges are a recurring concern in the sampled evidence.","subject_refs":["cmp_..."],"observation_indexes":[0],"status":"supported"}]
 }
+
+For a finding in a collection, give the insight "collection_refs": ["col_..."] with real saved collection IDs, its home first. This is saved in extensions.businessos.collection_refs.
 
 A source may say how deeply it was read (`read_depth`: full, partial, or abstract only, in a few words) and, when it repeats another (a press release, a paper), the original's address as `original_reference`, so copies count as one source.
 
