@@ -531,6 +531,29 @@ def listed():
     return rows
 
 
+def unswept(task,since):
+    """Places on the task's collection map that the check this run recorded doesn't list as checked (or tried and
+    failed). Read from what the model itself wrote; nothing here judges how well a place was read."""
+    block=re.search(r'\[Aura results\].*?\[/Aura results\]',task.get('prompt') or '',re.S)
+    found=re.search(r'Collection: (col_[A-Za-z0-9]+)',block.group(0)) if block else None
+    if not found:return []
+    try:
+        import workspace_collections
+        from _common import workspace_scope
+        with workspace_scope(task['workspace']):d=workspace_collections.read(task['business_id'],found.group(1))
+    except Exception:return []
+    checks=[c for c in d.get('checks',[]) if workspace_collections.timestamp(c.get('at')) and workspace_collections.timestamp(c['at']).timestamp()>=since-60]
+    if not checks:return []
+    coverage=checks[-1].get('coverage') or {}
+    said=' '.join(str(v) for k in ('checked','failed') for v in (coverage.get(k) if isinstance(coverage.get(k),list) else [coverage.get(k) or ''])).lower()
+    def mentioned(ref):
+        text=str(ref).lower().strip()
+        host=re.sub(r'^www\.','',re.sub(r'^[a-z]+://','',text).split('/')[0])
+        words=[w for w in re.findall(r'[a-z0-9][a-z0-9.\-]{3,}',text) if w not in {'http','https','blog','news','research','releases','reports','papers','daily','and'}]
+        return text in said or host in said or any(re.search(r'(?<![a-z0-9])'+re.escape(w)+r'(?![a-z0-9])',said) for w in words[:2])
+    return [s['reference'] for s in d.get('source_refs',[]) if s.get('reference') and not mentioned(s['reference'])]
+
+
 def current_instructions(task):
     """The task's request with AURA's collection instructions as they are today. A task keeps the [Aura results] block
     it was given when it was made, so a better method would never reach tasks that already exist; each run gets the
@@ -611,7 +634,34 @@ def run(ident):
             if task['app']=='codex':
                 return workspace_codex.run(command,Path(task['workspace']),prompt,None,task.get('model',''),task.get('effort',''),lambda **v:seen.update(v),env,execution)
             return workspace_agents.run(command,task['app'],Path(task['workspace']),env,prompt,None,task.get('model',''),task.get('effort',''),lambda **v:seen.update(v),execution)
-        result=through_limit(once,seen,record)
+        begun=time.time();result=through_limit(once,seen,record)
+        cost=(result.get('usage') or {}).get('session_cost_usd',(result.get('usage') or {}).get('cost_usd'))
+        # Places on the collection's own map that its check never mentions get one question in the same chat. The
+        # model decides what they need; a run that covered everything is never asked.
+        missing=unswept(task,begun) if result.get('native_id') else []
+        if missing:
+            record['followed_up']=missing[:20]
+            ask=('Before you finish: this check\'s coverage doesn\'t list these places on the collection\'s map of where to look: '
+                 +'; '.join(missing[:20])+'. If they weren\'t swept, sweep them for the same period now and add what you find to this '
+                 'check (apply with "amends": your run ID). If they were covered, add them to its checked coverage; if one no longer belongs on the map, '
+                 'drop it with configure. Nobody can answer a question during this run.')
+            def again():
+                if task['app']=='codex':
+                    return workspace_codex.run(command,Path(task['workspace']),ask,result['native_id'],task.get('model',''),task.get('effort',''),lambda **v:seen.update(v),env,execution)
+                return workspace_agents.run(command,task['app'],Path(task['workspace']),env,ask,result['native_id'],task.get('model',''),task.get('effort',''),lambda **v:seen.update(v),execution)
+            try:
+                more=through_limit(again,seen,record)
+                extra=(more.get('usage') or {}).get('session_cost_usd',(more.get('usage') or {}).get('cost_usd'))
+                # Apps that report a whole session's cost report it again, larger; others report this turn only.
+                if isinstance(extra,(int,float)):cost=max(cost or 0,extra) if task['app']=='claude' else (cost or 0)+extra
+                import workspace_usage
+                first,second=result.get('usage') or {},more.get('usage') or {}
+                tokens={k:(workspace_usage.number(first.get(k)) or 0)+(workspace_usage.number(second.get(k)) or 0) for k in workspace_usage.FIELDS
+                        if workspace_usage.number(first.get(k)) is not None or workspace_usage.number(second.get(k)) is not None}
+                result={**more,'reply':(str(result.get('reply') or '')+'\n\n'+str(more.get('reply') or '')).strip(),
+                        'usage':{**tokens,**({'session_cost_usd':cost} if isinstance(cost,(int,float)) else {})},
+                        'blocked':(result.get('blocked') or [])+(more.get('blocked') or [])}
+            except Exception as error:record['follow_up_error']=connections.redact(str(error))[:300]  # the first turn's work stands
         record.update(status='complete',reply=connections.redact(str(result.get('reply') or ''))[:4000])
         usage=result.get('usage') or {}
         cost=usage.get('session_cost_usd',usage.get('cost_usd'))  # what the app reported this run cost, when it does

@@ -300,6 +300,10 @@ def running(app, bid, project_id='', goal_id='', collection_id=''):
     else:
         ids = [t for t, g in goal_links.items() if g == goal['id']] + [i for i, v in bindings.items() if v.get('goal_ref') == goal['id']]
     tasks = {t['id']: t for t in workspace_schedules.inventory()['items']}
+    if watched:
+        # A check set up in an app itself (Codex, Hermes, Antigravity, Pi) carries the collection's ID in its instructions
+        # when it was made from AURA's method; that ties it to the collection as surely as a link made in AURA.
+        ids += [i for i, t in tasks.items() if watched['id'] in str(t.get('description') or '') and i not in ids]
     goal_names = {}
     def goal_name(ident):
         if ident not in goal_names:

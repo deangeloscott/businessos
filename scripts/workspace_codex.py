@@ -190,7 +190,8 @@ def run(command, cwd, prompt, native_id, model, effort, update, env=None, execut
         argv += command[index:index+2]
     if native_id:
         argv += ['resume']
-    argv += ['--json', '--model', model, '-c', 'model_reasoning_effort=' + json.dumps(effort), '--skip-git-repo-check']
+    # An empty model or effort means Codex's own default; passing it empty makes Codex refuse to start.
+    argv += ['--json', *(['--model', model] if model else []), *(['-c', 'model_reasoning_effort=' + json.dumps(effort)] if effort else []), '--skip-git-repo-check']
     if child_model:
         argv += ['-c', 'agents.default_subagent_model=' + json.dumps(child_model)]
     argv += [native_id, '-'] if native_id else ['-']

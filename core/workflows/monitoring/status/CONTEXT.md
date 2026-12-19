@@ -22,11 +22,11 @@ Run when the user asks what AURA is watching, what monitoring plans exist, what 
 
 ## Process
 1. [DETERMINISTIC] Resolve the active business.
-2. [DETERMINISTIC] Run `scripts/monitoring_status.py <business-id> --json` to summarize durable SourceProfile cadence/materiality/notification intent and semantic due state.
+2. [DETERMINISTIC] Run `scripts/monitoring_status.py <business-id> --json`: each collection (what it tracks, how often, its latest check and what keeps it current), then any older SourceProfile watch plans.
 3. [AI] Present a concise human summary grouped by subject. Clearly distinguish cadence intent from actual runtime scheduling and notification intent from an active delivery channel.
 4. [HYBRID] When the user asks to change what should be watched, cadence intent, materiality criteria, notification intent, or pause/resume the semantic watch, update the applicable organization-owned monitoring state through the subject-monitoring path.
 5. [AI] If the user asks whether an actual recurring/background task is running, answer only from the active harness/runtime's real scheduler/task state when available. AURA monitoring state alone is never proof that automation is active.
-6. [HYBRID] If the user asks to stop monitoring, preserve accumulated organizational intelligence unless deletion was separately requested; retire/pause the semantic watch and let the active runtime manage any real scheduled task through its own facilities.
+6. [HYBRID] If the user asks to pause or stop monitoring, preserve accumulated organizational intelligence unless deletion was separately requested; pause or remove the collection's scheduled task where it runs (AURA's own: `scripts/workspace_os_schedules.py pause|remove <task id>`; otherwise in its app).
 
 ## Verification
 - No cadence intent is represented as an active schedule merely because AURA stores it.

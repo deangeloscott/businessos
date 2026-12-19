@@ -91,6 +91,8 @@ Gmail, CRM, accounting, analytics, banking, ViralTrac, web tools, local programs
 
 To keep something current over time (competitors, grants, a research field, prices), make a maintained collection for it (`scripts/workspace_collections.py create`): it holds the things being tracked, its map of where to look and how often to check. Storing cadence intent does not mean monitoring has been scheduled: when the person asked for it to be kept current, set up its check (do not just offer) where it runs with the app closed, such as AURA's computer scheduler (`scripts/workspace_os_schedules.py create --collection <id>`, which adds the collection's method and links them); when they did not ask, offer to. The host/OS owns actual wakeups, retries and delivery.
 
+When the person says what they care about or want to go deeper on, add it to the collection's purpose (`configure`), where every later check reads it.
+
 Repeated checks keep knowledge current rather than piling it up: fold new information into existing findings (support, challenge, extend or replace) and add only what is genuinely new. Read [keeping knowledge current](core/policies/keeping-knowledge-current.md) when setting up or running a watch.
 
 ## Real constraints

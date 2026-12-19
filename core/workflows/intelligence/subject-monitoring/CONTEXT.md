@@ -44,7 +44,7 @@ Use when the user wants to follow, track, understand, refresh, or keep current a
 9. [AI] Use relevant domain operating knowledge when deeper interpretation is needed—for example Competitor, Industry, Content, Customer, SEO/AEO, or active-business context. AURA does not deterministically route semantic meaning between domains.
 10. [HYBRID] If the person asked for it to be kept current, set up the collection's check where it runs with the app closed (`scripts/workspace_os_schedules.py create --collection <id>`, or the harness's own durable scheduler); if they did not, offer to. Only the runtime that actually creates/observes that schedule may claim automation is active.
 11. [HYBRID] Surface an AttentionItem only when a material condition genuinely needs future organizational awareness/action or a real unresolved dependency matters. Repeated unchanged checks should update checkpoints rather than create alert noise.
-12. [HYBRID] Support ordinary user control. `scripts/monitoring_status.py <business-id>` shows the saved watch/cadence/due state. For "pause this watch but keep what we learned", use `scripts/set_monitoring_watch_status.py`; do not delete accumulated evidence/history.
+12. [HYBRID] Support ordinary user control. `scripts/monitoring_status.py <business-id>` shows each collection, how often it's checked, its latest check and what keeps it current. For "pause this watch but keep what we learned", pause its scheduled task (`scripts/workspace_os_schedules.py pause <task id>`, or in its app); do not delete accumulated evidence/history.
 13. [HYBRID] Refresh the human knowledge layer when it would genuinely improve reviewability; this is an optional view, not required monitoring state.
 
 ## Verification
