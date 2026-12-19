@@ -131,13 +131,15 @@ def lookup(app,bid,query,limit=8):
         if not d:continue
         rows.append({'kind':'collection','text':d['name']+' '+d.get('purpose',''),'row':{'kind':'collection','id':d['id'],'title':d['name'],'results':r['current_count'],
                      'open':f"workspace_collections.py show --business-id {bid} --id {d['id']}"}})
-        for item in d['items']:
+        for raw in d['items']:
+            item=collections.effective(raw,d['feedback'])
             if item.get('state')=='superseded':continue
             fields=' '.join(f'{k} {v}' for k,v in (item.get('fields') or {}).items() if isinstance(v,(str,int,float)))
             rows.append({'kind':'result','text':item['title']+' '+str(item.get('summary',''))+' '+fields,
-                         'row':{'kind':'result','id':item['id'],'collection':d['name'],'title':cut(item['title'],160),'summary':cut(str(item.get('summary','')),200),
+                         'row':{'kind':'result','id':item['id'],'collection':d['name'],'collection_id':d['id'],'title':cut(item['title'],160),'summary':cut(str(item.get('summary','')),200),
+                                'state':item['display_state'],**{k:True for k in ('corrected','correction_conflict','needs_review','hidden') if item.get(k)},
                                 **({'sections':[f"{d['name']} › {s}" for s in collections.placements(d).get(item['id'],[])]} if item['id'] in collections.placements(d) else {}),
-                                'open':f"workspace_collections.py show --business-id {bid} --id {d['id']} --item {item['id']}"}})
+                                'open':f"workspace_collections.py show --business-id {bid} --id {d['id']} --item {json.dumps(item['id'],ensure_ascii=False)}"}})
     frequencies=document_frequency(rows,('text',))
     scored=sorted(((weighted_overlap(query,r['text'],frequencies,len(rows))[0],i,r) for i,r in enumerate(rows)),key=lambda x:(-x[0],x[1]))
     out['collections']=[r['row'] for score,_,r in _strong([x for x in scored if x[2]['kind']=='collection'])][:4]

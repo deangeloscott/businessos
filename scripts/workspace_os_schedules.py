@@ -545,13 +545,9 @@ def unswept(task,since):
     checks=[c for c in d.get('checks',[]) if workspace_collections.timestamp(c.get('at')) and workspace_collections.timestamp(c['at']).timestamp()>=since-60]
     if not checks:return []
     coverage=checks[-1].get('coverage') or {}
-    said=' '.join(str(v) for k in ('checked','failed') for v in (coverage.get(k) if isinstance(coverage.get(k),list) else [coverage.get(k) or ''])).lower()
-    def mentioned(ref):
-        text=str(ref).lower().strip()
-        host=re.sub(r'^www\.','',re.sub(r'^[a-z]+://','',text).split('/')[0])
-        words=[w for w in re.findall(r'[a-z0-9][a-z0-9.\-]{3,}',text) if w not in {'http','https','blog','news','research','releases','reports','papers','daily','and'}]
-        return text in said or host in said or any(re.search(r'(?<![a-z0-9])'+re.escape(w)+r'(?![a-z0-9])',said) for w in words[:2])
-    return [s['reference'] for s in d.get('source_refs',[]) if s.get('reference') and not mentioned(s['reference'])]
+    key=workspace_collections.source_key(d)
+    attempted={key(ref) for k in ('checked','failed') for ref in coverage.get(k,[])}
+    return [s['reference'] for s in d.get('source_refs',[]) if key(s['reference']) not in attempted]
 
 
 def current_instructions(task):

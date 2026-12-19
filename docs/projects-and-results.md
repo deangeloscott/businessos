@@ -144,3 +144,11 @@ Authenticated API routes:
 - `GET /api/project-binding?business=…&kind=task&id=…` reads a known producer relationship. Selecting a relationship is metadata, not proof of native scheduling.
 
 Custom interfaces use these shared operations. Context references to collections are small retrieval pointers, never automatic injection of the entire dataset. Search explicitly covers saved collection text/fields; linked document bodies and unavailable native-only content are not silently treated as searched.
+
+## Reading and continuing a collection
+
+The first read gives a compact outline, check, review signals and headlines. Follow `next_offset` with `offset` for more results and `next_finding_offset` with `finding_offset` for more findings. In the CLI use `--offset` and `--finding-offset`. Open the exact result or finding with `show --id <collection> --item <id>` and read the full evidence before relying on it. Very large native-tool reads may return numbered fragments. Repeat the same read with `chunk` set to `next_chunk` and concatenate the fragments in order.
+
+A partial save can leave a short `remaining` question on apply for the next session. Omission keeps it and an empty string clears it. Result updates merge `fields` by name, with each supplied value replacing that field in full. To remove a field, read the full item first and supply the desired complete fields object with `replace_fields: true` on that item. Use an empty object with the same flag to clear all fields. Explicit source lists continue to replace the previous list.
+
+For corrections, use feedback to preserve the original report alongside the user's correction. When amending a check, use the original run ID in `amends`, a fresh run ID for the amendment, and the status of the combined check. Report each mapped source by ID or exact page. A new success resolves a previous failure on that source.

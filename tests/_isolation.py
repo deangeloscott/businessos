@@ -9,6 +9,9 @@ from pathlib import Path
 
 
 def isolate(env=os.environ):
+    # Session attribution belongs to the test fixture, including when launched from a live Codex chat.
+    for name in ('CLAUDE_CODE_SESSION_ID','CODEX_THREAD_ID','PI_SESSION_ID','PI_SESSION_FILE','HERMES_SESSION_ID','ANTIGRAVITY_CONVERSATION_ID','AURA_PRODUCER','AURA_HOST_APP'):
+        env.pop(name,None)
     if env.get('AURA_TEST_HOME'):return env  # already isolated by run_all or a parent test
     real_local = env.get('LOCALAPPDATA')
     state = tempfile.mkdtemp(prefix='aura-tests-state-')

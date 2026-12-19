@@ -48,9 +48,15 @@ def _baseline_context(business_id,limit_per_type=3,index=None):
 def _saved_work_candidates(task,index,limit=6,offset=0):
     """Shared weighted lexical discovery; status and matches are not authority."""
     fields=('id','title','name','statement','summary','business_role','purpose','description','asset_type','location_reference','conclusion','task')
-    objects=[obj for obj,_ in index.values()]
+    # Index the headline shown to the reader without altering the saved record.
+    objects=[]
+    for obj,_ in index.values():
+        if obj.get('object_type')=='Insight':
+            title=((obj.get('extensions') or {}).get('businessos') or {}).get('title')
+            if title:obj={**obj,'title':title}
+        objects.append(obj)
     frequencies=document_frequency(objects,fields);terms=tokens(task);ranked=[]
-    for obj,path in index.values():
+    for obj,(_,path) in zip(objects,index.values()):
         if not discoverable(obj):continue
         text=' '.join(str(obj.get(key) or '') for key in fields)
         score,matched=weighted_overlap(terms,text,frequencies,len(objects))

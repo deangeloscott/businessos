@@ -34,12 +34,77 @@ def finding(bid,statement,status,col,**bos):
     return next(obj['id'] for obj,_ in written if obj['object_type']=='Insight')
 
 
+def check_handoff(bid,root):
+    import time
+    import aura_mcp as m,workspace_os_schedules as schedules
+    from enter import _saved_work_candidates
+    from _common import object_index
+    first,other='https://utility.example/report','https://utility.example/notices'
+    made=collections.create(bid,{'key':'compare','name':'Compare','source_refs':[{'reference':first,'source_id':'report'},other]})
+    cid=made['id']
+    def save(run,**data):
+        return collections.apply(bid,cid,{'run_id':run,'revision':collections.revision(collections.read(bid,cid)),**data})
+    def latest():return collections.show(bid,cid)['latest_check']
+    def call(tool,**args):
+        result=m.call(tool,{'business':bid,**args},str(root))
+        assert not result['isError'],result
+        return json.loads(result['content'][0]['text'])
+    item='sample "two" --item a'
+    before=time.time()
+    save('one',remaining='Verify the second source',coverage={'checked':[first]},items=[{'id':item,'title':'Old cranberry','fields':{'model':'A','price':50},'source_refs':[first]}])
+    assert latest()['coverage']['missing']==[other]
+    assert schedules.unswept({'prompt':collections.instructions(bid,cid),'workspace':str(root),'business_id':bid},before)==[other]
+    brief=call('aura_collection',action='show',id=cid)
+    assert brief['remaining'] and any('Resume' in n for n in brief['notes'])
+    save('two',remaining='',status='complete',amends='one',coverage={'checked':[other]},items=[{'id':item,'fields':{'price':55}}])
+    assert latest()['coverage']['status']=='complete'
+    assert collections.show(bid,cid,item_id=item)['item']['fields']=={'model':'A','price':55}
+    save('clean',status='complete',coverage={'checked':[first,other]})
+    assert latest()['no_change_verified']
+    save('fix',amends='clean',coverage={'failed':[other],'deferred':['new']},items=[{'id':item,'fields':{'price':60},'replace_fields':True}])
+    assert latest()['coverage']['status']=='partial' and not latest()['no_change_verified']
+    save('recover',amends='clean',status='complete',coverage={'checked':[other],'deferred':[]})
+    assert latest()['coverage']['status']=='complete' and not latest()['coverage']['failed']
+    collections.feedback(bid,cid,{'revision':collections.revision(collections.read(bid,cid)),'item_id':item,'action':'correct','correction':{'title':'Fresh cranberry','summary':'New wording'}})
+    found=call('aura_search',words='Fresh cranberry')['results'][0]
+    assert found['title']=='Fresh cranberry' and found['summary']=='New wording' and found['corrected']
+    opened=call('aura_open',ref=found['open'])['item']
+    assert opened['fields']=={'price':60} and opened['source_refs'][0]['reference']==first
+    assert opened['title']==found['title']
+    save('long',items=[{'id':str(i),'title':'Fruit '+str(i),'summary':'x'*800} for i in range(24)])
+    page=call('aura_collection',action='show',id=cid)
+    seen=set()
+    while True:
+        seen.update(o['id'] for o in page['items'])
+        if 'next_offset' not in page:break
+        page=call('aura_collection',action='show',id=cid,offset=page['next_offset'])
+    assert len(seen)==25
+    save('large',items=[{'id':'big','title':'Large','summary':'s'*12000,'fields':{'notes':'f'*49000}}])
+    page=call('aura_open',ref=cid,item='big')
+    parts=[page['fragment']]
+    while 'next_chunk' in page:
+        page=call('aura_open',ref=cid,item='big',chunk=page['next_chunk'])
+        parts.append(page['fragment'])
+    assert len(json.loads(''.join(parts))['item']['fields']['notes'])==49000
+    rows=[{'object_type':'Insight','content':{'domain':'core','insight_type':'research_insight','status':'candidate',
+           'title':'Apricot smoke '+str(i),'statement':'Example finding number '+str(i),'evidence_links':[],
+           'extensions':{'businessos':{'collection_refs':[cid]}}}} for i in range(43)]
+    remember(bid,{'objects':rows})
+    first=call('aura_open',ref=cid)
+    second=call('aura_open',ref=cid,finding_offset=first['next_finding_offset'])
+    assert len({f['id'] for f in first['findings']+second['findings']})==43
+    target=second['findings'][-1]
+    assert call('aura_open',ref=cid,item=target['id'])['record']['id']==target['id']
+    assert _saved_work_candidates('Apricot smoke 42',object_index(bid))[0]['object_type']=='Insight'
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='aura-knowledge-') as t,patch.dict(os.environ):
         base=Path(t);root=base/'workspace';state=base/'state'
         os.environ.update(BUSINESSOS_WORKSPACE=str(root),BUSINESSOS_WORKSPACE_CONFIG=str(base/'pointer.json'),AURA_STATE_DIR=str(state))
         bid=setup(organization='Research desk')['business_id'];app=Workspace()
 
+        check_handoff(bid,root)
         # Sources are kept as links and quotes unless the person chooses full copies.
         made=collections.create(bid,{'key':'papers','name':'Agent research','purpose':'Track what is known about coding agents'})
         shown=collections.show(bid,made['id'])

@@ -15,8 +15,6 @@ parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--group',choices=('all','core','workspace','distribution','browser'),default='all')
 group=parser.parse_args().group
 env=dict(os.environ);env['PYTHONDONTWRITEBYTECODE']='1';env['PYTHONUTF8']='1'
-# Tests are the same from inside an AI app as outside one: drop session ids the app gives its commands.
-for name in ('CLAUDE_CODE_SESSION_ID','PI_SESSION_ID','PI_SESSION_FILE','HERMES_SESSION_ID','ANTIGRAVITY_CONVERSATION_ID','AURA_PRODUCER'):env.pop(name,None)
 # Legacy fixtures use repository-relative paths. Never follow a user's selected
 # workspace; individual external-workspace suites set their own isolated roots.
 env['BUSINESSOS_WORKSPACE']=str(ROOT)

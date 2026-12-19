@@ -46,7 +46,8 @@ TOOLS = [
          'ref': {'type': 'string', 'description': "The item's ID, or its open value from aura_search."},
          'item': {'type': 'string', 'description': 'In a collection, one result or finding to open in full.'},
          'search': {'type': 'string', 'description': 'In a collection, only the results matching these words.'},
-         'offset': {'type': 'integer', 'description': 'Continue a long file or collection from here.'}, **WHERE},
+         'offset': {'type': 'integer', 'description': 'Continue a long file or collection from here.'},
+         'finding_offset': {'type':'integer'}, 'chunk': {'type':'integer','description':'Continue an oversized response with its next_chunk.'}, **WHERE},
          'required': ['ref']}},
     {'name': 'aura_save',
      'description': "Save durable knowledge a future model would materially benefit from. It goes to the workspace this app is working in; elsewhere, name business or workspace. "
@@ -68,7 +69,7 @@ TOOLS = [
      'inputSchema': {'type': 'object', 'properties': {
          'action': {'type': 'string', 'enum': ['list', 'show', 'instructions', 'apply', 'create', 'configure', 'feedback']},
          'id': {'type': 'string', 'description': 'Collection ID (col_...).'},
-         'search': {'type': 'string'}, 'item': {'type': 'string'}, 'offset': {'type': 'integer'},
+         'search': {'type': 'string'}, 'item': {'type': 'string'}, 'offset': {'type': 'integer'}, 'finding_offset': {'type':'integer'}, 'chunk': {'type':'integer'},
          'input': {'type': 'object', 'description': 'For apply, create, configure and feedback.'}, **WHERE},
          'required': ['action']}},
 ]
@@ -157,6 +158,18 @@ def call(name, arguments, cwd, roots=(), app=''):
     if done.returncode:
         reason = '\n'.join(l for l in done.stderr.strip().splitlines() if not l.startswith('WARNING '))
         return text_result(reason or 'AURA could not complete this.', True)
+    # Long single records and very large maps can still exceed one tool response.
+    # Preserve the serialized text, with an independent cursor. Never repeat a write.
+    if name=='aura_open' or name=='aura_collection' and arguments.get('action') in {'show','list','instructions'}:
+        text=done.stdout.strip()
+        chunk=max(0,int(arguments.get('chunk') or 0))
+        if chunk or len(text)>LIMIT:
+            width=(LIMIT-500)//2
+            start=chunk*width
+            data={'chunk':chunk,'fragment':text[start:start+width]}
+            if start+width<len(text):
+                data.update(next_chunk=chunk+1,note='Repeat the same read with chunk set to next_chunk. Join fragments in order.')
+            return text_result(json.dumps(data,ensure_ascii=False))
     return text_result(done.stdout)
 
 
@@ -260,7 +273,11 @@ def tool_search(cwd, args):
 
 
 def flags(ref):
-    return {k: v.strip('"\'') for k, v in re.findall(r'--([a-z][a-z-]*)\s+("[^"]*"|\'[^\']*\'|\S+)', ref)}
+    found={}
+    for k,v in re.findall(r'''--([a-z][a-z-]*)\s+("(?:\\.|[^"\\])*"|'[^']*'|\S+)''',ref):
+        try:found[k]=json.loads(v) if v.startswith('"') else v.strip("'")
+        except ValueError:found[k]=v.strip('"')
+    return found
 
 
 def tool_open(cwd, args):
@@ -275,9 +292,7 @@ def tool_open(cwd, args):
                                             *(['--request-id', given['request-id']] if given.get('request-id') else [])])
     ident = given.get('id', ref)
     if re.fullmatch(r'col_[A-Za-z0-9]+', ident):
-        extra = [*(['--item', str(args['item'])] if args.get('item') or given.get('item') else []), *(['--search', str(args['search'])] if args.get('search') else []),
-                 *(['--offset', str(int(args['offset']))] if args.get('offset') else [])]
-        if given.get('item') and not args.get('item'):extra = ['--item', given['item'], *extra]
+        extra = collection_options({**given,**args})
         return cli('workspace_collections.py', ['show', *base, '--id', ident, *extra])
     root = Path(where['path']).resolve()
     with workspace_scope(where['path']):
@@ -359,15 +374,21 @@ def _save(where, args):
     with workspace_scope(where['path']):return cli('remember.py', [where['id'], '--input', '-'], json.dumps(payload, ensure_ascii=False))
 
 
+def collection_options(args):
+    argv = []
+    for key in ('search','item','offset','finding_offset'):
+        if args.get(key) is not None:
+            argv.append('--'+key.replace('_','-')+'='+str(args[key]))
+    return argv
+
+
 def tool_collection(cwd, args):
     action = args.get('action')
     if action not in {'list', 'show', 'instructions', 'apply', 'create', 'configure', 'feedback'}:raise ValueError('Choose an action.')
     where = choose(cwd, args, change=action in {'apply', 'create', 'configure', 'feedback'})
     argv = [action, '--business-id', where['id'], '--workspace', where['path']]
     if args.get('id'):argv += ['--id', str(args['id'])]
-    if args.get('search'):argv += ['--search', str(args['search'])]
-    if args.get('item'):argv += ['--item', str(args['item'])]
-    if args.get('offset'):argv += ['--offset', str(int(args['offset']))]
+    argv += collection_options(args)
     if action in {'apply', 'create', 'configure', 'feedback'}:
         if not isinstance(args.get('input'), dict):raise ValueError('Give input for this action; instructions shows its shape.')
         argv += ['--input', '-']
