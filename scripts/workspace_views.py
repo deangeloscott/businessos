@@ -329,7 +329,7 @@ def running(app, bid, project_id='', goal_id='', collection_id=''):
             if pace:sentence += f' This runs {"less" if pace == "slower" else "more"} often than suggested ({watched["cadence"]["every"]}ly).'.replace('dayly', 'daily')
         if collection and not watched:sentence += f' Results go to {collection["name"]}' + (f' ({collection["waiting"]} waiting for review).' if collection['waiting'] else '.')
         if serves and not goal:sentence += f' Working toward: {serves}.'
-        items.append({'id': ident, 'name': task.get('name'), 'app': task.get('app'), 'schedule': cadence(task.get('schedule')), 'available': True, **({'pace': pace} if pace else {}),
+        items.append({'id': ident, 'name': task.get('name'), 'app': task.get('app'), 'app_id': task.get('owner'), 'schedule': cadence(task.get('schedule')), 'available': True, **({'pace': pace} if pace else {}),
                       'collection': collection, 'goal': serves, 'health': health, 'status': state, 'text': sentence + ' ' + state})
     goals = [] if goal or watched else [g for g in (goal_name(r['id']) for r in (project or {}).get('members', []) if r['kind'] == 'goal') if g]
     title = (project or goal or watched)['name']

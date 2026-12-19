@@ -1,5 +1,6 @@
 """Maintained results and dated reports, shared by native producers, CLI and UI."""
 import argparse
+import re
 import copy
 import json
 import sys
@@ -32,7 +33,8 @@ def string(value,label,limit=2000,empty=False):
 
 
 def path(bid,ident):
-    if not isinstance(ident,str) or not __import__('re').fullmatch(r'col_[a-f0-9]{20}',ident):raise ValueError('Choose a valid saved collection.')
+    if not ident:raise ValueError('Name the collection with --id (list shows them; create makes one and returns its id).')
+    if not isinstance(ident,str) or not re.fullmatch(r'col_[a-f0-9]{20}',ident):raise ValueError('Choose a valid saved collection.')
     p=workspace_root()/'attachments'/bid/'collections'/(ident+'.json')
     if not p.resolve().is_relative_to(workspace_root().resolve()/'attachments'/bid):raise ValueError('Keep collections inside the workspace. Link external datasets as files instead.')
     return p
@@ -468,7 +470,14 @@ def create(bid,data):
         v=data.get('producer') or context
         if not isinstance(v,dict) or v.get('kind') not in {'chat','task','agent','session'}:raise ValueError('Choose a chat, task, or agent producer.')
         d['producer']={'kind':v['kind'],'id':string(v.get('id'),'producer identity',1000),**({'app':str(v['app'])[:80]} if v.get('app') else {})}
-    return persist(bid,d)
+    saved=persist(bid,d)
+    # What makes a collection stay useful, said at the moment it is made, by whichever app made it.
+    saved['next']=('Save each thing it tracks as one of its results (apply). Build its map of where to look (source_refs with configure: the people or organizations themselves, research and data, '
+                   'releases, news, the community). Put any deadline, due or closing date in a result\'s expires_at so AURA reminds the person. '
+                   'Say how often to check it ("cadence" in configure). Then keep it current: if the person asked for that, set up its scheduled check '
+                   'where it runs with the app closed (workspace_os_schedules.py create --collection <this id>, which adds the method and links it), '
+                   'and say when it runs; if they did not ask, offer to. The collection\'s page also offers "Keep this up to date". A cadence nothing runs keeps nothing current.')
+    return saved
 
 
 @organization_transaction
@@ -622,7 +631,18 @@ def apply(bid,ident,data):
     if by:check['by']={k:by[k] for k in ('kind','id','app') if k in by}
     # An edit that checked no source and changed no result (a placement, a quiet correction) is not a check: it keeps
     # the last real check as the latest, with its coverage and unread links. Finding changes then count in the next one.
-    if cov['checked'] or cov['failed'] or item_changes or data.get('upkeep') or cov['status']=='failed' or not d['checks']:
+    amended=next((c for c in reversed(d['checks']) if c.get('run_id')==data.get('amends')),None) if data.get('amends') else None
+    if data.get('amends') and amended is None:raise ValueError('"amends" names a run this collection has no check for. Send the run ID of the check you are correcting.')
+    if amended is not None and not item_changes:
+        # A run correcting its own coverage afterwards adds to that check, instead of becoming the latest check and
+        # hiding the run's real changes from anything that reads the latest one (a digest, a person).
+        held=amended['coverage']
+        for k in ('expected','checked','failed'):held[k]=list(dict.fromkeys([*held.get(k,[]),*cov.get(k,[])]))
+        held['deferred']=cov.get('deferred',held.get('deferred',[]))
+        if cov.get('scope'):held['scope']=cov['scope']
+        amended['changes']=(amended.get('changes',[])+changes)[:250];amended['change_count']=amended.get('change_count',0)+len(changes)
+        amended.setdefault('amended_by',[]).append({'run_id':run_id,'at':check['at']})
+    elif cov['checked'] or cov['failed'] or item_changes or data.get('upkeep') or cov['status']=='failed' or not d['checks']:
         # Only the newest check keeps what each finding said; older ones don't need it.
         for earlier in d['checks']:earlier.pop('findings_seen',None)
         check['findings_seen']=current
@@ -686,12 +706,38 @@ def latest(checks):
     return next((c for c in reversed(checks) if real(c)),checks[-1] if checks else None)
 
 
+def changes_since(bid,since,project='',offset=0,limit=200):
+    """Every change the collections saved since a date, complete and oldest first, in pages: what a digest reads, so a
+    busy week is never cut to the latest check or to twenty changes a field."""
+    since=str(since).strip()
+    if re.fullmatch(r'\d{4}-\d{2}-\d{2}',since):since+='T00:00:00+00:00'  # a plain date means that day, UTC
+    start=timestamp(since);rows=[];documents={}
+    inventory(bid,project,documents=documents)
+    for d in documents.values():
+        if d.get('mode')=='series' and not d.get('checks'):continue
+        for c in d.get('checks') or []:
+            try:at=timestamp(c.get('at'))
+            except ValueError:continue
+            if at<start:continue
+            for change in c.get('changes') or []:
+                rows.append({'at':c['at'],'collection_id':d['id'],'collection':d['name'],'run_id':c.get('run_id'),**change})
+            if c.get('changes_truncated'):
+                rows.append({'at':c['at'],'collection_id':d['id'],'collection':d['name'],'run_id':c.get('run_id'),'kind':'note',
+                             'reason':f"This check made {c.get('change_count')} changes; open the collection for the rest."})
+    rows.sort(key=lambda r:r['at'])
+    offset=max(0,int(offset));limit=max(1,min(int(limit),500))
+    page=rows[offset:offset+limit]
+    return {'since':since,'total':len(rows),'offset':offset,'changes':page,
+            **({'next_offset':offset+len(page)} if offset+len(page)<len(rows) else {})}
+
+
 def check_summary(c):
     if not c:return None
     cov=c['coverage'];missing=sorted(set(cov['expected'])-set(cov['checked']))
     # Places are the collection's own expected sources; pages are everything else read along the way.
     places=len(set(cov['expected'])&set(cov['checked']))
     return {**{k:c[k] for k in ('run_id','at','change_count','no_change_verified')},'upkeep':bool(c.get('upkeep')),'changes':c.get('changes',[])[:20],
+            **({'changes_note':'The first 20 changes; every change since a date: workspace_collections.py changes --since <date>.'} if len(c.get('changes') or [])>20 else {}),
             'coverage':{'status':cov['status'],'checked':len(cov['checked']),'expected':len(cov['expected']),
                         'places_checked':places,'pages_read':len(set(cov['checked'])-set(cov['expected'])),
                         'deferred':cov.get('deferred',[]),'failed':cov['failed'][:10],'missing':missing[:10],'scope':cov.get('scope',''),'basis':cov['basis']}}
@@ -807,7 +853,8 @@ def brief(result,chars=280):
     out['notes']=[
         'Saved knowledge is the starting point, not the limit: look wider whenever the purpose needs it.',
         'Before adding a finding, check the findings above and related_findings. When one already says it, add your evidence to it (and add this collection to its collection_refs) instead of writing a near-copy.',
-        *(['This collection is new: start with a foundation pass that someone could learn the topic from: the works worth reading (landmark papers, books, courses) as results with a why_read field, the basics, the current state with evidence, the open questions and what is expected next, an outline, and how often to check it. Save each part as soon as it is ready (one apply per section or group of works), not everything at the end, so a run that is cut short keeps what it finished. Then say honestly what is covered well, thinly, or not yet.'] if new else []),
+        *(['This collection is new: start with a foundation pass that someone could learn the topic from: the works worth reading (landmark papers, books, courses) as results with a why_read field, the basics, the current state with evidence, the open questions and what is expected next, an outline, how often to check it, and its map of where to look (source_refs through configure: the people or organizations themselves, research and data, releases, news, the community). Save each part as soon as it is ready (one apply per section or group of works), not everything at the end, so a run that is cut short keeps what it finished. Then say honestly what is covered well, thinly, or not yet.'] if new else []),
+        *(['Its map of where to look (source_refs) is empty: build it with configure as you sweep, so later runs cover the whole topic.'] if not new and not result.get('sources') else []),
         'Give each new finding a one-line title as well as its statement, and a kind unless it describes the current state: "basics" for settled concepts and methods, "open_question" for unresolved questions, bets and forecasts (with review_after for when to look again).',
         'A thing that already has a result in another collection (search first) keeps that one home: show it here with "<collection id>/<result id>" in the outline, and name it in a finding\'s subject_refs when the finding is mainly about it.',
         ('How often to check it: '+result['cadence']['every']+'ly ('+result['cadence']['reason'].rstrip('.')+'). When the pace of change in this topic shifts, send a new "cadence" with the reason.' if result.get('cadence') else 'Say how often this should be checked and why: "cadence": {"every": "week", "reason": "..."} (day, week, month, quarter or year).').replace('dayly','daily'),
@@ -855,22 +902,23 @@ def instructions(bid,ident):
                  'Keep each source as a stable link with the exact short quotes that support the finding; keep a full copy only when a source is fragile (likely to change or disappear). ')
     return ('\n\n[Aura results]\nCollection: '+ident+'. '+d['purpose']+'\n'+
             'Read current results, findings and the latest check with this argument list: '+json.dumps(argv)+'. '+
-            'Reuse them; check new or changed evidence and unresolved links in latest_check.coverage.deferred within proportionate effort. Carry unread links forward in coverage.deferred until read or deliberately dismissed; send [] when resolved. '+
-            'For evidence that matters, fold it into the linked findings (support, challenge, extend or replace); add only genuinely new findings. Most runs change nothing; that is fine. '+
+            'Reuse them, then cover the topic since the last check: sweep the collection\'s whole map of where to look (source_refs; add good new places with configure) and search openly beyond it; follow each important item\'s story (reactions, corrections, updates, responses); read what matters properly, working around PDFs, redirects and long pages rather than stopping; only then take up unread links in latest_check.coverage.deferred. A map source not swept this run stays in coverage.expected without being checked, so the next run starts there. Carry what genuinely doesn\'t fit forward in coverage.deferred; send [] when resolved. '+
+            'For evidence that matters, fold it into the linked findings (support, challenge, extend or replace); add only genuinely new findings, leading with what is true under the conditions it was shown (dataset, setting, comparison), then the decisive evidence and its limits. A quiet period can change nothing. '+
             copies_note+'When upkeep is due (about monthly), recheck findings past their review date and mark that run with "upkeep": true. '+
-            'Apply JSON on stdin (--input -) with the current revision, stable item IDs and the same native run ID on retries. Record actual source coverage; a failed or missing source does not establish disappearance. '+
-            ('Keep dated reports separate; amend only with a reason. ' if d['mode']=='series' else 'Update current entries, preserving feedback and distinct source dates. ')+
+            'Apply JSON on stdin (--input -) with the current revision, stable item IDs and the same native run ID on retries; a later correction to a run\'s own coverage sends "amends": that run\'s ID, so it adds to that check. Record the specific places actually read as coverage; a failed or missing source does not establish disappearance. A deadline, due or closing date goes in a result\'s expires_at so AURA reminds the person. '+
+            ('Keep dated reports separate; amend only with a reason. A report on a whole project reads every change its collections saved in the period, complete (this script\'s "changes --since <date>", paged), sweeps the project\'s scope itself for what they haven\'t covered yet, connects stories across collections and separates what was published, newly added and corrected. ' if d['mode']=='series' else 'Update current entries, preserving feedback and distinct source dates. ')+
             'Keep the collection\'s outline (its readable page) and how often to check it current, as the notes in show say. Explain and surface only material changes; a report may also suggest a related area worth following (a new watch or next thing to learn), never starting one itself. '+
             'When results are places, include an address field and, when known, numeric latitude and longitude fields (plus rank when the order matters, yours: true for the business itself, an area GeoJSON polygon for a territory, or radius_km for a service area) so they can be shown on a map. '+
             'Use native scheduling and tools normally. References when needed: '+str(PRODUCT_ROOT/'core/policies/keeping-knowledge-current.md')+'; '+str(PRODUCT_ROOT/'docs/projects-and-results.md')+'.\n[/Aura results]')
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__,epilog='To read one: list --search <name>, then show --id <id>.');p.add_argument('action',choices=['list','create','show','apply','feedback','configure','instructions','context']);p.add_argument('--business-id',required=True);p.add_argument('--workspace',type=Path,default=workspace_root());p.add_argument('--id');p.add_argument('--input',default='{}');p.add_argument('--search',default='');p.add_argument('--view',default='current');p.add_argument('--offset',type=int,default=0);p.add_argument('--limit',type=int,default=50);p.add_argument('--item',default='');p.add_argument('--history',action='store_true');p.add_argument('--full',action='store_true',help='Show findings and interface details in full; the default show view is enough to read findings')
+    p=argparse.ArgumentParser(description=__doc__,epilog='To read one: list --search <name>, then show --id <id>.');p.add_argument('action',choices=['list','create','show','apply','feedback','configure','instructions','context','changes']);p.add_argument('--since',default='');p.add_argument('--project',default='');p.add_argument('--business-id',required=True);p.add_argument('--workspace',type=Path,default=workspace_root());p.add_argument('--id');p.add_argument('--input',default='{}');p.add_argument('--search',default='');p.add_argument('--view',default='current');p.add_argument('--offset',type=int,default=0);p.add_argument('--limit',type=int,default=50);p.add_argument('--item',default='');p.add_argument('--history',action='store_true');p.add_argument('--full',action='store_true',help='Show findings and interface details in full; the default show view is enough to read findings')
     a=p.parse_args()
     with workspace_scope(a.workspace):
         data=json.loads(__import__('sys').stdin.read() if a.input=='-' else a.input)
-        result=finding_context(a.business_id,a.item) if a.action=='context' else inventory(a.business_id) if a.action=='list' else {'instructions':instructions(a.business_id,a.id).strip()} if a.action=='instructions' else (lambda r:r if a.full or a.item or a.history else brief(r))(show(a.business_id,a.id,a.search,a.view,a.offset,a.limit,item_id=a.item,history=a.history,related=not(a.full or a.item or a.history))) if a.action=='show' else create(a.business_id,data) if a.action=='create' else apply(a.business_id,a.id,data) if a.action=='apply' else configure(a.business_id,a.id,data) if a.action=='configure' else feedback(a.business_id,a.id,data)
+        if a.action=='changes' and not a.since:raise ValueError('Give --since with a date, such as 2026-12-10.')
+        result=changes_since(a.business_id,a.since,a.project,a.offset,a.limit if a.limit!=50 else 200) if a.action=='changes' else finding_context(a.business_id,a.item) if a.action=='context' else inventory(a.business_id) if a.action=='list' else {'instructions':instructions(a.business_id,a.id).strip()} if a.action=='instructions' else (lambda r:r if a.full or a.item or a.history else brief(r))(show(a.business_id,a.id,a.search,a.view,a.offset,a.limit,item_id=a.item,history=a.history,related=not(a.full or a.item or a.history))) if a.action=='show' else create(a.business_id,data) if a.action=='create' else apply(a.business_id,a.id,data) if a.action=='apply' else configure(a.business_id,a.id,data) if a.action=='configure' else feedback(a.business_id,a.id,data)
     print(json.dumps(result,ensure_ascii=False))
 
 

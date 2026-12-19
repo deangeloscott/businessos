@@ -17,6 +17,7 @@ computer gains systemd, its tasks move with it the next time AURA starts.
 
   workspace_os_schedules.py create --business-id <id> --app claude --name "Weekly check" --when "weekly mon 09:00"
                                     --prompt-file <file> [--model <id>] [--effort <level>] [--permission <mode>]
+                                    [--collection <collection id>]   (keeps that collection current: adds its method and links them)
   workspace_os_schedules.py list | pause <id> | resume <id> | remove <id> | edit <id> [--when ...] [--prompt-file ...]
   workspace_os_schedules.py run <id>        (what the scheduler calls)
   workspace_os_schedules.py remove-all      (before deleting AURA: removes every AURA task from this computer's scheduler)
@@ -530,6 +531,22 @@ def listed():
     return rows
 
 
+def current_instructions(task):
+    """The task's request with AURA's collection instructions as they are today. A task keeps the [Aura results] block
+    it was given when it was made, so a better method would never reach tasks that already exist; each run gets the
+    current one instead. Anything AURA can't refresh is left exactly as written."""
+    text=task.get('prompt') or ''
+    block=re.search(r'\[Aura results\].*?\[/Aura results\]',text,re.S)
+    found=re.search(r'Collection: (col_[A-Za-z0-9]+)',block.group(0)) if block else None
+    if not found:return text
+    try:
+        import workspace_collections
+        from _common import workspace_scope
+        with workspace_scope(task['workspace']):fresh=workspace_collections.instructions(task['business_id'],found.group(1)).strip()
+    except Exception:return text
+    return text[:block.start()]+fresh+text[block.end():]
+
+
 def run(ident):
     """What the scheduler calls: one request through the task's app, in its workspace, with its chosen permission."""
     import workspace_agents,workspace_codex
@@ -585,7 +602,7 @@ def run(ident):
         prompt=(f"{task['name']} (scheduled run)\n\nThis is an unattended scheduled run of “{task['name']}” for AURA business {task['business_id']}, with no one watching. "
                 "Check what is already done before acting, and don't repeat anything that already happened. "
                 "Nobody can answer a question during it: decide what is safe and within the task yourself, and report anything "
-                "you left for the person as left, not as a question.\n\n"+task['prompt']+_holdings(task))
+                "you left for the person as left, not as a question.\n\n"+current_instructions(task)+_holdings(task))
         if task['app']=='codex':
             sandbox={'full':'danger-full-access','read-only':'read-only','workspace-write':'workspace-write'}.get(execution.permission)
             if sandbox:command[-1:-1]=['--sandbox',sandbox]
@@ -673,14 +690,21 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('action',choices=['create','list','pause','resume','remove','remove-all','edit','run'])
     ap.add_argument('id',nargs='?');ap.add_argument('--business-id');ap.add_argument('--app');ap.add_argument('--name');ap.add_argument('--when')
-    ap.add_argument('--prompt-file');ap.add_argument('--model',default='');ap.add_argument('--effort',default='');ap.add_argument('--permission',default='');ap.add_argument('--credential',default=None);ap.add_argument('--budget',default=None,help='Monthly budget in dollars for a task on an API key; empty removes it');ap.add_argument('--state')
+    ap.add_argument('--prompt-file');ap.add_argument('--model',default='');ap.add_argument('--effort',default='');ap.add_argument('--permission',default='');ap.add_argument('--credential',default=None);ap.add_argument('--budget',default=None,help='Monthly budget in dollars for a task on an API key; empty removes it');ap.add_argument('--state');ap.add_argument('--collection',default='',help='A collection this task keeps current: its instructions are added and the task is linked to it')
     a=ap.parse_args()
     if a.state:os.environ['AURA_STATE_DIR']=a.state
     prompt=Path(a.prompt_file).read_text(encoding='utf-8') if a.prompt_file else None
     if a.action=='run':run(a.id);return
     if a.action=='list':result=listed()
     elif a.action=='remove-all':result=remove_all()
-    elif a.action=='create':result=create(a.business_id,a.app,a.name,a.when,prompt,a.model,a.effort,a.permission,credential=a.credential or '',budget_usd=a.budget)
+    elif a.action=='create':
+        if a.collection:
+            # A check that keeps a collection current gets AURA's method for it and is linked to it, as AURA's own form
+            # does, so any app can set one up in one step and the collection shows what keeps it current.
+            import workspace_collections,workspace_projects
+            prompt=(prompt or f'Keep “{a.name}” current.').rstrip()+workspace_collections.instructions(a.business_id,a.collection)
+        result=create(a.business_id,a.app,a.name,a.when,prompt,a.model,a.effort,a.permission,credential=a.credential or '',budget_usd=a.budget)
+        if a.collection:workspace_projects.bind(a.business_id,'task',result['id'],collection=a.collection)
     elif a.action=='edit':
         values={k:v for k,v in {'when':a.when,'prompt':prompt,'name':a.name,'model':a.model,'effort':a.effort,'permission':a.permission}.items() if v}
         if a.credential is not None:values['credential']=a.credential

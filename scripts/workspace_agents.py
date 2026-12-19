@@ -746,7 +746,10 @@ def _run(command, kind, cwd, env, prompt, native_id, model, effort, update, exec
                         ident=result_id;update(native_id=ident)
                     final=result.get('response') or result.get('text') or (event.get('result') if isinstance(event.get('result'),str) else '') or final
                     if result.get('is_error') or result.get('exit_code') or (result.get('status') and result['status']!='SUCCESS'):
-                        error=str(result.get('error') or final or 'The host did not complete this request. Check its native chat.')
+                        # Claude Code says why in "errors"; a conversation it no longer has gets plain words.
+                        said='; '.join(str(e) for e in result.get('errors') or [] if e)
+                        if 'No conversation found' in said:said='The app no longer has this conversation (it was deleted or never saved), so it can\'t continue. Start a new chat; what was saved in AURA is kept.'
+                        error=str(result.get('error') or said or final or 'The host did not complete this request. Check its native chat.')
                 elif event_type in {'tool_execution_start','tool_use','step_update','tool_start'}:
                     update(progress=tool_activity(event.get('toolName') or event.get('name') or event.get('tool')))
                 elif event_type in {'tool_execution_end','tool_end','tool_result'}:

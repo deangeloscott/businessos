@@ -377,6 +377,22 @@ def intent(bid, index=None, with_purpose=True):
     return '\n'.join(lines)
 
 
+DEPTH_LABELS = (('full', 'in full'), ('part', 'in part'), ('abstract', 'abstract only'), ('surface', 'landing page or summary only'), ('unknown', 'depth not stated'))
+
+
+def depth_kind(text):
+    """How deeply a source was read, from the run's own words, counted honestly: sections read are a part, a landing
+    page, README or a summarizing tool's report is not the source, and only an unqualified full read counts as full."""
+    t = ' '.join(str(text or '').lower().split())
+    if not t:return 'unknown'
+    if re.search(r'summari[sz]ing|readme|home ?page|landing|catalog|preface|contents|course description|listing|metadata|snippet|title only|opening paragraph', t):
+        return 'surface'
+    if re.fullmatch(r'(?:partial: ?)?(?:[\w()-]+ ){0,3}abstract(?: only)?(?: \(.*\))?(?: page)?', t):return 'abstract'
+    if re.search(r'partial|section|method|result|chapter|excerpt|selected|relevant|introduction|appendix|pages? \d|targeted|limitation', t):return 'part'
+    if re.match(r'(full|entire|whole|complete)\b', t):return 'full'
+    return 'unknown'
+
+
 def holdings(bid, *, limit=10, index=None):
     """What this workspace already holds, in a few lines for an AI starting a chat or a scheduled run: what it is for,
     kinds and counts, its projects and collections by name with what each holds, and the other workspaces it may read.
@@ -443,10 +459,12 @@ def holdings(bid, *, limit=10, index=None):
         found = (plural(total, 'finding') + (', all linked in from other fields' if borrowed == total else f' ({borrowed} linked in from other fields)' if borrowed else '')) if total else ''
         depth = list((read.get(row['id']) or {}).values()) or [str((i.get('fields') or {}).get('read_depth') or '').lower()
                  for i in (documents.get(row['id']) or {}).get('items') or [] if i.get('state') == 'active']  # earlier runs noted it on results
-        # Only an abstract read counts as shallow: "abstract only", "author publication abstract", not "abstract and method passages".
-        shallow = sum(bool(re.fullmatch(r'(?:[\w-]+ ){0,3}abstract(?: only)?', d.strip())) for d in depth);deeper = sum(bool(d.strip()) for d in depth) - shallow
+        counted = {}
+        for d in depth:
+            if d.strip():counted[depth_kind(d)] = counted.get(depth_kind(d), 0) + 1
+        read_text = ', '.join(f'{counted[k]} {label}' for k, label in DEPTH_LABELS if counted.get(k))
         parts = [plural(row['current_count'], 'result') if row['current_count'] else '', found,
-                 f'sources read: {deeper} in depth, {shallow} abstract only' if shallow + deeper else '']
+                 f'sources read: {read_text}' if read_text else '']
         sections = ((documents.get(row['id']) or {}).get('outline') or {}).get('sections') or []
         if sections:parts.append(plural(len(sections), 'outline section'))
         return name + (' (' + '; '.join(p for p in parts if p) + ')' if any(parts) else ' (empty)')

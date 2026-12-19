@@ -3983,7 +3983,13 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if chat and Path(chat.get('workspace') or workspace_root()).resolve()!=workspace_root().resolve():
                 raise ValueError('This chat belongs to the previous folder. Choose New chat to work here with your saved business context.')
             if chat and chat.get('status') == 'working':
-                raise ValueError('This chat was left working. Open it in its AI app to check the outcome before retrying.')
+                # A stopped Hermes chat stays marked as working because Hermes's gateway may still be finishing; once
+                # Hermes holds no turn for it, the stop is complete and the chat can continue.
+                import workspace_hermes
+                if chat.get('agent') == 'hermes' and workspace_hermes.turn_running(chat.get('native_id')) is False:
+                    chat['status'] = 'stopped'
+                else:
+                    raise ValueError('This chat was left working. Open it in its AI app to check the outcome before retrying.')
             if keep_warm_id is not None:
                 if (not chat or chat['id']!=keep_warm_id or not workspace_usage.can_keep_warm(
                         chat,self.preferences.get('usage_chats',{}).get(chat['id'],{}),saved_connection,self.connection_kind)):

@@ -54,7 +54,7 @@ def main():
 
     _,subject_meta,subject_body=workflow('core.intelligence.subject-monitoring')
     if subject_meta.get('type')!='workflow':fail('subject monitoring must be represented as a Workflow')
-    for phrase in ['one SourceProfile per source/surface','shared `subject_key`','text, documents, images, audio, video, transcripts','Cadence and `next_check_at` are organizational monitoring intent','never proof that a background task exists','monitoring_signal_cadences','notification intent separate','material-change-oriented default','let the current harness/runtime create the real schedule separately']:
+    for phrase in ['one SourceProfile per source/surface','shared `subject_key`','text, documents, images, audio, video, transcripts','Cadence and `next_check_at` are organizational monitoring intent','never proof that a background task exists','monitoring_signal_cadences','notification intent separate','material-change-oriented default','set up the collection\'s check where it runs with the app closed','The watch itself is a maintained collection']:
         if phrase not in subject_body:fail(f'subject monitoring missing behavior: {phrase}')
     if subject_meta.get('workflows'):fail('subject monitoring reintroduced machine-readable Workflow composition')
     if 'core.intelligence.ecosystem.maintain-source-profile' not in subject_body or 'not a mandatory stage' not in subject_body:fail('subject monitoring lost advisory SourceProfile operating knowledge')

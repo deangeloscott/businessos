@@ -39,9 +39,9 @@ def plant(bid):
 TEST_FOLDERS=[]  # the check's throwaway folders: Codex chats started in them are archived when the check ends
 
 
-# In test mode Pi and OMP keep no session (so nothing lands in their history), so there is nothing to continue:
-# their continue steps are reported as skipped rather than failed.
-UNSAVED={'pi','omp'}
+# In test mode Claude Code, Pi and OMP keep no session (so nothing lands in their history), so there is nothing to
+# continue: their continue steps are reported as skipped rather than failed.
+UNSAVED={'claude','pi','omp'}
 
 
 def test_mode(kind):

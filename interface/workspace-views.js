@@ -189,7 +189,7 @@ window.auraViews=(()=>{
     // How often the collection suggests checking it, and the advice it replaced, so a change of pace shows when and why.
     const often=e=>e==='day'?'daily':e+'ly',c=data.cadence,was=(data.cadence_history||[]).at(-1);
     const pace=c?`<p class="cadence-note"><strong>Check it ${esc(often(c.every))}</strong> · ${esc(c.reason)}${c.since?` <span class="muted">(since ${esc(stamp(c.since))})</span>`:''}</p>${was?`<p class="small-note">Before that: ${esc(often(was.every))} until ${esc(stamp(was.until))} · ${esc(was.reason)}</p>`:''}`:'';
-    host.innerHTML=pace+(items.length?items.map(item=>`<div class="running-item" data-health="${esc(item.health)}" ${['failed','missing'].includes(item.health)?'role="status"':''}><p>${esc(item.text)}</p>${item.available?`<div class="inline-actions"><button type="button" class="text-button" data-running-open="${esc(item.id)}">Open task</button><button type="button" class="text-button" data-running-chat="${esc(item.id)}">Change in chat</button></div>`:item.health==='missing'&&target.collection?'<div class="inline-actions"><button type="button" class="secondary compact" data-running-watch>Set it up again</button></div>':''}</div>`).join('')+(data.goals.length?`<p class="small-note">Working toward: ${esc(data.goals.join('; '))}</p>`:''):`<p class="small-note">${target.collection?'Nothing keeps this current yet.':'Nothing is scheduled here yet. Ask your AI to set up a scheduled task, then link it to this '+(target.project?'project':'goal')+'.'}</p>${target.collection?'<button type="button" class="text-button" data-running-watch>Keep this up to date</button>':''}`);
+    host.innerHTML=pace+(items.length?items.map(item=>`<div class="running-item" data-health="${esc(item.health)}" ${['failed','missing'].includes(item.health)?'role="status"':''}><p>${esc(item.text)}</p>${item.available?`<div class="inline-actions"><button type="button" class="text-button" data-running-open="${esc(item.id)}">Open task</button><button type="button" class="text-button" data-running-chat="${esc(item.id)}">Change in chat</button></div>`:item.health==='missing'&&target.collection?'<div class="inline-actions"><button type="button" class="secondary compact" data-running-watch>Set it up again</button></div>':''}</div>`).join('')+(target.collection&&collection?'<div class="inline-actions"><button type="button" class="text-button" data-running-second>Add a second check by another model</button></div>':'')+(data.goals.length?`<p class="small-note">Working toward: ${esc(data.goals.join('; '))}</p>`:''):`<p class="small-note">${target.collection?'Nothing keeps this current yet.':'Nothing is scheduled here yet. Ask your AI to set up a scheduled task, then link it to this '+(target.project?'project':'goal')+'.'}</p>${target.collection?'<button type="button" class="text-button" data-running-watch>Keep this up to date</button>':''}`);
     const find=id=>items.find(i=>i.id===id);
     host.querySelectorAll('[data-running-open]').forEach(b=>b.onclick=()=>attempt(async()=>{
       const id=b.dataset.runningOpen;
@@ -203,6 +203,17 @@ window.auraViews=(()=>{
     host.querySelectorAll('[data-running-watch]').forEach(b=>b.onclick=()=>attempt(async()=>{
       if(key!==scope()||!collection)return;
       state.scheduleDraft={name:collection.name,description:collection.purpose||'Review new information and save meaningful changes.',when:'',collection_id:collection.id,collection_name:collection.name,app:state.data.connection.selected};
+      $('#detail').close();state.scheduleAdding=true;state.view='tools';
+      await render();recordShellRoute();await renderShell();$('#schedule-form [name=when]')?.focus();
+    }));
+    // A second model checking what the first one saved catches its overreach: a different provider's model helps most, a
+    // stronger model from the same provider helps, a second account on the same model adds little. Optional; it costs a run.
+    host.querySelectorAll('[data-running-second]').forEach(b=>b.onclick=()=>attempt(async()=>{
+      if(key!==scope()||!collection)return;
+      const writer=items.find(i=>i.app)?.app_id||state.data.connection.selected,apps=(state.data.connection.apps||[]).map(a=>a.id);
+      state.scheduleDraft={name:'Second check · '+collection.name,when:'',collection_id:collection.id,collection_name:collection.name,
+        app:apps.find(a=>a!==writer)||state.data.connection.selected,
+        description:'Check the findings this collection added or changed since the last second check against their saved sources, as a different model from the one that writes them. Correct only what is off, as plain statements with the exact evidence, keep headlines and outline in step, and say what you checked and what held. Stop when corrections no longer change what someone would decide.'};
       $('#detail').close();state.scheduleAdding=true;state.view='tools';
       await render();recordShellRoute();await renderShell();$('#schedule-form [name=when]')?.focus();
     }));

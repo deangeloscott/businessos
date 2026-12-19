@@ -133,10 +133,16 @@ window.auraProjects=(()=>{
     const f=r.data,bos=f.extensions?.businessos||{},records=new Map(state.data.records.map(x=>[x.ref,x]));
     const [label,cls]=findingLabel(f.status,!!bos.review_after&&new Date(bos.review_after)<=new Date());
     const relation={supports:'Supports',derived_from:'Supports',extends:'Extends',contradicts:'Challenges',contextualizes:'Context'};
+    // Every source behind each piece of evidence, with its quote and how deeply it was read: one hidden source can be
+    // the one that supports or contradicts the finding.
+    const sourceLine=s=>{const ev=s.data.extensions?.businessos_evidence||{},quote=ev.captured_text,link=s.data.source_reference;
+      return `<div class="finding-source"><button type="button" class="text-button" data-finding-evidence="${esc(s.ref)}">${esc(s.title)}</button>${ev.read_depth?` <span class="small-note">· read: ${esc(ev.read_depth)}</span>`:''}${quote?`<blockquote>${esc(quote.slice(0,600))}${quote.length>600?'…':''}</blockquote>`:''}${link&&/^https?:\/\//i.test(link)?`<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link)}</a>`:''}</div>`;};
     const evidence=(f.evidence_links||[]).map(l=>{
-      const e=records.get(l.ref),source=e?.type==='Observation'?(e.data.source_refs||[]).map(s=>records.get(s)).find(Boolean):e?.type==='SourceRecord'?e:null;
-      const quote=source?.data.extensions?.businessos_evidence?.captured_text,link=source?.data.source_reference;
-      return `<li class="finding-evidence"><span class="source-chip ${l.relationship==='contradicts'?'challenged':''}">${esc(relation[l.relationship]||human(l.relationship))}</span> ${e?`<button type="button" class="text-button" data-finding-evidence="${esc(source?.ref||l.ref)}">${esc(source?.title||(e.type==='Observation'?e.data.statement:e.title))}</button>`:'<span class="small-note">Evidence not found in this workspace</span>'}${l.reason?`<p class="small-note">${esc(l.reason)}</p>`:''}${quote?`<blockquote>${esc(quote.slice(0,600))}${quote.length>600?'…':''}</blockquote>`:''}${link&&/^https?:\/\//i.test(link)?`<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link)}</a>`:''}</li>`;
+      const e=records.get(l.ref),sources=e?.type==='Observation'?(e.data.source_refs||[]).map(s=>records.get(s)).filter(Boolean):e?.type==='SourceRecord'?[e]:[];
+      const body=!e?'<span class="small-note">Evidence not found in this workspace</span>':
+        sources.length?(e.type==='Observation'?`<p class="finding-observation">${esc(e.data.statement||e.title)}</p>`:'')+sources.map(sourceLine).join(''):
+        `<button type="button" class="text-button" data-finding-evidence="${esc(l.ref)}">${esc(e.type==='Observation'?e.data.statement:e.title)}</button>`;
+      return `<li class="finding-evidence"><span class="source-chip ${l.relationship==='contradicts'?'challenged':''}">${esc(relation[l.relationship]||human(l.relationship))}</span> ${body}${l.reason?`<p class="small-note">${esc(l.reason)}</p>`:''}</li>`;
     }).join('');
     const link=r=>`<button class="text-button" data-record="${esc(r.ref)}">${esc(r.title)}</button>`;
     const decisions=state.data.records.filter(r=>r.type==='DecisionRecord'&&r.data.basis_refs?.includes(ref));

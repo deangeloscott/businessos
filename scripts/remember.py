@@ -124,6 +124,13 @@ def remember(business_id,payload):
         existing_ref=item.get('object_ref');typ=_item_type(item,index,number);content=item.get('content')
         if typ in SPECIALIZED_TYPES:raise ValueError(f'{typ} uses a specialized supported interface. {SPECIALIZED_TYPES[typ]}')
         if not isinstance(content,dict):raise ValueError(f'objects[{number-1}].content must contain caller-authored semantic fields.')
+        # "collection" marks a collection's own record; a second record claiming it would list the collection twice.
+        claimed=(((content.get('extensions') or {}).get('businessos') or {}).get('collection') or {}) if isinstance(content.get('extensions'),dict) else {}
+        if isinstance(claimed,dict) and claimed.get('id'):
+            holder=next((o['id'] for o,_ in index.values() if o['id']!=existing_ref and o.get('object_type')=='Asset'
+                         and (((o.get('extensions') or {}).get('businessos') or {}).get('collection') or {}).get('id')==claimed['id']),None)
+            if holder:raise ValueError(f'{claimed["id"]} already has its own record ({holder}); extensions.businessos.collection marks only that one. '
+                                       'To tie this to the collection, put its id in extensions.businessos.collection_refs instead. Nothing was saved.')
         if 'replace_extensions' in item and (not isinstance(item['replace_extensions'],bool) or not existing_ref or 'extensions' not in content):
             raise ValueError('replace_extensions requires an existing object and an explicit extensions object.')
         if 'correction_summary' in item and (not existing_ref or not isinstance(item['correction_summary'],str) or not item['correction_summary'].strip()):

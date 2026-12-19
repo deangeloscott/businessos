@@ -32,7 +32,7 @@ def main():
     skill=(ROOT/'skills/viraltrac-aura/SKILL.md').read_text()
     req('CONTEXT.md' in skill,'The Skill must point to the shared operating guidance')
     contract=(ROOT/'CONTEXT.md').read_text(encoding='utf-8')
-    for phrase in ['Work normally','AURA does not define a tool allowlist or universal capability vocabulary.','## Monitoring','actual wakeups, recurrence, webhooks, retries, and notification delivery']:
+    for phrase in ['Work normally','AURA does not define a tool allowlist or universal capability vocabulary.','## Monitoring','The host/OS owns actual wakeups, retries and delivery']:
         req(phrase in contract,f'AURA guidance lost monitoring/tool boundary: {phrase}')
 
     tmp=Path(tempfile.mkdtemp(prefix='aura-monitoring-continuity-'));env={**os.environ,'BUSINESSOS_WORKSPACE':str(tmp),'PYTHONDONTWRITEBYTECODE':'1','PYTHONUTF8':'1'};prior=os.environ.get('BUSINESSOS_WORKSPACE')

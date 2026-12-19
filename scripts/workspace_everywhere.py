@@ -478,7 +478,7 @@ def workspace_of(folder):
 
 def matches(prompt, folder, limit=4):
     """Saved findings that clearly match a message, from the workspace it is in and those that allow reading."""
-    from workspace_context import related, _day
+    from workspace_context import topical
     places = []
     own = workspace_of(folder)
     if own:places.append({'path': str(own), 'name': own.name})
@@ -488,7 +488,7 @@ def matches(prompt, folder, limit=4):
         try:
             with workspace_scope(workspace['path']):
                 for business in business_directory()[:3]:
-                    for row in related(business['id'], prompt, limit, others=False):
+                    for row in topical(business['id'], prompt, limit):
                         rows.append({**row, 'where': workspace['name'], 'business': business['id'], 'path': workspace['path']})
         except (OSError, ValueError, KeyError):continue
         if len(rows) >= limit:break
@@ -497,7 +497,7 @@ def matches(prompt, folder, limit=4):
     facts = lambda r: ', '.join(x for x in (r.get('status'), 'checked ' + r['checked'] if r.get('checked') else '') if x)
     lines = [f"- {r['kind']}: {r['title']}" + (f" ({facts(r)})" if facts(r) else '') + f" · {r['where']}" for r in rows]
     first = rows[0]
-    return ('Saved knowledge in AURA that shares words with this message (it may help, or not):\n' + '\n'.join(lines) +
+    return ('Saved findings in AURA on this message\'s topic (it may help, or not):\n' + '\n'.join(lines) +
             f"\nOpen it with `{helper_python().as_posix()}` `{PRODUCT_ROOT / 'scripts/workspace_context.py'}` search --business-id {first['business']} --workspace \"{first['path']}\" --search <words>.")
 
 

@@ -149,6 +149,8 @@ def model_route(catalog,choice):
         for model in row.get('models',[]):
             if choice in {name+':'+model for name in names} or choice==model==catalog.get('model') and row['slug']==catalog.get('provider'):
                 matches.append({'model':model,'provider':row['slug']})
+    # A bare model name (as a saved chat records it) belongs to the one provider that lists it.
+    if not matches:matches=[{'model':choice,'provider':row['slug']} for row in catalog.get('providers',[]) if choice in row.get('models',[])]
     if len(matches)!=1:raise ValueError('Hermes could not match this model to one native provider. Refresh the model choices and select it again.')
     return matches[0]
 
@@ -388,7 +390,9 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
                     if native_id and model and (not same_model or getattr(execution,'native_model_changed',False)):
                         setup.append(('config.set',{'key':'model','value':shlex.join([route['model'],'--provider',route['provider']]),'scope':'session','confirm_expensive_model':True}))
                     if effort:setup.append(('config.set',{'key':'reasoning','value':effort,'scope':'session'}))
-                    if canonical and native_id and execution.permission=='yolo':setup.append(('config.set',{'key':'yolo','value':'on','scope':'session'}))
+                    # This session's own approval bypass. Without a scope it is the session control; Hermes's canonical gateway
+                    # takes "yolo" with a scope only as global, which would change the person's approvals setting everywhere.
+                    if canonical and native_id and execution.permission=='yolo':setup.append(('config.set',{'key':'yolo','value':'on'}))
                     setup.extend(('image.attach_bytes',{'data':img['data']}) for img in execution.attachments)
                     request('aura-commands','commands.catalog',session_id=runtime)
                     request('aura-initial-goal','session.control.read',session_id=runtime)
@@ -440,3 +444,32 @@ def run(command,cwd,env,prompt,native_id,model,effort,update,execution):
             execution.interrupt=None;execution.steer=None;execution.follow_up=None;execution.queue_remove=None;execution.goal_control=None;execution.close_controls();execution.requests.close();close();errors.close_input(process)
             try:process.wait(timeout=3)
             except subprocess.TimeoutExpired:execution._force_stop();process.wait(timeout=5)
+
+
+def turn_running(native_id, env=None, home=None):
+    """Whether Hermes is still working on a conversation's turn, from the turn lease Hermes itself holds while a turn
+    runs (state.db, session_turn_leases). A stopped chat can then continue as soon as Hermes has really stopped, instead
+    of staying marked as working. None when it can't tell (no database, unreadable), so callers stay careful."""
+    import sqlite3,time
+    from workspace_apps import session_store
+    if not native_id:return None
+    try:
+        db = session_store('hermes', env, home)
+        if not db or not Path(db).is_file():return None
+        conn = sqlite3.connect(f'file:{Path(db).as_posix()}?mode=ro', uri=True, timeout=2)
+        try:
+            # The lease is keyed by the conversation's root: walk back through earlier (compressed) sessions.
+            ids, current = [native_id], native_id
+            for _ in range(20):
+                row = conn.execute('SELECT parent_session_id FROM sessions WHERE id=?', (current,)).fetchone()
+                if not row or not row[0]:break
+                current = row[0];ids.append(current)
+            marks = ','.join('?' * len(ids))
+            held = conn.execute(f'SELECT expires_at FROM session_turn_leases WHERE conversation_id IN ({marks})', ids).fetchall()
+        finally:conn.close()
+    except (OSError, sqlite3.Error, ImportError, ValueError):return None
+    now = time.time()
+    def live(value):
+        try:return float(value) > now
+        except (TypeError, ValueError):return True  # an unfamiliar format: assume it is still held
+    return any(live(v) for (v,) in held)

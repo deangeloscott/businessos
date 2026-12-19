@@ -218,6 +218,27 @@ def related(bid,text,limit=4,others=True):
     return rows
 
 
+def topical(bid,text,limit=4):
+    """Findings whose headline shares at least two distinctive words with a message (words in under 4% of headlines),
+    strongest first. Headlines carry a topic's own vocabulary ("speculative decoding", "export controls"), so an
+    everyday message sharing common words ("use", "call", "one") finds nothing. It only points; the AI decides."""
+    from _common import object_index
+    from _lexical import tokens
+    import workspace_collections as collections
+    wanted=set(tokens(text))
+    if len(wanted)<2:return []
+    rows=[(obj,set(tokens(collections.headline(obj)))) for obj,_ in object_index(bid).values()
+          if obj.get('object_type')=='Insight' and obj.get('status') not in {'superseded','archived'}]
+    if not rows:return []
+    seen={}
+    for _,words in rows:
+        for w in words:seen[w]=seen.get(w,0)+1
+    rare=lambda w:seen[w]/len(rows)<0.04
+    scored=sorted(((len([w for w in wanted&words if rare(w)]),obj) for obj,words in rows),key=lambda x:-x[0])
+    return [{'kind':'finding','title':collections.headline(obj),'status':obj.get('status'),'checked':_day(obj.get('reviewed_at') or obj.get('updated_at')),'where':''}
+            for n,obj in scored if n>=2][:limit]
+
+
 def _day(value):
     return str(value)[:10] if isinstance(value,str) and len(value)>=10 else ''
 
