@@ -8,6 +8,10 @@ window.auraProjects=(()=>{
   }
   const url=(route,values={})=>route+'?'+new URLSearchParams({business:state.business,...values});
   const label=kind=>({asset:'File',record:'Knowledge',goal:'Goal',file:'File',task:'Scheduled task',collection:'Saved results',result:'Chat result',library:'Library'})[kind]||human(kind);
+  function usedBy(files){
+    if(!files?.length)return '';
+    return `<h3 class="finding-heading">Used in</h3>${files.map(f=>`<button type="button" class="row" data-record="${esc(f.id)}"><span class="row-text"><span class="row-title">${esc(f.title)}</span><small class="row-meta">File</small></span><span class="arrow" aria-hidden="true">→</span></button>`).join('')}`;
+  }
   async function refreshSavedWork(key){
     invalidateReads();await refresh(true,true);if(key!==scope())return;
     if(state.view==='files'){const data=await cachedApi(url('/api/files'));if(key!==scope())return;state.files=data.items;state.fileProjects=data.projects||[];renderFiles();}
@@ -168,6 +172,8 @@ window.auraProjects=(()=>{
         :`<button type="button" class="row" data-open-item="${esc(x.id)}" data-item-collection="${esc(x.collection_id)}"><span class="row-text"><span class="row-title">${esc(x.title)}</span><small class="row-meta">Result${x.collection?' · '+esc(x.collection):x.section?' · '+esc(x.section):''}</small></span><span class="arrow" aria-hidden="true">→</span></button>`;
       host.innerHTML=(c.places.length?`<h3 class="finding-heading">Where it sits</h3>${c.places.map((p,i)=>`<div class="finding-place"><button type="button" class="text-button" data-collection="${esc(p.collection_id)}">${esc(p.collection)}</button>${p.outline.length?`<label class="finding-section">Section<select data-place-index="${i}"><option value="">Not in a section</option>${p.outline.map(x=>`<option value="${esc(x.id)}" ${p.sections.includes(x.name)?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>`:''}</div>`).join('')}`:'')
         +(c.neighbours.length?`<h3 class="finding-heading">In the same section</h3>${c.neighbours.map(row).join('')}`:'')
+        +(c.subjects?.length?`<h3 class="finding-heading">About</h3>${c.subjects.map(row).join('')}`:'')
+        +usedBy(c.used_by)
         +(c.shared_sources.length?`<h3 class="finding-heading">Rests on the same sources</h3><p class="small-note">When a fact here changes, these may need the same correction.</p>${c.shared_sources.map(row).join('')}`:'');
       host.querySelectorAll('[data-place-index]').forEach(select=>select.onchange=()=>attempt(async()=>{
         const place=c.places[Number(select.dataset.placeIndex)];
@@ -238,12 +244,13 @@ window.auraProjects=(()=>{
     if(key!==scope()||!valid())return;
     const r={...response.item,units:response.units};
     const known=response.known_about||[],appears=response.appears_in||[];
-    details(r.title,`${r.archived?`<p class="small-note">Archived · closed or replaced before ${esc(String(Number(r.archived)+1))}</p>`:''}${r.expires_at?`<p>Deadline: ${esc(new Date(r.expires_at).toLocaleString())}</p>`:''}${resultDetails(r)}${known.length?`<h3 class="finding-heading">What we know about it</h3>${known.map(f=>`<button type="button" class="row" data-finding="${esc(f.id)}"><span class="row-text"><span class="row-title">${esc(f.title)}</span><small class="row-meta">${esc(findingLabel(f.status)[0])}</small></span><span class="arrow" aria-hidden="true">→</span></button>`).join('')}`:''}${appears.length?`<h3 class="finding-heading">Also appears in</h3><p class="small-note">${appears.map(a=>`<button type="button" class="text-button" data-collection="${esc(a.collection_id)}">${esc(a.collection)}</button> · ${esc(a.sections.join(', '))}`).join('<br>')}</p>`:''}<div class="inline-actions">${attachItem(id,r)}<button type="button" class="text-button" id="deadline-collection">Open collection</button></div>`,'context');
+    details(r.title,`${r.archived?`<p class="small-note">Archived · closed or replaced before ${esc(String(Number(r.archived)+1))}</p>`:''}${r.expires_at?`<p>Deadline: ${esc(new Date(r.expires_at).toLocaleString())}</p>`:''}${resultDetails(r)}${usedBy(response.used_by)}${known.length?`<h3 class="finding-heading">What we know about it</h3>${known.map(f=>`<button type="button" class="row" data-finding="${esc(f.id)}"><span class="row-text"><span class="row-title">${esc(f.title)}</span><small class="row-meta">${esc(findingLabel(f.status)[0])}</small></span><span class="arrow" aria-hidden="true">→</span></button>`).join('')}`:''}${appears.length?`<h3 class="finding-heading">Also appears in</h3><p class="small-note">${appears.map(a=>`<button type="button" class="text-button" data-collection="${esc(a.collection_id)}">${esc(a.collection)}</button> · ${esc(a.sections.join(', '))}`).join('<br>')}</p>`:''}<div class="inline-actions">${attachItem(id,r)}<button type="button" class="text-button" id="deadline-collection">Open collection</button></div>`,'context');
     $('#deadline-collection').onclick=()=>attempt(()=>openCollection(id));
   }
   async function feedback(choice,item,extra={}){
     const d=current;if(!d||d.key!==scope())return;
-    await api('/api/collections',{business:state.business,id:d.id,action:'feedback',choice,item_id:item,revision:d.revision,...extra});
+    const saved=await api('/api/collections',{business:state.business,id:d.id,action:'feedback',choice,item_id:item,revision:d.revision,...extra});
+    if(d.key===scope()&&saved?.check_also)notice('Linked work may need review. Open the result to see its findings and files.');
     if(d.key===scope()&&selection?.id===d.id&&$('#detail').open&&($('#collection-view')||$('#correct-result'))){const next=selection;await openCollection(next.id,next.view,next.q,next.offset);}
   }
   function newCollection(projectId=''){

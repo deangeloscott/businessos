@@ -120,7 +120,7 @@ def skill_text():
                 lines.append(f"- {b['name']}: `{product / 'scripts/workspace_context.py'}` search --business-id {b['id']} --workspace \"{workspace['path']}\" --search <words>")
     else:
         lines.append(f"Find the person's organizations with `{product / 'scripts/list_businesses.py'}` --json, then look things up with `{product / 'scripts/workspace_context.py'}` search --business-id <id> --search <words>.")
-    lines.append('Each finding shows its status and when it was last checked: use it when it fits, and go further (current sources, the web) when the question needs something newer or wider. User instructions come first.')
+    lines.append('Check the finding’s status and review date. An edit alone is not a review. Go further when the question needs newer or wider evidence. User instructions come first.')
     return ('---\nname: ' + NAME + '\ndescription: ' + json.dumps(description, ensure_ascii=False) + '\n---\n' + MARK + '\n\n# AURA\n\n' + '\n'.join(lines) + '\n')
 
 
@@ -478,7 +478,7 @@ def workspace_of(folder):
 
 def matches(prompt, folder, limit=4):
     """Saved findings that clearly match a message, from the workspace it is in and those that allow reading."""
-    from workspace_context import topical
+    from workspace_context import topical,context_facts
     places = []
     own = workspace_of(folder)
     if own:places.append({'path': str(own), 'name': own.name})
@@ -494,8 +494,7 @@ def matches(prompt, folder, limit=4):
         if len(rows) >= limit:break
     rows = rows[:limit]
     if not rows:return ''
-    facts = lambda r: ', '.join(x for x in (r.get('status'), 'checked ' + r['checked'] if r.get('checked') else '') if x)
-    lines = [f"- {r['kind']}: {r['title']}" + (f" ({facts(r)})" if facts(r) else '') + f" · {r['where']}" for r in rows]
+    lines = [f"- {r['kind']}: {r['title']}" + (f" ({facts})" if (facts:=context_facts(r)) else '') + f" · {r['where']}" for r in rows]
     first = rows[0]
     return ('Saved findings in AURA on this message\'s topic (it may help, or not):\n' + '\n'.join(lines) +
             f"\nOpen it with `{helper_python().as_posix()}` `{PRODUCT_ROOT / 'scripts/workspace_context.py'}` search --business-id {first['business']} --workspace \"{first['path']}\" --search <words>.")

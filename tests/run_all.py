@@ -75,6 +75,7 @@ TESTS=[
     'tests/run_workspace_accounts.py',
     'tests/run_workspace_views.py',
     'tests/run_knowledge_currency.py',
+    'tests/run_continuity_links.py',
     'tests/run_everywhere_availability.py',
     'tests/run_context_budget.py',
     'tests/run_continue_and_terminal.py',

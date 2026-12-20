@@ -125,6 +125,18 @@ try {
   })()`);
   check(coverage[0]?.startsWith('Check recorded'), 'unknown source coverage is not presented as Checked: ' + coverage[0]);
   check(coverage[1]?.startsWith('Partly checked'), 'partial source coverage remains visible: ' + coverage[1]);
+  await evaluate(`(async()=>{
+    const guide=state.data.records.find(r=>r.data.business_role==='Field guide <draft>');
+    const [ref]=guide.data.extensions.businessos.basis_refs;
+    const slash=ref.indexOf('/');
+    await window.auraProjects.openItem(ref.slice(0,slash),ref.slice(slash+1));
+  })()`);
+  await until(`document.querySelector('#detail-content [data-record]')?.textContent.includes('Field guide <draft>')`, 'the file that uses this result');
+  await evaluate(`document.querySelector('#detail-content [data-finding]').click()`);
+  await until(`document.querySelector('#finding-context [data-record]')?.textContent.includes('Field guide <draft>') && !!document.querySelector('#finding-context [data-open-item]')`, 'the finding to link back to the result and the same file');
+  await evaluate(`document.querySelector('#finding-context [data-open-item]').click()`);
+  await until(`!!document.querySelector('#detail-content [data-finding]')`, 'the linked result to reopen');
+  await evaluate(`document.querySelector('#detail').close()`);
   // Exercise the real account cards with exact identity joins and distinct cost
   // kinds. Fixture reports stay in the browser; no account or model is used.
   await evaluate(`(async()=>{

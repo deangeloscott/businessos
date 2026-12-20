@@ -196,6 +196,23 @@ def remember(business_id,payload):
             if 'kind' in content:  # basics, current or open question; kept beside the headline for the same reason
                 kind=finding_kind(content.pop('kind'),f'{row["key"]} kind')
                 supplied_extensions=_merge_extensions(supplied_extensions,{'businessos':{'kind':kind}})
+        if 'businessos' in supplied_extensions and not isinstance(supplied_extensions['businessos'],dict):
+            raise ValueError('extensions.businessos must be an object.')
+        if typ=='Asset' and ('basis_refs' in content or 'basis_refs' in supplied_extensions.get('businessos',{})):
+            # Keep the public shorthand in the existing extension, readable by older releases.
+            from workspace_collections import outside_row
+            bos=supplied_extensions.setdefault('businessos',{})
+            if 'basis_refs' in content:
+                if 'basis_refs' in bos:raise ValueError('Give Asset basis_refs only once.')
+                bos['basis_refs']=content.pop('basis_refs')
+            refs=bos['basis_refs']
+            if not isinstance(refs,list) or not all(isinstance(r,str) and r for r in refs):
+                raise ValueError('Asset basis_refs must be a list of saved record IDs or result refs.')
+            cache={}
+            for ref in set(refs):
+                if ref==row['id'] or (ref not in known_ids and outside_row(bid,ref,cache)[1] is None):
+                    raise ValueError(f'Unknown or self-referencing Asset basis_refs entry: {ref}. Use a saved record ID or the result ref from search in this organization.')
+            bos['basis_refs']=list(dict.fromkeys(refs))
         obj.update(content)
         if typ=='Asset' and 'location_reference' in content:
             obj['location_reference']=workspace_relative(obj['location_reference'])
@@ -238,7 +255,7 @@ def remember(business_id,payload):
         except ValueError as exc:raise ValueError(f'{row["key"]} ({typ}): {exc}. See the {typ} schema and docs/operator-guide.md memory examples.') from exc
         row['object']=obj;objects.append(obj)
 
-    paths=[];snapshots={};corrections=[]
+    paths=[];snapshots={};corrections=[];review_files={}
     try:
         for row,obj in zip(prepared,objects):
             path=Path(row['path']) if row['path'] else canonical_path(bid,obj)
@@ -251,7 +268,10 @@ def remember(business_id,payload):
             if event:
                 validate_canonical('ChangeEvent',event)
                 path=write_canonical(event);paths.append(path)
-                corrections.append(describe_object(event,path))
+                if event['change_kind']=='canonical_correction':
+                    corrections.append(describe_object(event,path))
+                    files=[{'id':x['object_ref'],'title':x['title']} for x in event['change_details'] if x['object_type']=='Asset']
+                    if files and len(review_files)<5:review_files[row['id']]=files[:6]
         errors,warnings,counts,existing=validate_change(bid,{path:snapshots.get(path) for path in paths})
         if errors:raise ValueError('Post-persistence validation failed: '+'; '.join(errors[:12]))
     except Exception:
@@ -287,6 +307,7 @@ def remember(business_id,payload):
     return {
         'format_version':'1.0','status':'persisted','business_id':bid,'objects':rows,'receipt':_receipt(rows),
         'corrections':corrections,'memory_feedback':[r['id'] for r in feedback],
+        **({'review_files':{'note':'These files reference changed records. Check affected claims before reusing them. Full list in the correction events.','by_record':review_files}} if review_files else {}),
         **({'keep_in_step':{'note':"A finding's wording changed, but its headline was kept and these field-page sections cite it. If one still states what "
                                    'the new wording changes, update it the same way (the headline with "title", a section in its collection\'s outline); otherwise leave it.',
                             'by_finding':in_step}} if in_step else {}),

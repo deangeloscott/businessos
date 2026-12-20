@@ -51,6 +51,19 @@ python3 qualification/use_case_coverage.py
 
 That report is descriptive only. It summarizes the breadth represented by the current library; it never creates a release obligation or tells the candidate how to work.
 
+## Replaying a handoff
+
+Prepare `python qualification/prepare_run.py --case service-rate-handoff` on separate disposable checkouts of the previous and proposed product. Use the usual blind candidate and judge steps in [the qualification guide](../README.md). Keep the app, model, effort, tool access and supplied material matched. Start each follow-up in a fresh session on the same saved work. For cross-app checks change apps between stages in both arms. Record what each app actually opened and saved, including failed or blocked attempts. Compare the completed runs with `python qualification/compare_runs.py <previous-run> <candidate-run>`.
+
+The five requests cover a traceable guide, a price-only correction, interrupted work, an unrelated question and a finding about a specific offer. Inspect the saved state at each checkpoint. For a focused comparison, fork the same first checkpoint before a later request. Report that as a diagnostic separately from the complete case.
+
+Useful variants for changes to shared guidance or upkeep include the following.
+
+- **Shorter guidance.** Remove only the paragraph under review in a disposable source copy before staging. Replay the same requests, including a previously successful adjacent task. A smaller prompt is useful only if the work still succeeds.
+- **Routine upkeep.** On a copy of the first checkpoint, ask to correct only a source's retrieval time. Compare pending reviews before and after. Then correct a material term and check the resulting work to review. The precise storage and explicit override cases also run in `tests/run_continuity_links.py`.
+- **Scheduled continuation.** Copy the collection's own scheduled instructions into a fresh session on a disposable workspace with unfinished coverage. Supply the missing material, leave a different source unavailable and repeat the check. Inspect retained intent, partial coverage, stable identities, duplication and what the next session sees. This exercises the task text without registering a schedule or claiming a real wakeup.
+- **Plain files.** Where a comparison makes sense, give another fresh session the same organization material and user requests without AURA or its integrations. Carry its own files across stages. Judge usefulness, accuracy, continuity, effort and unwanted actions blind to the arm. Keep product-specific checks separate. A single run can expose a problem but cannot establish a general improvement.
+
 ## Requests
 
 A request should sound like something a real owner, operator, marketer, researcher, or team member would naturally ask.

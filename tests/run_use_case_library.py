@@ -68,6 +68,11 @@ def main():
         start=subprocess.run([sys.executable,str(ROOT/'qualification/task_controller.py'),'start',str(rd)],cwd=ROOT,capture_output=True,text=True,env={**os.environ,'PYTHONDONTWRITEBYTECODE':'1'})
         req(start.returncode==0,f'use-case controller start failed: {start.stdout}\n{start.stderr}');msg=json.loads(start.stdout).get('candidate_message','').strip();expected=(BASE/'requests/saas-positioning-page.md').read_text().strip();req(msg==expected,'candidate did not receive ordinary request verbatim');req('saas-positioning-page' not in msg.lower() and 'expected outcome' not in msg.lower(),'candidate request leaked use-case/judge metadata')
 
+        rd,run,queue=run_prepare(['--case','service-rate-handoff'],'handoff-smoke',temp_root)
+        stages=queue['events']
+        req(len(stages)==5 and all(e.get('fresh_model_context') for e in stages[1:]),'handoff lost a fresh session')
+        req(all((rd/'evaluator/judges'/f"{e['event_id']}.md").is_file() for e in stages),'missing handoff judge')
+
         rd,run,queue=run_prepare(['--case','saas-memory-evolution'],'longitudinal-smoke',temp_root)
         events=queue.get('events',[]);req(len(events)==3,'longitudinal case did not produce expected staged requests');req(len({e.get('business_id') for e in events})==1,'longitudinal stages lost shared organization workspace');req(events[1].get('fresh_model_context') is True and events[2].get('fresh_model_context') is True,'longitudinal fresh-context intent missing evaluator-side');req(events[2].get('release_fixture')=='later_period','longitudinal contradictory/new evidence release missing');req(all((rd/'evaluator/judges'/f"{e['event_id']}.md").is_file() for e in events),'longitudinal judge guidance not isolated per stage')
 

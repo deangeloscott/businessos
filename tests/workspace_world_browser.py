@@ -20,6 +20,14 @@ import os;os.environ['BUSINESSOS_WORKSPACE']=built['path']
 import workspace_ui,workspace_world,workspace_collections
 app=workspace_ui.Workspace();bid=built['business_id']
 land=next(l for l in workspace_world.world(bid)['lands'] if l['kind']=='collection')
+from remember import remember
+doc=workspace_collections.show(bid,land['id'])
+ref=doc['items'][0]['ref']
+finding=doc['findings'][0]['id']
+remember(bid,{'objects':[
+    {'object_ref':finding,'content':{'subject_refs':[ref]}},
+    {'object_type':'Asset','content':{'asset_type':'document','business_role':'Field guide <draft>','status':'draft',
+                                     'version':'1','basis_refs':[ref,finding]}}]})
 app.preferences['chats'].append({'id':'browser-chat','business_id':bid,'workspace':built['path'],'title':'Review of '+land['name'],'agent':'Sample app','status':'complete','created':1,'updated':2})
 display=Path(app.chat_display_path('browser-chat'));display.parent.mkdir(parents=True,exist_ok=True)
 display.write_text(json.dumps([{'role':'user','text':'Review it.','references':[{'kind':'collection','id':land['id'],'label':land['name']}]}]),encoding='utf-8')

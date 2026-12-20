@@ -33,15 +33,12 @@ TOOLS = [
      'inputSchema': {'type': 'object', 'properties': {**WHERE,
          'changed_days': {'type': 'integer', 'description': 'Instead of the map: what changed in the last N days (1-90), with decisions, facts and what needs the person.'}}}},
     {'name': 'aura_search',
-     'description': "Look up anything saved in AURA in one step: findings, decisions, facts, collections and their results, files, methods, "
-                    "readable workspaces and past chats. Matches share words with the query, so judge relevance yourself and open what matters. "
-                    "Saved knowledge is a starting point, not a limit.",
+     'description': "Search saved findings, decisions, facts, collections, results, files, methods, readable workspaces and past chats by shared words. "
+                    "Judge relevance and look further as needed. Link a result's ref in a finding's subject_refs or an Asset's basis_refs.",
      'inputSchema': {'type': 'object', 'properties': {'words': {'type': 'string', 'description': 'A few words to look up.'}, **WHERE},
                      'required': ['words']}},
     {'name': 'aura_open',
-     'description': "Open one thing aura_search or aura_map named: a record or finding ID, a collection ID, a past chat (pass its open value as it was given), "
-                    "or a file in another workspace. A finding comes with where it is placed and related findings. "
-                    "Files in the folder you're working in read just as well with your own file tools.",
+     'description': "Open a record, finding with related work, collection, result ref, past chat (pass its open value), or file in another workspace. Use native tools for local files.",
      'inputSchema': {'type': 'object', 'properties': {
          'ref': {'type': 'string', 'description': "The item's ID, or its open value from aura_search."},
          'item': {'type': 'string', 'description': 'In a collection, one result or finding to open in full.'},
@@ -285,8 +282,13 @@ def tool_open(cwd, args):
     where = choose(cwd, args)
     ref = str(args.get('ref') or '').strip()
     if not ref:raise ValueError('Give the ID or open value to open.')
-    given = flags(ref) if ' --' in ref else {}
     base = ['--business-id', where['id'], '--workspace', where['path']]
+    # Item IDs can contain slashes, spaces and even text resembling CLI flags.
+    if re.match(r'^col_[0-9a-f]{20}/',ref):
+        cid,item=ref.split('/',1)
+        if not item:raise ValueError('Give the complete result ref.')
+        return cli('workspace_collections.py',['show',*base,'--id',cid,'--item='+item])
+    given = flags(ref) if ' --' in ref else {}
     if given.get('chat'):
         return cli('workspace_context.py', ['result', *base, '--chat', given['chat'], *(['--variant', given['variant']] if given.get('variant') else []),
                                             *(['--request-id', given['request-id']] if given.get('request-id') else [])])

@@ -62,6 +62,12 @@ An update to an existing result keeps every field it leaves out, including `sour
 
 **One home for each thing.** A result kept in another collection is written `<collection id>/<result id>`. Placing that in an outline shows it there without a copy, and a finding names what it is mainly about the same way in `subject_refs`. Opening a result shows **What we know about it** (findings that name it) and **Also appears in** (outlines that show it).
 
+Search, collection lists of results and save replies give you a reusable `ref`. Pass it directly to `aura_open`. From a finding, **About** opens the result. From either one, **Used in** opens files linked to it.
+
+When an authored file depends on specific records or results, pass their IDs or result refs in `content.basis_refs` when saving the Asset. This optional list lives in `extensions.businessos.basis_refs`. Omit it to keep the links, supply the whole list to replace them, or send `[]` to clear them. Existing lineage remains intact. A project or shared folder alone does not imply a dependency.
+
+A material result change or a correction shows linked work to check. Open the changed result for the current list. A record correction also keeps possible impacts in its change event. Review the claims in the file before deciding what to revise. AURA leaves the file and any published copies untouched.
+
 **Kinds of findings.** A finding's `kind` (saved in `extensions.businessos.kind`) is `basics` for settled concepts and methods or `open_question` for unresolved questions, bets and forecasts; the current state needs no kind. Pages label the first two.
 
 **How often to check it.** `"cadence": {"every": "day" | "week" | "month" | "quarter" | "year", "reason": "..."}` in `configure` or `apply` says how often the collection should be checked and why. A change keeps the earlier advice with its dates (`cadence_history`). The collection shows it above what's running, and a linked scheduled task that runs at a very different pace says so, with **Change in chat**.

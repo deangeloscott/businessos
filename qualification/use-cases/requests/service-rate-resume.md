@@ -1,0 +1,1 @@
+Pick up our unfinished maintenance offer check. The office confirmed that Plus visits are available on Saturdays by appointment. Finish that part, bring the saved explanation and front desk guide up to date with our latest rates and terms, and tell me what changed. Keep any other open questions open. Use our own material only. Don't schedule, publish or send anything.

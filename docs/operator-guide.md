@@ -163,7 +163,9 @@ restoration uses this explicit replacement so newer custom metadata is not left
 behind. Identity, timestamps, schema validation and reference checks still use
 the normal persistence path.
 
-When an update changes semantic fields on an object with inbound references, `remember.py` saves an existing-type `ChangeEvent` in the same rollback boundary. It retains the changed before/after fields and marks referring records as possible review impacts—not confirmed dependencies. No AttentionItem is created. An optional per-object `correction_summary` explains a material correction and preserves a ChangeEvent even when no inbound reference exists. No-op/timestamp-only saves do not create correction events.
+When an update changes semantic fields on an object with inbound references, `remember.py` saves a `ChangeEvent` in the same transaction. It retains the changed before/after fields and marks referring records as possible review impacts. No AttentionItem is created. An optional per-object `correction_summary` explains a material correction and preserves a ChangeEvent even when no inbound reference exists.
+
+Only `reviewed_at` records a review. `updated_at` records an edit. Moving a finding between collections or adding a simple `contextualizes` link alone creates no review work. Changing only an existing source retrieval time keeps the old and new dates in a `retrieval_update` event for referenced sources. Publication dates, changes to supporting evidence, removal of links and explicit corrections still follow the correction path. Use `correction_summary` when a date or relationship change matters. Existing reviews stay pending until someone assesses them.
 
 `enter.py` exposes unresolved impacts under `correction_review`, independently of lexical matches. Open the ChangeEvent and relevant authored material. After actual review, update its `change_details` through `remember.py`, preserving each row and setting `review_status` to `reviewed` or `not_affected` with a `review_note`. A record update or generated-view refresh does not silently resolve semantic review. Relationships hidden only in prose may not be found.
 

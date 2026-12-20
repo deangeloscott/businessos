@@ -114,6 +114,7 @@ def lookup(app,bid,query,limit=8):
                'title':collections.headline(obj) if obj.get('object_type')=='Insight' else cut(row['title'],160)}
         if obj.get('status'):entry['status']=obj['status']
         if obj.get('object_type')=='Insight':
+            entry.update({k:obj[k] for k in ('reviewed_at','updated_at') if obj.get(k)})
             entry['statement']=cut(' '.join(str(obj.get('statement') or '').split()))
             held=[names[c] for c in ((obj.get('extensions') or {}).get('businessos') or {}).get('collection_refs') or [] if c in names]
             if held:entry['collections']=held
@@ -136,7 +137,7 @@ def lookup(app,bid,query,limit=8):
             if item.get('state')=='superseded':continue
             fields=' '.join(f'{k} {v}' for k,v in (item.get('fields') or {}).items() if isinstance(v,(str,int,float)))
             rows.append({'kind':'result','text':item['title']+' '+str(item.get('summary',''))+' '+fields,
-                         'row':{'kind':'result','id':item['id'],'collection':d['name'],'collection_id':d['id'],'title':cut(item['title'],160),'summary':cut(str(item.get('summary','')),200),
+                         'row':{'kind':'result','id':item['id'],'ref':d['id']+'/'+item['id'],'collection':d['name'],'collection_id':d['id'],'title':cut(item['title'],160),'summary':cut(str(item.get('summary','')),200),
                                 'state':item['display_state'],**{k:True for k in ('corrected','correction_conflict','needs_review','hidden') if item.get(k)},
                                 **({'sections':[f"{d['name']} › {s}" for s in collections.placements(d).get(item['id'],[])]} if item['id'] in collections.placements(d) else {}),
                                 'open':f"workspace_collections.py show --business-id {bid} --id {d['id']} --item {json.dumps(item['id'],ensure_ascii=False)}"}})
@@ -204,7 +205,7 @@ def related(bid,text,limit=4,others=True):
         collection=((obj.get('extensions') or {}).get('businessos') or {}).get('collection')
         kind='collection' if collection else KIND_NAMES.get(obj['object_type'],obj['object_type'])
         rows.append({'kind':kind,'title':collections.headline(obj) if obj['object_type']=='Insight' else row['title'][:140],'status':obj.get('status') if obj['object_type']=='Insight' else None,
-                     'checked':_day(obj.get('reviewed_at') or obj.get('updated_at')),'where':''})
+                     **_dates(obj),'where':''})
         if len(rows)>=limit:break
     if others and len(rows)<limit:
         try:
@@ -214,7 +215,7 @@ def related(bid,text,limit=4,others=True):
                 try:saved=json.loads(Path(row['path']).read_text(encoding='utf-8'))
                 except (OSError,ValueError):saved={}
                 rows.append({'kind':KIND_NAMES.get(row['object_type'],row['object_type']),'title':str(row.get('title',''))[:140],'status':row.get('status') if row.get('object_type')=='Insight' else None,
-                             'checked':_day(saved.get('reviewed_at') or saved.get('updated_at') or row.get('updated_at')),'where':row['workspace']})
+                             **_dates(saved,row.get('updated_at')),'where':row['workspace']})
                 if len(rows)>=limit:break
         except (OSError,ValueError):pass
     return rows
@@ -237,7 +238,7 @@ def topical(bid,text,limit=4):
         for w in words:seen[w]=seen.get(w,0)+1
     rare=lambda w:seen[w]/len(rows)<0.04
     scored=sorted(((len([w for w in wanted&words if rare(w)]),obj) for obj,words in rows),key=lambda x:-x[0])
-    return [{'kind':'finding','title':collections.headline(obj),'status':obj.get('status'),'checked':_day(obj.get('reviewed_at') or obj.get('updated_at')),'where':''}
+    return [{'kind':'finding','title':collections.headline(obj),'status':obj.get('status'),**_dates(obj),'where':''}
             for n,obj in scored if n>=2][:limit]
 
 
@@ -245,12 +246,23 @@ def _day(value):
     return str(value)[:10] if isinstance(value,str) and len(value)>=10 else ''
 
 
+def _dates(obj,updated=None):
+    # The last edit may have been just a title or a link. Only a recorded review counts as a check.
+    return {'checked':_day(obj.get('reviewed_at')),'updated':_day(obj.get('updated_at') or updated)}
+
+
+def context_facts(row):
+    reviewed,updated=row.get('checked'),row.get('updated')
+    parts=[row.get('status')]
+    if reviewed:parts.append('reviewed '+reviewed)
+    if updated and (not reviewed or updated>reviewed):parts.append('updated '+updated)
+    return ', '.join(x for x in parts if x)
+
+
 def related_note(bid,text):
     rows=related(bid,text)
     if not rows:return ''
-    # Status and the day it was last checked, so the AI can judge whether it is current enough for this question.
-    facts=lambda r:', '.join(x for x in (r.get('status'),'checked '+r['checked'] if r.get('checked') else '') if x)
-    line=lambda r:f"- {r['kind']}: {r['title']}"+(f" ({facts(r)})" if facts(r) else '')+(f" · from {r['where']}" if r['where'] else '')
+    line=lambda r:f"- {r['kind']}: {r['title']}"+(f" ({facts})" if (facts:=context_facts(r)) else '')+(f" · from {r['where']}" if r['where'] else '')
     return ('Saved knowledge that shares words with this request (open what looks relevant with the search helper; it may help, or not):\n'+'\n'.join(line(r) for r in rows)+'\n')
 
 

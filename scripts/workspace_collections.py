@@ -380,6 +380,12 @@ def finding_context(bid,ref):
     index=object_index(bid);objects={o['id']:o for o,_ in index.values()};documents=_documents(bid,index);cited=cited_sources(bid,index)
     mine=set(cited.get(ref,set()));places=[];neighbours=[];shared=[];seen=set()
     target=objects.get(ref);refs=set(((target or {}).get('extensions') or {}).get('businessos',{}).get('collection_refs') or []) if target else set()
+    subjects=[]
+    for subject in (target or {}).get('subject_refs') or []:
+        if not isinstance(subject,str) or subject.partition('/')[0] not in documents:continue
+        home,result=outside_row(bid,subject,documents)
+        if result:subjects.append({'kind':'result','ref':subject,'collection_id':home['id'],'collection':home['name'],
+                                   'id':result['id'],'title':result['title'],'state':result['state']})
     homes={d['id']+'/'+ref for d in documents.values() if any(i['id']==ref for i in d['items'])}
     for d in documents.values():
         item=next((i for i in d['items'] if i['id']==ref),None)
@@ -411,7 +417,8 @@ def finding_context(bid,ref):
             for l in (target or {}).get('evidence_links') or [] if isinstance(l,dict) and live(objects.get(l.get('ref')))]
     linked+=[{'direction':'from','relationship':l.get('relationship'),'id':o['id'],'title':headline(o)} for o in objects.values() if o['id']!=ref and live(o)
              for l in o.get('evidence_links') or [] if isinstance(l,dict) and l.get('ref')==ref]
-    return {'ref':ref,'places':places,'neighbours':neighbours[:12],'shared_sources':shared[:10],'linked_findings':linked[:20]}
+    return {'ref':ref,'places':places,'neighbours':neighbours[:12],'shared_sources':shared[:10],'linked_findings':linked[:20],
+            'subjects':subjects,'used_by':dependent_assets(index,{ref}).get(ref,[])}
 
 
 def related_findings(bid,d,limit=10,q=''):
@@ -614,11 +621,15 @@ def coverage(data,doc):
 @organization_transaction
 def apply(bid,ident,data):
     d=read(bid,ident);run_id=string(data.get('run_id'),'native run or request identity',500)
+    def response(receipt):
+        # Put reusable refs on the reply, without enlarging the stored history or changing the run hash.
+        changes=[{**c,'ref':ident+'/'+c['id']} if 'id' in c else c for c in receipt.get('changes',[])]
+        return {**receipt,'changes':changes}
     payload_hash=projects.digest({k:v for k,v in data.items() if k!='revision'})
     prior=d['receipts'].get(run_id)
     if prior:
         if prior['payload_hash']!=payload_hash:raise ValueError('This run identity was already used for different results. Read the current collection before retrying.')
-        return {**prior,'replayed':True,'revision':revision(d)}
+        return {**response(prior),'replayed':True,'revision':revision(d)}
     expected(d,data);values=data.get('items',[])
     if not isinstance(values,list) or len(values)>2000:raise ValueError('Submit up to 2,000 results per update.')
     index={i['id']:i for i in d['items']};seen=set();changes=[]
@@ -662,7 +673,8 @@ def apply(bid,ident,data):
     # it: a new headline or placement is not a change in what is known. Without an earlier record, only new findings count.
     from workspace_lifecycle import archived
     seen=next((c['findings_seen'] for c in reversed(d['checks']) if isinstance(c.get('findings_seen'),dict)),None);current={}
-    for obj,_ in object_index(bid).values():
+    records=object_index(bid)
+    for obj,_ in records.values():
         if obj.get('object_type')!='Insight' or archived(obj) or not linked(obj,ident):continue
         current[obj['id']]=projects.digest([obj.get('statement'),obj.get('status'),sorted((l.get('ref'),l.get('relationship')) for l in obj.get('evidence_links') or [] if isinstance(l,dict)),
                                             ((obj.get('extensions') or {}).get('businessos') or {}).get('supersedes')])[:16]
@@ -706,11 +718,13 @@ def apply(bid,ident,data):
         check['findings_seen']=current
         d['checks']=d['checks']+[check]  # beyond the most recent, persist moves older checks to the archive
     receipt={'run_id':run_id,'payload_hash':payload_hash,'version':d['version'],'coverage':cov,'changes':changes[:250],'change_count':len(changes),'no_change_verified':check['no_change_verified']}
+    affected=result_impacts(records,ident,{change['id'] for change in changes if 'id' in change and change['kind']!='new'})
+    if affected:receipt['check_also']=affected
     d['receipts'][run_id]=receipt;d['receipts']=dict(list(d['receipts'].items())[-500:])
     saved=persist(bid,d)
     # Said at the moment it matters, to whichever app saved: a collection with no results shows nothing on its page.
     empty=d['mode']=='collection' and not any(i.get('state')!='superseded' for i in d['items'])
-    return {**receipt,**saved,'replayed':False,**({'note':'This collection holds no results yet. Save each thing it tracks (each company, grant, paper or '
+    return {**response(receipt),**saved,'replayed':False,**({'note':'This collection holds no results yet. Save each thing it tracks (each company, grant, paper or '
             'other subject) as one of its results in "items", so its page, deadlines and later checks show them.'} if empty else {})}
 
 
@@ -739,6 +753,7 @@ def effective(item,feedback,at=None):
 def feedback(bid,ident,data):
     d=read(bid,ident);expected(d,data);item=next((i for i in d['items'] if i['id']==data.get('item_id')),None)
     if not item:raise ValueError('This result is no longer available.')
+    before=effective(item,d['feedback'])
     f=d['feedback'].setdefault(item['id'],{});action=data.get('action')
     if action in {'dismiss','acknowledge','restore'}:
         f['disposition']={'dismiss':'dismissed','acknowledge':'acknowledged','restore':''}[action];f['attention_basis']=item.get('attention_revision',0)
@@ -757,7 +772,13 @@ def feedback(bid,ident,data):
         f['correction']=merged;f['correction_reported']=baseline;f['correction_note']=string(data.get('note') or 'User correction','correction note',2000)
     elif action=='clear-correction':f.pop('correction',None);f.pop('correction_note',None)
     else:raise ValueError('Choose a result action.')
-    f['at']=now();d['version']+=1;d['updated_at']=now();return persist(bid,d)
+    f['at']=now();d['version']+=1;d['updated_at']=now()
+    affected={}
+    if material(before)!=material(effective(item,d['feedback'])):
+        affected=result_impacts(object_index(bid),ident,{item['id']})
+    saved=persist(bid,d)
+    if affected:saved['check_also']=affected
+    return saved
 
 
 def latest(checks):
@@ -866,7 +887,7 @@ def show(bid,ident,q='',view='current',offset=0,limit=50,at=None,item_id='',hist
     def compact(r):
         return {**{k:v for k,v in r.items() if k not in {'fields','reported','summary','source_refs','correction_note','trail'}},'summary':r.get('summary','')[:800],
                 'fields':{k:(v if isinstance(v,(bool,int,float)) or v is None else str(v)[:200]) for k,v in list(r.get('fields',{}).items())[:6]},'excerpt':True,
-                'source_count':len(r.get('source_refs') or []),'checked_at':max((s.get('last_checked_at') or '' for s in r.get('source_refs') or []),default=''),
+                'ref':ident+'/'+r['id'],'source_count':len(r.get('source_refs') or []),'checked_at':max((s.get('last_checked_at') or '' for s in r.get('source_refs') or []),default=''),
                 **({'sections':where[r['id']]} if r['id'] in where else {})}
     finding_offset=max(0,int(finding_offset))
     page_size=40 if related else 200
@@ -895,6 +916,35 @@ def outline_results(bid,d):
     return out
 
 
+def dependent_assets(index,refs):
+    """Direct, authored dependencies only. Sharing a project or collection proves nothing."""
+    from workspace_lifecycle import archived
+    out={}
+    for obj,_ in index.values():
+        if obj.get('object_type')!='Asset' or obj.get('status') in {'superseded','archived'} or archived(obj):continue
+        bos=(obj.get('extensions') or {}).get('businessos') or {}
+        basis=bos.get('basis_refs')
+        links=(basis if isinstance(basis,list) else []) + (obj.get('lineage') or [])
+        for ref in sorted({r for r in links if isinstance(r,str)} & refs):
+            out.setdefault(ref,[]).append({'kind':'asset','id':obj['id'],'title':str(obj.get('business_role') or obj['id'])[:160]})
+    return out
+
+
+def result_impacts(index,cid,ids):
+    """Bound the save receipt. The result itself always opens with its current links."""
+    if not ids:return {}
+    from workspace_lifecycle import archived
+    refs={cid+'/'+item for item in ids}
+    affected=dependent_assets(index,refs)
+    for obj,_ in index.values():
+        if obj.get('object_type')!='Insight' or obj.get('status') in {'superseded','archived'} or archived(obj):continue
+        for ref in sorted(set(obj.get('subject_refs') or []) & refs):
+            affected.setdefault(ref,[]).append({'kind':'finding','id':obj['id'],'title':headline(obj)})
+    if not affected:return {}
+    return {'note':'Check linked work for any affected claims. Open each changed result for all its links.',
+            'by_result':{ref:rows[:6] for ref,rows in list(affected.items())[:5]},'results_with_links':len(affected)}
+
+
 def about(bid,d,item_id):
     """What is known about one result and where else it appears: findings that name it in subject_refs, and other
     collections that show it in their outlines."""
@@ -906,16 +956,16 @@ def about(bid,d,item_id):
     for other in _documents(bid,index).values():
         sections=[x['name'] for x in (other.get('outline') or {}).get('sections') or [] if ref in x['refs']]
         if other['id']!=d['id'] and sections:appears.append({'collection_id':other['id'],'collection':other['name'],'sections':sections})
-    return {'ref':ref,'known_about':findings_about[:30],'appears_in':appears}
+    return {'ref':ref,'known_about':findings_about,'appears_in':appears,'used_by':dependent_assets(index,{ref}).get(ref,[])}
 
 
 def brief(result,chars=280):
     """A short first read. Keep status, review signals and IDs; open details on demand."""
     cut=lambda text:text if len(text)<=chars else text[:chars].rstrip()+'…'
     out={k:v for k,v in result.items() if k not in {'views','location','search_scope','history','replaced','asset_id','outline_results','cadence_history','archived'}}
-    out['items']=[{**{k:item[k] for k in ('id','title','display_state','disposition','source_count','checked_at','needs_review','corrected','correction_conflict') if item.get(k) not in (None,'',{},False)},
+    out['items']=[{**{k:item[k] for k in ('id','ref','title','display_state','disposition','source_count','checked_at','needs_review','corrected','correction_conflict') if item.get(k) not in (None,'',{},False)},
                    'summary':cut(item.get('summary',''))} for item in result.get('items',[])]
-    out['findings']=[{k:v for k,v in f.items() if k in ('id','title','status','kind','needs_review','linked_from','sources','connections') and v not in (None,'',False)} for f in result.get('findings',[])]
+    out['findings']=[{k:v for k,v in f.items() if k in ('id','title','status','kind','reviewed_at','updated_at','needs_review','linked_from','sources','connections') and v not in (None,'',False)} for f in result.get('findings',[])]
     if out.get('latest_check') and len(out['latest_check'].get('changes',[]))>3:
         out['latest_check']={**out['latest_check'],'changes':out['latest_check']['changes'][:3],'changes_note':'First three changes. See changes --since for all checks.'}
     if result.get('outline'):
@@ -933,7 +983,7 @@ def brief(result,chars=280):
         'When stopping partway, leave the next substantive question in remaining on apply. Omit to keep it, send an empty string when resolved.',
         *(['Its map of where to look (source_refs) is empty: build it with configure as you sweep, so later runs cover the whole topic.'] if not new and not result.get('sources') else []),
         'Give each new finding a one-line title as well as its statement, and a kind unless it describes the current state: "basics" for settled concepts and methods, "open_question" for unresolved questions, bets and forecasts (with review_after for when to look again).',
-        'A thing that already has a result in another collection (search first) keeps that one home: show it here with "<collection id>/<result id>" in the outline, and name it in a finding\'s subject_refs when the finding is mainly about it.',
+        'Search first and keep one home for each result. Reuse its ref (<collection id>/<result id>) in another outline, in subject_refs on findings about it, or basis_refs on files relying on it.',
         ('How often to check it: '+result['cadence']['every']+'ly ('+result['cadence']['reason'].rstrip('.')+'). When the pace of change in this topic shifts, send a new "cadence" with the reason.' if result.get('cadence') else 'Say how often this should be checked and why: "cadence": {"every": "week", "reason": "..."} (day, week, month, quarter or year).').replace('dayly','daily'),
         *(['Findings with "sources": 1 rest on a single saved source: find an independent second source, or keep them at status candidate.'] if any(f.get('sources')==1 and f.get('status')=='supported' for f in result.get('findings',[])) else []),
         *([f'{len(loose)} findings researched here connect to no other finding (for example {", ".join(loose[:8])}). As part of upkeep, see whether any build on, extend, challenge or give context to others, here or in other collections, and link them; a finding that is genuinely new can stay unlinked.'] if upkeep_due and (loose:=[f['id'] for f in result.get('findings',[]) if not f.get('linked_from') and not f.get('connections')]) else []),
