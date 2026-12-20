@@ -177,8 +177,9 @@ class AppWatch:
             base=workspace_root()/'instances'
             for folder in sorted(base.iterdir()) if base.is_dir() else []:
                 with self.lock:
-                    self.preferences['notification_items']=[*self.preferences['notification_items'],{'id':new_id(12),'business_id':folder.name,'chat_id':None,
-                        'kind':'app_new','agent':'AURA','title':text,'status':'complete','at':time.time(),'read':False,'delivered':False,'app_note':ident}][-50:]
+                    self.preferences['notification_items'].append({'id':new_id(12),'business_id':folder.name,'chat_id':None,
+                        'kind':'app_new','agent':'AURA','title':text,'status':'complete','at':time.time(),'read':False,'delivered':False,'app_note':ident})
+                    self.trim_notifications()
             with self.lock:self.save_preferences()
 
     def check_apps(self,force=False):

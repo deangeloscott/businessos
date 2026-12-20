@@ -35,7 +35,6 @@ def finding(bid,statement,status,col,**bos):
 
 
 def check_handoff(bid,root):
-    import time
     import aura_mcp as m,workspace_os_schedules as schedules
     from enter import _saved_work_candidates
     from _common import object_index
@@ -50,10 +49,9 @@ def check_handoff(bid,root):
         assert not result['isError'],result
         return json.loads(result['content'][0]['text'])
     item='sample "two" --item a'
-    before=time.time()
     save('one',remaining='Verify the second source',coverage={'checked':[first]},items=[{'id':item,'title':'Old cranberry','fields':{'model':'A','price':50},'source_refs':[first]}])
     assert latest()['coverage']['missing']==[other]
-    assert schedules.unswept({'prompt':collections.instructions(bid,cid),'workspace':str(root),'business_id':bid},before)==[other]
+    assert schedules.run_check({'prompt':collections.instructions(bid,cid),'workspace':str(root),'business_id':bid},'one')[1]==[other]
     brief=call('aura_collection',action='show',id=cid)
     assert brief['remaining'] and any('Resume' in n for n in brief['notes'])
     save('two',remaining='',status='complete',amends='one',coverage={'checked':[other]},items=[{'id':item,'fields':{'price':55}}])
@@ -193,6 +191,17 @@ def main():
         app.check_collection_changes()
         assert len([n for n in app.preferences['notification_items'] if n['kind']=='changes'])==1,'a run without material changes must stay quiet'
 
+        for action,items in [('coverage',[]),('price',[{'id':'arxiv:2501.00002','fields':{'price':5}}])]:
+            collections.apply(bid,made['id'],{'revision':collections.revision(collections.read(bid,made['id'])),
+                'run_id':action,'amends':'run-3','coverage':{'checked':['arxiv']},'items':items})
+            app.check_collection_changes();app.check_collection_changes()
+            assert len([n for n in app.preferences['notification_items'] if n['kind']=='changes'])==(1 if not items else 2)
+        app.preferences['notification_items'].insert(0,{'kind':'input','status':'needs_input','id':'approval','chat_id':'waiting'})
+        with patch.object(app,'running_jobs',return_value=[{'chat_id':'waiting'}]):
+            for i in range(50):app.notify(bid,None,'Activity')
+            assert app.preferences['notification_items'][0]['id']=='approval'
+        app.preferences['notification_items']=[]
+
         # Reading across workspaces: off by default, set per workspace, read-only and labelled.
         other=base/'library'
         with workspace_scope(other):
@@ -212,11 +221,28 @@ def main():
         from enter import prepare_work
         result=prepare_work('What do we know about hallucinated citations?',bid)
         assert result['retrieval']['other_workspaces']['items'][0]['workspace']=='My research library' and 'never write' in result['retrieval']['other_workspaces']['read_only']
+        import aura_mcp as mcp
+        before={p:p.stat().st_mtime_ns for p in other.rglob('*') if p.is_file()}
+        found=json.loads(mcp.tool_search(root,{'business':lib,'words':'hallucinated citations'}))['saved'][0]
+        assert json.loads(mcp.tool_open(root,{'ref':found['open']}))['record']['id']==library_ref
+        rejects(lambda:mcp.tool_save(root,{'business':lib,'objects':[]}), 'Read only')
+        rejects(lambda:mcp.tool_collection(root,{'workspace':str(other),'action':'create'}),'Read only')
+        assert before=={p:p.stat().st_mtime_ns for p in other.rglob('*') if p.is_file()}
+        # Two open copies with the same business and record IDs must not be selected by order.
+        import shutil
+        copy=base/'another'/'library'
+        shutil.copytree(other,copy)
+        with workspace_scope(copy):
+            remember(lib,{'objects':[{'object_ref':library_ref,'content':{'statement':'Changed in the copy.'}}]})
+        with patch.object(mcp,'ROOTS',[str(copy),str(other)]):
+            rejects(lambda:mcp.tool_save(root,{'business':lib}), 'workspace path')
+            assert 'hallucinated' in json.loads(mcp.tool_open(root,{'ref':found['open']}))['record']['statement']
         preview=reading.preview(other,lib,library_ref)
         assert preview['workspace']=='My research library' and preview['evidence_links'][0]['ref']
         with workspace_scope(other):
             assert reading.readable_workspaces()==[],'the switch lets others read this workspace; it does not open the others'
         reading.set_allowed(False,other)
+        rejects(lambda:mcp.tool_open(root,{'ref':found['open']}))
         assert prepare_work('What do we know about hallucinated citations?',bid)['retrieval']['other_workspaces'] is None
         rejects(lambda:reading.preview(other,lib,library_ref),'no longer available')
 
@@ -329,8 +355,15 @@ def main():
             rejects(lambda:everywhere.add_skill('codex',home),'did not write')
             assert everywhere.remove_skill('codex',home)['status']=='other' and foreign.read_text()=='---\nname: viraltrac-aura\n---\nsomeone else'
             everywhere.hook_on(home);assert everywhere.hook_status(home)
-            everywhere.hook_off(home)
-            assert json.loads((home/'.claude'/'settings.json').read_text())=={'model':'x','hooks':{'UserPromptSubmit':[{'hooks':[{'type':'command','command':'echo mine'}]}]}}
+            settings=home/'.claude'/'settings.json'
+            config=json.loads(settings.read_text());group=config['hooks']['UserPromptSubmit'][-1]
+            extra={'type':'command','command':'echo aura_prompt_hook.py'}
+            group.update(matcher='test');group['hooks'].append(extra)
+            settings.write_text(json.dumps(config))
+            everywhere.hook_on(home);everywhere.hook_off(home)
+            remaining=json.loads(settings.read_text())
+            assert remaining['hooks']['UserPromptSubmit'].pop()=={'matcher':'test','hooks':[extra]}
+            assert remaining=={'model':'x','hooks':{'UserPromptSubmit':[{'hooks':[{'type':'command','command':'echo mine'}]}]}}
             assert everywhere.remove_skill('claude',home)['status']=='not added' and not everywhere.skill_path('claude',home).exists()
             # Installation follows native skill discovery, not the app's unrelated config directory.
             assert everywhere.skill_path('codex',home)==home/'.agents/skills/viraltrac-aura/SKILL.md'

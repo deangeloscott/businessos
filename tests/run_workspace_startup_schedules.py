@@ -19,6 +19,73 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 
+def check_unattended(bid,app,execute):
+    """The scheduler and app are stubbed by the caller. Saves and edits use the real helpers."""
+    import workspace_os_schedules as computer,workspace_schedules as schedules
+    import workspace_collections as collections,workspace_projects as projects,workspace_views as views
+    from _common import workspace_root
+    import io,contextlib
+    first,other='https://example.org/first','https://example.org/other'
+    cid=collections.create(bid,{'key':'watch','name':'Watch','source_refs':[first,other]})['id']
+    with patch.object(sys,'argv',['scheduler','create','--business-id',bid,'--app','claude','--collection',cid,
+                                  '--name','Watch','--when','daily 08:00']),contextlib.redirect_stdout(io.StringIO()):
+        computer.main()
+    task=next(t for t in computer.definitions() if t['name']=='Watch')
+    ident=task['id'];key=schedules.task_id('claude','computer',ident)
+    assert projects.binding(bid,'task',key)['collection_id']==cid
+    projects.bind(bid,'task',ident,collection=cid)  # an older CLI link alongside a UI link
+    assert [r['id'] for r in views.running(app,bid,collection_id=cid)['items']]==[key]
+    row=next(t for t in schedules.inventory()['items'] if t['id']==key)
+    app.sync_task_links(bid,[row])
+    assert not projects.binding(bid,'task',ident)
+    foreign=dict(row,id='wrong',workspace=[str(workspace_root().parent/'other')])
+    app.sync_task_links(bid,[foreign])
+    assert not projects.binding(bid,'task','wrong')
+    for status in ('delivery_failed','blocked_config','interrupted'):
+        assert views._health(dict(row,status='active',last_run=time.time(),last_status=status))[0]=='failed'
+
+    def check(*args):
+        if args[5]:raise RuntimeError('Follow-up failed')
+        producer=json.loads(args[3]['AURA_PRODUCER'])
+        collections.apply(bid,cid,{'revision':collections.revision(collections.read(bid,cid)),
+            'run_id':producer['run_id'],'coverage':{'checked':[first]}})
+        return {'reply':'First part','native_id':'session','usage':{'cost_usd':0.42}}
+    execute.side_effect=check
+    computer.run(ident)
+    last=computer.runs(ident)[-1]
+    assert last['status']=='needs attention' and 'Follow-up failed' in last['error'] and last['coverage']=='partial'
+    execute.reset_mock();execute.side_effect=None;execute.return_value={'native_id':'other','reply':'Done'}
+    computer.run(ident)
+    assert execute.call_count==1 and 'without saving a check' in computer.runs(ident)[-1]['error']
+
+    computer.change(ident,'edit',{'credential':'anthropic','billing_access':'api','model':'new','name':'Paid','budget_usd':0.30})
+    execute.reset_mock();execute.side_effect=check
+    computer.run(ident)
+    assert execute.call_count==1 and 'budget' in computer.runs(ident)[-1]['error']  # count first turn before asking again
+    computer.change(ident,'edit',{'credential':'','billing_access':'signin','name':'Renamed'})
+    assert computer.spent_this_month(computer.ledger(ident))==0.42
+    computer.change(ident,'remove')
+    usage=[r for r in computer.receipts(bid,workspace_root()) if r['task_id']==key]
+    assert [(r['task'],r['billing']) for r in usage]==[('Watch','subscription'),('Paid','api')]
+    assert usage[1]['account']['id']=='key:anthropic' and usage[1]['model']=='new'
+
+    wait=computer.through_limit
+    for changes in ({'paused':True},{'permission':'default'},None,{}):
+        execute.reset_mock()
+        execute.side_effect=[RuntimeError('You have reached your usage limit. Please try again later.'),{'reply':'Done'}]
+        plain={**task,'prompt':'Ordinary task'}
+        computer.save(plain)
+        def edit(seconds):
+            if changes is None:computer.change(ident,'remove')
+            else:computer.save({**plain,**changes})
+        with patch.object(computer,'through_limit',lambda *args:wait(*args,sleep=edit)):
+            computer.run(ident)
+        assert execute.call_count==(2 if changes=={} else 1)
+    assert computer.runs(ident)[-1]['status']=='complete'
+    computer.change(ident,'remove')
+    execute.reset_mock();execute.side_effect=None;execute.return_value={'reply':'Test run'}
+
+
 def main():
     import workspace_startup as startup
     import workspace_schedules as schedules
@@ -292,6 +359,7 @@ def main():
                     with patch.object(Connections,'stored',return_value=credentials), \
                          patch.object(view,'installed_agents',return_value=[claude_fixture]), \
                          patch.object(workspace_agents,'run',return_value={'reply':'Test run'}) as execute:
+                        check_unattended(bid,app,execute)
                         paid=computer.create(bid,'claude','Paid digest','daily 10:00','Check notes.',model='haiku',credential='anthropic')
                         assert 'fixture-anthropic' not in computer.definition_path(paid['id']).read_text()
                         computer.run(paid['id'])

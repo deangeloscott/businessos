@@ -160,7 +160,7 @@ window.auraWork = (() => {
     const ticket=state.fileDetailTicket,host=$('#detail-content');
     const current=()=>key===currentScope()&&ticket===state.fileDetailTicket&&host.isConnected&&$('#detail').open;
     try{
-      const [data,schedules]=await Promise.all([load(),api('/api/schedules?scope=workspace')]);if(!current()||!data)return;
+      const [data,schedules]=await Promise.all([load(),api('/api/schedules?scope=workspace&business='+encodeURIComponent(state.business))]);if(!current()||!data)return;
       const p=profile(id);if(!p)throw new Error('This agent is no longer available.');
       state.schedules=schedules;
       host.innerHTML=`<p>Assign to <strong>${esc(p.name)}</strong>. Tasks keep their current schedule and instructions.</p><input id="assistant-task-search" class="search" type="search" aria-label="Find an existing scheduled task" placeholder="Find a scheduled task…"><div id="assistant-task-choices"></div><p id="assistant-task-status" role="status"></p><div class="inline-actions assistant-task-actions"><button type="button" class="text-button" data-assistant-open="${esc(id)}">Back to agent</button><button type="button" class="secondary" data-assistant-task="${esc(id)}">Create scheduled task</button></div>${schedules.notes?.length?`<p class="small-note">${schedules.notes.map(esc).join(' ')}</p>`:''}`;

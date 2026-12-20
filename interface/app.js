@@ -2079,6 +2079,7 @@ function scheduleHealth(task,info){
   if(task.status==='missing')return ['attention','Missing from scheduler'];
   if(info.paused)return ['paused','Paused'];
   if(['error','failed','failure','delivery_failed','interrupted','blocked_config','needs attention'].includes(last))return ['attention',last==='blocked_config'?'Needs setup':'Needs attention'];
+  if(['partial','unknown'].includes(task.last_coverage))return ['waiting',task.last_coverage==='partial'?'Partial coverage':'Coverage unknown'];
   if(last==='ok'||Number.isFinite(scheduleTimestamp(task.last_run)))return ['ok','Running fine'];
   return ['waiting','Waiting for first run'];
 }
@@ -2279,8 +2280,12 @@ async function scheduleDetails(id) {
   $('#detail-content .task-options').insertAdjacentHTML('beforebegin',`<form id="task-request-form" class="form-grid"><label>What would you like to change?<input name="request" required maxlength="2000" placeholder="Move this to Monday mornings"></label><button class="primary">Ask AI →</button></form>`);
   renderScheduleOperation();
   window.auraWork?.history(task,$('#detail-content [data-task-history]'));
-  const assistantHost=document.createElement('section');assistantHost.className='task-assignment';$('#detail-content .task-options').before(assistantHost);window.auraWork?.assignTask(task,assistantHost);const goalHost=document.createElement('section');goalHost.className='task-assignment';assistantHost.after(goalHost);window.auraCompose?.assignTask(task,goalHost);
-  const outputHost=document.createElement('section');outputHost.className='task-assignment';$('#detail-content .task-options').before(outputHost);window.auraProjects?.assignTask(task,outputHost).catch(()=>{if(outputHost.isConnected)outputHost.innerHTML='<p class="small-note">Saved result destinations could not be read.</p>';});
+  if(task.in_workspace===false||(task.business_id&&task.business_id!==state.business)){
+    $('#detail-content [data-task-collection]').textContent='Open this task’s workspace and business to change its links.';
+  }else{
+    const assistantHost=document.createElement('section');assistantHost.className='task-assignment';$('#detail-content .task-options').before(assistantHost);window.auraWork?.assignTask(task,assistantHost);const goalHost=document.createElement('section');goalHost.className='task-assignment';assistantHost.after(goalHost);window.auraCompose?.assignTask(task,goalHost);
+    const outputHost=document.createElement('section');outputHost.className='task-assignment';$('#detail-content .task-options').before(outputHost);window.auraProjects?.assignTask(task,outputHost).catch(()=>{if(outputHost.isConnected)outputHost.innerHTML='<p class="small-note">Saved result destinations could not be read.</p>';});
+  }
   const options=$('#detail-content .task-options');
   options.addEventListener('toggle',()=>{if(options.open&&!options.dataset.loaded){options.dataset.loaded='true';taskModels(task.owner).catch(()=>{});}});
 }

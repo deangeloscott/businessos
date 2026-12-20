@@ -20,7 +20,7 @@ A surface several apps can reach (a Google Doc or Notion page through each app's
 
 - **Publish:** make the view with the app's own tool, then `asset_views.py <business> add --file <file> --app <app> --url <link> [--ref <its ID or local path>] [--version <its version>]`.
 - **Check:** `status`. For a view on this computer it reports `edited_in_app` itself; for others, compare the app's current version with the recorded one. A newer one was edited there.
-- **Bring back:** read the view, then `pulled --version <its version> [--note "what came back"]` with `--content-file`, or nothing for a local view. If the file changed too, merge the two and pull with `--merged`; the view then stays marked behind until the merge is published to it and recorded with `pushed`.
+- **Bring back:** read the view, then `pulled --version <its version> [--note "what came back"]` with `--content-file`, or nothing for a local view. If the file changed too, merge the two and pull with `--merged --expected-revision <revision from status>` and the merged text. For a local view also pass `--expected-view-revision <current_view_revision from status>`. Use `--ref` or `--url` to distinguish views in the same app. If either side changed, compare again. The view then stays marked behind until the merge is published to it and recorded with `pushed`.
 - **Republish:** publish the current file with the app's tool, then `pushed --version <its new version>`.
 - **Gone:** `gone` marks a view unavailable; publish it again whenever wanted.
 

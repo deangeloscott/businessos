@@ -54,7 +54,7 @@ def main():
         assert aura_helper(f'"{py}" "{helpers/"enter.py"}" "How did sales go?" --business-id {bid}',str(base))
         assert aura_helper(f'cd "{PRODUCT_ROOT}" && "{py}" scripts/remember.py {bid} --input \'{{"note":"$40"}}\'',str(base))
         assert aura_helper(f'"{py}" "{helpers/"set_attention_status.py"}" {bid} item resolved',str(base)),'any helper that is not on the ask-first list'
-        pwsh=['C:/tools/pwsh.exe','-Command',f'& "{py}" {helpers/"workspace_context.py"} handoff {bid}']
+        pwsh=['C:/tools/pwsh.exe','-Command',f'& "{py}" "{helpers/"workspace_context.py"}" handoff {bid}']
         assert aura_helper(pwsh,str(base)),"Codex's PowerShell call, with a Windows path left as it is"
         assert aura_helper(f'"{py}" "{helpers/"workspace_context.py"}" recall --business-id {bid} --workspace "{base/"workspace"}" --search "issue #4"',str(base)),'this workspace, named'
         scheduler=f'"{py}" "{helpers/"workspace_os_schedules.py"}"'

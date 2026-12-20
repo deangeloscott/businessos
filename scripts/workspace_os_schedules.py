@@ -25,14 +25,15 @@ computer gains systemd, its tasks move with it the next time AURA starts.
 When: "hourly", "daily HH:MM", "weekly mon HH:MM" (mon..sun), "monthly D HH:MM" or "quarterly D HH:MM" (D 1-28; quarterly runs in
 January, April, July and October), local time.
 """
-import argparse,hashlib,json,os,plistlib,re,subprocess,sys,time
+import argparse,json,os,plistlib,re,subprocess,sys,time
 from contextlib import contextmanager
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from _common import PRODUCT_ROOT,new_id,workspace_root
+from _common import PRODUCT_ROOT,new_id,workspace_root,workspace_scope
 from workspace_startup import VisualInstance,state_dir,takes_over,workspace_settings_path
 
 import workspace_apps
+from workspace_schedules import task_id
 
 # The named modes also support the existing explicit --permission full shorthand.
 FULL = workspace_apps.unattended()
@@ -112,7 +113,6 @@ def _runner(ident):
 def _holdings(task):
     """What the workspace already holds, read when the task runs (not saved into its text, where it would go stale)."""
     try:
-        from _common import workspace_scope
         import workspace_summary
         with workspace_scope(task['workspace']):return '\n\n'+workspace_summary.note(task['business_id']).strip()
     except Exception:return ''  # an extra for the AI; the run goes ahead without it
@@ -457,7 +457,7 @@ def spent_this_month(task_runs):
     """What these runs cost this calendar month, from what each app reported (apps that don't report cost add nothing)."""
     month=time.strftime('%Y-%m')
     return round(sum(float(r['cost_usd']) for r in task_runs if str(r.get('at','')).startswith(month)
-                     and isinstance(r.get('cost_usd'),(int,float))),4)
+                     and r.get('billing')=='api' and isinstance(r.get('cost_usd'),(int,float))),4)
 
 
 def _usage_row(task, run):
@@ -470,11 +470,11 @@ def _usage_row(task, run):
     except ValueError:return None
     row={k:usage[k] for k in workspace_usage.FIELDS if workspace_usage.number(usage.get(k)) is not None}
     if isinstance(run.get('cost_usd'),(int,float)):row.update(cost_usd=run['cost_usd'],cost_kind='est')
-    return {**row,**workspace_usage.account_fields(run.get('usage_account')),'id':f"task-{task['id']}-{run.get('at')}",'chat_id':'','business_id':task.get('business_id',''),'at':at,
-            'agent':NAMES.get(task.get('app'),task.get('app',''))+' · scheduled','model':task.get('model',''),
-            'billing':'api' if paid(task) else 'subscription','task':task.get('name',''),
-            # The task's ID in the task list, which links it to its project or collection as a chat's ID does.
-            'task_id':hashlib.sha256(f"{task.get('app')}:computer:{task['id']}".encode()).hexdigest()[:24]}
+    # Older ledgers didn't record the route. An edit today says nothing about those runs.
+    return {**row,**workspace_usage.account_fields(run.get('usage_account')),'id':f"task-{task['id']}-{run.get('run_id') or run.get('at')}",'chat_id':'','business_id':task.get('business_id',''),'at':at,
+            'agent':NAMES.get(task.get('app'),task.get('app',''))+' · scheduled','model':run.get('model',''),
+            'billing':run.get('billing','unknown'),'task':run.get('name','Scheduled task'),
+            'task_id':run.get('task_id') or task_id(task['app'],'computer',task['id'])}
 
 
 def _archive():return store().parent/'removed-task-usage.json'  # beside the task folder, not one of its tasks
@@ -526,28 +526,29 @@ def listed():
         available=status is not None if os.name=='nt' else present is not None
         state='unavailable' if not available else 'missing' if gone else 'paused' if task.get('paused') or (seen or {}).get('state')=='Disabled' else 'active'
         rows.append({**task,'schedule':describe_when(task['when']),'status':state,
-                     'next_run':(seen or {}).get('next',''),'last_run':last.get('at',''),'last_status':last.get('status',''),'last_error':last.get('error',''),
+                     'next_run':(seen or {}).get('next',''),'last_run':last.get('at',''),'last_status':last.get('status',''),'last_error':last.get('error',''),'last_coverage':last.get('coverage',''),
                      **({'month_spend_usd':spent_this_month(ledger(task['id']))} if paid(task) else {})})
     return rows
 
 
-def unswept(task,since):
-    """Places on the task's collection map that the check this run recorded doesn't list as checked (or tried and
-    failed). Read from what the model itself wrote; nothing here judges how well a place was read."""
+def collection_id(task):
     block=re.search(r'\[Aura results\].*?\[/Aura results\]',task.get('prompt') or '',re.S)
     found=re.search(r'Collection: (col_[A-Za-z0-9]+)',block.group(0)) if block else None
-    if not found:return []
-    try:
-        import workspace_collections
-        from _common import workspace_scope
-        with workspace_scope(task['workspace']):d=workspace_collections.read(task['business_id'],found.group(1))
-    except Exception:return []
-    checks=[c for c in d.get('checks',[]) if workspace_collections.timestamp(c.get('at')) and workspace_collections.timestamp(c['at']).timestamp()>=since-60]
-    if not checks:return []
-    coverage=checks[-1].get('coverage') or {}
+    return found.group(1) if found else None
+
+
+def run_check(task,run_id):
+    """Only this invocation's check can trigger more work. External MCP servers may not inherit AURA_PRODUCER."""
+    import workspace_collections
+    with workspace_scope(task['workspace']):
+        d=workspace_collections.read(task['business_id'],collection_id(task))
+    check=next((c for c in reversed(d['checks']) if c.get('run_id')==run_id or
+                (c.get('by') or {}).get('run_id')==run_id),None)
+    if not check:return None,[]
+    coverage=check['coverage']
     key=workspace_collections.source_key(d)
     attempted={key(ref) for k in ('checked','failed') for ref in coverage.get(k,[])}
-    return [s['reference'] for s in d.get('source_refs',[]) if key(s['reference']) not in attempted]
+    return check,[s['reference'] for s in d.get('source_refs',[]) if key(s['reference']) not in attempted]
 
 
 def current_instructions(task):
@@ -555,15 +556,37 @@ def current_instructions(task):
     it was given when it was made, so a better method would never reach tasks that already exist; each run gets the
     current one instead. Anything AURA can't refresh is left exactly as written."""
     text=task.get('prompt') or ''
+    cid=collection_id(task)
+    if not cid:return text
     block=re.search(r'\[Aura results\].*?\[/Aura results\]',text,re.S)
-    found=re.search(r'Collection: (col_[A-Za-z0-9]+)',block.group(0)) if block else None
-    if not found:return text
     try:
         import workspace_collections
-        from _common import workspace_scope
-        with workspace_scope(task['workspace']):fresh=workspace_collections.instructions(task['business_id'],found.group(1)).strip()
+        with workspace_scope(task['workspace']):fresh=workspace_collections.instructions(task['business_id'],cid).strip()
     except Exception:return text
     return text[:block.start()]+fresh+text[block.end():]
+
+
+class Stopped(ValueError):
+    """Do not start another app request after a change or a budget stop."""
+
+
+def check_run(task,pending=0):
+    current=load(task['id'])
+    if current.get('paused'):raise Stopped('Paused')
+    if current!=task:raise Stopped('Task settings changed. The earlier request was stopped before continuing.')
+    if not (Path(task['workspace'])/'instances'/task['business_id']).is_dir():
+        raise ValueError('This business is no longer in its workspace. Remove the task, or move the business back.')
+    if not paid(task):return
+    own=task.get('budget_usd');spent=spent_this_month(ledger(task['id']))+pending
+    if isinstance(own,(int,float)) and spent>=own:
+        raise Stopped(f'Skipped: this task has used its ${own:.2f} budget for the month (${spent:.2f}). '
+                      'Raise it in the task’s settings, or it runs again next month.')
+    try:preferences=json.loads(workspace_settings_path(Path(task['workspace']).resolve()).read_text(encoding='utf-8'))
+    except FileNotFoundError:preferences={}
+    overall=budget_status(preferences,task['business_id'],task['workspace'])
+    if overall['budget'] and overall['spent']+pending>=overall['budget']:
+        raise Stopped(f"Skipped: this month's API budget of ${overall['budget']:.2f} in Usage & spend is reached "
+                      f"(${overall['spent']+pending:.2f}). Raise it there, or this task runs again next month.")
 
 
 def run(ident):
@@ -574,22 +597,8 @@ def run(ident):
     task=load(ident);started=time.strftime('%Y-%m-%dT%H:%M:%S');record={'at':started,'status':'error'}
     lock=_lock(ident)
     try:
-        if task.get('paused'):record.update(status='skipped',error='Paused');return
-        if paid(task):
-            # Paid runs keep to the budgets the person set: this task's own, and the business's monthly one.
-            own=task.get('budget_usd');spent=spent_this_month(ledger(ident))
-            if isinstance(own,(int,float)) and spent>=own:
-                record.update(status='needs attention',error=f'Skipped: this task has used its ${own:.2f} budget for the month (${spent:.2f}). '
-                              'Raise it in the task’s settings, or it runs again next month.');return
-            try:preferences=json.loads(workspace_settings_path(Path(task['workspace']).resolve()).read_text(encoding='utf-8'))
-            except (OSError,ValueError):preferences={}
-            overall=budget_status(preferences,task['business_id'],task['workspace'])
-            if overall['reached']:
-                record.update(status='needs attention',error=f"Skipped: this month's API budget of ${overall['budget']:.2f} in Usage & spend is reached "
-                              f"(${overall['spent']:.2f}). Raise it there, or this task runs again next month.");return
         if not lock:record.update(status='skipped',error='The previous run was still going.');return
-        if not (Path(task['workspace'])/'instances'/task['business_id']).is_dir():
-            raise ValueError('This business is no longer in its workspace. Remove the task, or move the business back.')
+        check_run(task)
         import workspace_guidance
         # The app reads the workspace's instruction files first, so they describe this folder before it starts, not only
         # after (a copied workspace still names the folder it came from until AURA next writes them).
@@ -602,18 +611,30 @@ def run(ident):
         if not choice:raise ValueError(f"{NAMES.get(task['app'],task['app'])} isn't installed on this computer anymore, or isn't where it was when this task was set up.")
         command=list(choice['argv'])
         from workspace_connections import TASK_API_ROUTE,MODEL_ENV
-        credential=task.get('credential','') if task.get('credential')==TASK_API_ROUTE.get(task['app']) else ''
+        credential=task.get('credential','')
+        import workspace_accounts,workspace_usage
         connections=Connections(state_dir())
-        env={**os.environ,**connections.request_environment(task['app'],credential,TASK_API_ROUTE),
-             'BUSINESSOS_WORKSPACE':task['workspace'],'PYTHONUTF8':'1'}
-        if task['app']=='codex' and credential:
-            env['CODEX_API_KEY']=env[MODEL_ENV[credential]]  # this run only; Codex's own sign-in is unchanged
-        if task['app']=='claude':
-            claude_environment(env,credential,subscription=task.get('billing_access')=='signin')
-            if task.get('account_id') and task.get('billing_access')=='signin':
-                from workspace_accounts import claude_env
-                env.update(claude_env(task['account_id']))
-        execution=Execution();execution.permission=task.get('permission','native')
+        run_id='run-'+new_id(12)
+        producer={'kind':'task','id':task_id(task['app'],'computer',ident),'run_id':run_id,
+                  'workspace':task['workspace'],'business_id':task['business_id']}
+        cid=collection_id(task)
+        record['run_id']=run_id
+        if cid:record['collection_id']=cid
+        account_id=task.get('account_id') if task.get('billing_access')=='signin' else None
+        account=workspace_usage.selected_account(task['app'],task,account_id,workspace_accounts.load()['accounts'])
+        if not account and account_id and task['app']=='claude':
+            account={'id':'claude:'+account_id,'app':'claude','source':'selected','billing':'subscription'}
+        def environment():
+            # A resumed task uses only keys still available for this workspace.
+            with workspace_scope(task['workspace']):
+                keys=connections.request_environment(task['app'],credential,TASK_API_ROUTE)
+            env={**os.environ,**keys,'BUSINESSOS_WORKSPACE':task['workspace'],'PYTHONUTF8':'1','AURA_PRODUCER':json.dumps(producer)}
+            if task['app']=='codex' and credential:env['CODEX_API_KEY']=env[MODEL_ENV[credential]]
+            if task['app']=='claude':
+                claude_environment(env,credential,subscription=task.get('billing_access')=='signin')
+                if account_id:env.update(workspace_accounts.claude_env(account_id))
+            return env
+        execution=Execution();execution.usage_account=account;execution.permission=task.get('permission','native')
         execution.connection={k:task.get(k,'') for k in ('credential','billing_access')}
         # The task's name, not the opening instructions, is what the app's own chat history shows for this run.
         execution.aura_title=(task['name']+' · scheduled')[:80]
@@ -626,54 +647,76 @@ def run(ident):
             sandbox={'full':'danger-full-access','read-only':'read-only','workspace-write':'workspace-write'}.get(execution.permission)
             if sandbox:command[-1:-1]=['--sandbox',sandbox]
         seen={}  # what the app reports while it works, such as when its plan limits reset
-        def once():
-            if task['app']=='codex':
-                return workspace_codex.run(command,Path(task['workspace']),prompt,None,task.get('model',''),task.get('effort',''),lambda **v:seen.update(v),env,execution)
-            return workspace_agents.run(command,task['app'],Path(task['workspace']),env,prompt,None,task.get('model',''),task.get('effort',''),lambda **v:seen.update(v),execution)
-        begun=time.time();result=through_limit(once,seen,record)
+        if cid:prompt+=f'\nFor this scheduled check use "run_id": "{run_id}" in apply. Reuse it on retries.'
+        def invoke(text,native=None,pending=0):
+            def once():
+                reported=seen.get('usage') or {}
+                check_run(task,max(pending,reported.get('session_cost_usd') or reported.get('cost_usd') or 0))
+                env=environment()
+                resume=native or seen.get('native_id')
+                request=text
+                if record.get('waited_for_limit'):
+                    request='Continue after a plan limit. Verify saved progress first. Do not repeat completed actions.\n'+text
+                if task['app']=='codex':
+                    return workspace_codex.run(command,Path(task['workspace']),request,resume,task.get('model',''),task.get('effort',''),lambda **v:seen.update(v),env,execution)
+                return workspace_agents.run(command,task['app'],Path(task['workspace']),env,request,resume,task.get('model',''),task.get('effort',''),lambda **v:seen.update(v),execution)
+            return through_limit(once,seen,record)
+        result=invoke(prompt)
         cost=(result.get('usage') or {}).get('session_cost_usd',(result.get('usage') or {}).get('cost_usd'))
         # Places on the collection's own map that its check never mentions get one question in the same chat. The
         # model decides what they need; a run that covered everything is never asked.
-        missing=unswept(task,begun) if result.get('native_id') else []
-        if missing:
-            record['followed_up']=missing[:20]
+        try:check,missing=run_check(task,run_id) if cid else (None,[])
+        except (OSError,ValueError):check,missing=None,[]
+        if missing and result.get('native_id') and not result.get('blocked'):
             ask=('Before you finish: this check\'s coverage doesn\'t list these places on the collection\'s map of where to look: '
                  +'; '.join(missing[:20])+'. If they weren\'t swept, sweep them for the same period now and add what you find to this '
                  'check (apply with "amends": your run ID). If they were covered, add them to its checked coverage; if one no longer belongs on the map, '
                  'drop it with configure. Nobody can answer a question during this run.')
-            def again():
-                if task['app']=='codex':
-                    return workspace_codex.run(command,Path(task['workspace']),ask,result['native_id'],task.get('model',''),task.get('effort',''),lambda **v:seen.update(v),env,execution)
-                return workspace_agents.run(command,task['app'],Path(task['workspace']),env,ask,result['native_id'],task.get('model',''),task.get('effort',''),lambda **v:seen.update(v),execution)
+            ask+=f' Use "amends": {json.dumps(check["run_id"])} and a new run_id.'
             try:
-                more=through_limit(again,seen,record)
+                more=invoke(ask,result['native_id'],cost or 0)
+                record['followed_up']=missing[:20]
                 extra=(more.get('usage') or {}).get('session_cost_usd',(more.get('usage') or {}).get('cost_usd'))
                 # Apps that report a whole session's cost report it again, larger; others report this turn only.
                 if isinstance(extra,(int,float)):cost=max(cost or 0,extra) if task['app']=='claude' else (cost or 0)+extra
-                import workspace_usage
                 first,second=result.get('usage') or {},more.get('usage') or {}
                 tokens={k:(workspace_usage.number(first.get(k)) or 0)+(workspace_usage.number(second.get(k)) or 0) for k in workspace_usage.FIELDS
                         if workspace_usage.number(first.get(k)) is not None or workspace_usage.number(second.get(k)) is not None}
                 result={**more,'reply':(str(result.get('reply') or '')+'\n\n'+str(more.get('reply') or '')).strip(),
                         'usage':{**tokens,**({'session_cost_usd':cost} if isinstance(cost,(int,float)) else {})},
                         'blocked':(result.get('blocked') or [])+(more.get('blocked') or [])}
+                check,missing=run_check(task,run_id)
             except Exception as error:record['follow_up_error']=connections.redact(str(error))[:300]  # the first turn's work stands
         record.update(status='complete',reply=connections.redact(str(result.get('reply') or ''))[:4000])
         usage=result.get('usage') or {}
         cost=usage.get('session_cost_usd',usage.get('cost_usd'))  # what the app reported this run cost, when it does
         if isinstance(cost,(int,float)):record['cost_usd']=round(float(cost),4)
-        import workspace_usage  # and its tokens, for Usage & spend
         tokens={k:usage[k] for k in workspace_usage.FIELDS if workspace_usage.number(usage.get(k)) is not None}
         if tokens:record['usage']=tokens
         if tokens or 'cost_usd' in record:
-            try:_note_usage(ident,{'at':started,**({'cost_usd':record['cost_usd']} if 'cost_usd' in record else {}),**({'usage':tokens} if tokens else {})})
+            known=workspace_usage.account_fields(seen.get('usage_account') or account)
+            entry={'at':started,'run_id':run_id,'task_id':producer['id'],'name':task['name'],
+                   'model':seen.get('native_model') or task.get('model',''),
+                   'billing':'api' if paid(task) or usage.get('billing')=='api' else known.get('billing','subscription')}
+            if known.get('account'):entry['usage_account']=known['account']
+            try:
+                if definition_path(ident).is_file():_note_usage(ident,{**entry,**({'cost_usd':record['cost_usd']} if 'cost_usd' in record else {}),**({'usage':tokens} if tokens else {})})
             except OSError:pass  # the run itself is recorded either way
+        if cid:
+            if check:
+                record.update(check_id=check['run_id'],coverage=check['coverage']['status'])
+                if record['coverage']=='failed':record.update(status='needs attention',error='The collection check reported failed coverage.')
+            else:record.update(status='needs attention',error='The app finished without saving a check that AURA could verify for this run.')
+            if record.get('follow_up_error'):
+                record.update(status='needs attention',error='The check was saved, but its follow-up stopped. '+record['follow_up_error'])
         if result.get('blocked'):
             # It ran, but the app turned down actions that needed approval, so the work may be incomplete.
             names=', '.join(dict.fromkeys(result['blocked']))
             record.update(status='needs attention',error=f"{NAMES.get(task['app'],task['app'])} blocked {len(result['blocked'])} action"
                           f"{'' if len(result['blocked'])==1 else 's'} that needed approval ({names}), so this run may be incomplete. "
                           "Nobody can approve while a task runs: choose Full access in this task's settings.")
+    except Stopped as error:
+        record.update(status='skipped' if str(error)=='Paused' else 'needs attention',error=str(error))
     except Exception as error:  # the run's own record says what happened; nothing else is waiting on it
         record['error']=Connections(state_dir()).redact(str(error))[:600]
         from workspace_ui import setup_error,SETUP_ERRORS
@@ -750,7 +793,9 @@ def main():
             import workspace_collections,workspace_projects
             prompt=(prompt or f'Keep “{a.name}” current.').rstrip()+workspace_collections.instructions(a.business_id,a.collection)
         result=create(a.business_id,a.app,a.name,a.when,prompt,a.model,a.effort,a.permission,credential=a.credential or '',budget_usd=a.budget)
-        if a.collection:workspace_projects.bind(a.business_id,'task',result['id'],collection=a.collection)
+        if a.collection:
+            projects=workspace_collections.read(a.business_id,a.collection).get('project_refs',[])
+            workspace_projects.bind(a.business_id,'task',task_id(a.app,'computer',result['id']),projects,a.collection)
     elif a.action=='edit':
         values={k:v for k,v in {'when':a.when,'prompt':prompt,'name':a.name,'model':a.model,'effort':a.effort,'permission':a.permission}.items() if v}
         if a.credential is not None:values['credential']=a.credential

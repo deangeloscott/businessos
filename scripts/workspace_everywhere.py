@@ -65,7 +65,7 @@ def readable():
         except OSError:continue
         if root.is_dir() and workspace_reading.allowed(root) and all(o['path'] != str(root) for o in out):
             out.append({'path': str(root), 'name': str(row.get('name') or root.name)[:80]})
-    return out[:5]
+    return out
 
 
 LEAD = ("The person's own knowledge in AURA: researched, sourced, dated findings (often newer than your training) plus their "
@@ -106,7 +106,7 @@ def _named(places):
 
 def skill_text():
     """The personal AURA skill, written from what is saved now."""
-    places = [(w, _organizations(w)) for w in readable()]
+    places = [(w, _organizations(w)) for w in readable()[:5]]
     named = _named(places)
     description = LEAD + (f": {named}" + TAIL if named else BARE)
     if len(description) > LIMIT:description = description[:LIMIT - 3].rstrip() + '…'
@@ -221,8 +221,20 @@ def _load_settings(home=None):
     return path, data
 
 
-def _ours(entry):
-    return isinstance(entry, dict) and any(isinstance(h, dict) and HOOK in str(h.get('command', '')) for h in entry.get('hooks') or [])
+def _ours(hook):
+    return (isinstance(hook, dict) and hook.get('type') == 'command' and
+            re.fullmatch(r'"[^"]+" "[^"]*[\\/]scripts[\\/]' + re.escape(HOOK) + '"', str(hook.get('command'))) is not None)
+
+
+def _without_ours(entries):
+    kept = []
+    for entry in entries:
+        hooks = entry.get('hooks') if isinstance(entry, dict) else None
+        if not isinstance(hooks, list) or not any(map(_ours, hooks)):
+            kept.append(entry)
+        elif others := [h for h in hooks if not _ours(h)]:
+            kept.append({**entry, 'hooks': others})
+    return kept
 
 
 def hook_on(home=None):
@@ -232,7 +244,7 @@ def hook_on(home=None):
     entries = hooks.setdefault('UserPromptSubmit', [])
     if not isinstance(entries, list):raise ValueError("Claude Code's message hooks aren't in the expected shape, so they were left as they are.")
     command = f'"{helper_python()}" "{PRODUCT_ROOT / "scripts" / HOOK}"'
-    entries[:] = [e for e in entries if not _ours(e)] + [{'hooks': [{'type': 'command', 'command': command, 'timeout': 10}]}]
+    entries[:] = _without_ours(entries) + [{'hooks': [{'type': 'command', 'command': command, 'timeout': 10}]}]
     path.parent.mkdir(parents=True, exist_ok=True);write_json_atomic(path, data)
     return {'hook': True}
 
@@ -241,8 +253,8 @@ def hook_off(home=None):
     path, data = _load_settings(home)
     hooks = data.get('hooks')
     if isinstance(hooks, dict) and isinstance(hooks.get('UserPromptSubmit'), list):
-        kept = [e for e in hooks['UserPromptSubmit'] if not _ours(e)]
-        if len(kept) != len(hooks['UserPromptSubmit']):
+        kept = _without_ours(hooks['UserPromptSubmit'])
+        if kept != hooks['UserPromptSubmit']:
             if kept:hooks['UserPromptSubmit'] = kept
             else:hooks.pop('UserPromptSubmit')
             if not hooks:data.pop('hooks')
@@ -255,7 +267,7 @@ def hook_status(home=None):
     except ValueError:return False
     hooks = data.get('hooks')
     entries = hooks.get('UserPromptSubmit') if isinstance(hooks, dict) else None
-    return isinstance(entries, list) and any(_ours(e) for e in entries)
+    return isinstance(entries, list) and _without_ours(entries) != entries
 
 
 def status(apps=SKILL_APPS, home=None):

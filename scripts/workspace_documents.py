@@ -81,7 +81,7 @@ def inspect(path, writable=False, asset=None):
     return result
 
 
-def _asset(path, bid, source, version, lineage=None, existing=None, project_id=''):
+def _asset(path, bid, source, version, lineage=None, existing=None, project_id='', new_version=False):
     root=workspace_root().resolve();location=path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
     content={'asset_type':(existing or source or {}).get('asset_type','document' if path.suffix.lower() in TEXT|OFFICE|{'.pdf'} else 'image' if path.suffix.lower() in RASTER else 'file'),
              'business_role':(existing or source or {}).get('business_role',path.name),'location_reference':location,
@@ -89,6 +89,9 @@ def _asset(path, bid, source, version, lineage=None, existing=None, project_id='
     if project_id:
         refs=((existing or {}).get('extensions') or {}).get('businessos',{}).get('work',{}).get('project_refs',[])
         content['extensions']={'businessos':{'work':{'project_refs':list(dict.fromkeys([*refs,project_id]))}}}
+    if new_version and source:
+        bases=(source.get('extensions') or {}).get('businessos',{}).get('basis_refs')
+        if bases:content['basis_refs']=bases
     item={'content':content}
     if existing:item['object_ref']=existing['id']
     else:item['object_type']='Asset'
@@ -229,7 +232,7 @@ def _save(path,bid,data,writable=False,asset=None,track_source=True,project=None
             else:
                 if not asset and track_source:asset=_asset(path,bid,None,'1')
                 version=str(int(asset['version'])+1) if mode=='version' and asset and str(asset.get('version','')).isdigit() else '1' if mode=='copy' else target.stem
-                saved=_asset(target,bid,asset,version,lineage=[asset['id']] if asset else None,project_id=(project or {}).get('id',''))
+                saved=_asset(target,bid,asset,version,lineage=[asset['id']] if asset else None,project_id=(project or {}).get('id',''),new_version=mode=='version')
         except Exception:
             # File and metadata form one user save. Restore the pre-save bytes
             # only if another program has not changed the result in the meantime.

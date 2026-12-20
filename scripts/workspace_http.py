@@ -458,6 +458,11 @@ def handler_for(app):
                 elif route == '/api/schedules':
                     listed = workspace_schedules.inventory(workspaces=[workspace_root(),
                         *(row['path'] for row in app.recent_workspaces() if query.get('scope')!='workspace')])
+                    for task in listed['items']:
+                        task['in_workspace']=workspace_schedules.belongs(task,task.get('business_id'))
+                    if query.get('scope')=='workspace':
+                        listed['items']=[t for t in listed['items'] if t['in_workspace'] and
+                                         (not query.get('business') or not t.get('business_id') or t['business_id']==query['business'])]
                     for business in business_directory():app.sync_task_links(business['id'], listed['items'])
                     self.send(200, listed)
                 elif route == '/api/schedules/operation':

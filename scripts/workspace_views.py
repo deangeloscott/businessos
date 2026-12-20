@@ -272,13 +272,16 @@ def _health(task):
     if str(task.get('last_status') or '').lower() == 'needs attention':
         # It ran, but its app turned down actions that needed approval: the reason says which and what to change.
         return 'failed', f'Last run{" " + last if last else ""} needs attention. {task.get("last_error") or ""}'.strip()
-    if str(task.get('last_status') or '').lower() in {'error', 'failed', 'failure'}:
+    from workspace_schedules import FAILURES
+    if str(task.get('last_status') or '').lower() in FAILURES:
         # An app's own error text can be machine output; show AURA's plain classification instead.
         from workspace_ui import setup_error, SETUP_ERRORS
         raw = str(task.get('last_error') or '').strip();known = setup_error(raw) if raw else ''
         reason = known if known and known != SETUP_ERRORS['unknown'] else f'Open it in {task.get("app") or "its app"} for details.'
         return 'failed', f'Last run failed{" " + last if last else ""}. {reason}'
-    if last:return 'ok', f'Last ran {last}.'
+    if last:
+        coverage=task.get('last_coverage')
+        return 'ok', f'Last ran {last}.' + (f' Check coverage was {coverage}.' if coverage else '')
     following = moment(task.get('next_run'))
     return 'waiting', f'Hasn\'t run yet{"; next run " + following if following else ""}.'
 
@@ -299,7 +302,14 @@ def running(app, bid, project_id='', goal_id='', collection_id=''):
         ids = [r['id'] for r in project.get('members', []) if r['kind'] == 'task'] + [i for i, v in bindings.items() if project['id'] in v.get('project_refs', [])]
     else:
         ids = [t for t, g in goal_links.items() if g == goal['id']] + [i for i, v in bindings.items() if v.get('goal_ref') == goal['id']]
-    tasks = {t['id']: t for t in workspace_schedules.inventory()['items']}
+    inventory = workspace_schedules.inventory(workspaces=[workspace_root()])['items']
+    tasks = {t['id']: t for t in inventory if workspace_schedules.belongs(t, bid)}
+    # Resolve old CLI bindings without rewriting project data on a read.
+    aliases = {t['native_id']: t['id'] for t in inventory if t.get('scheduler') == 'computer'}
+    foreign = {t['id'] for t in inventory} - tasks.keys()
+    for native, key in aliases.items():
+        if native in bindings:bindings.setdefault(key, bindings[native])
+    ids = [aliases.get(i, i) for i in ids if aliases.get(i, i) not in foreign]
     if watched:
         # A check set up in an app itself (Codex, Hermes, Antigravity, Pi) carries the collection's ID in its instructions
         # when it was made from AURA's method; that ties it to the collection as surely as a link made in AURA.

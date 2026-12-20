@@ -59,12 +59,35 @@ LISTED_APPS = ('codex', 'hermes', 'pi', 'antigravity')
 IN_APP_ONLY = ('codex',)
 
 
+FAILURES = {'error', 'failed', 'failure', 'delivery_failed', 'interrupted', 'blocked_config', 'needs attention'}
+
+
+def task_id(owner, profile, native_id):
+    return hashlib.sha256(f'{owner}:{profile}:{native_id}'.encode()).hexdigest()[:24]
+
+
+def belongs(task, bid):
+    """A task's working folder takes precedence over matching names or copied collection IDs."""
+    from _common import workspace_root
+    from workspace_everywhere import workspace_of
+    if task.get('business_id') and task['business_id'] != bid:return False
+    folders = task.get('workspace') or []
+    if isinstance(folders, str):folders = [folders]
+    root = workspace_root().resolve()
+    if task.get('scheduler') == 'computer':
+        return any(Path(p).resolve() == root for p in folders)
+    # Native apps may work in subfolders or external project folders, or expose no folder.
+    roots = {workspace_of(p) for p in folders if isinstance(p, str) and p}
+    roots.discard(None)
+    return not roots or root in roots
+
+
 def inventory(codex_home=None, hermes_home=None, workspaces=(), antigravity_home=None):
     defaults = roots()
     codex_home, hermes_home = Path(codex_home or defaults[0]), Path(hermes_home or defaults[1])
     items, notes = [], []
     def append(owner, profile, native_id, **values):
-        key = hashlib.sha256(f'{owner}:{profile}:{native_id}'.encode()).hexdigest()[:24]
+        key = task_id(owner, profile, native_id)
         items.append({'id':key, 'owner':owner, 'profile':profile, 'native_id':str(native_id), **values})
     try:
         native_tasks=codex_rows(codex_home,'automations')
@@ -192,7 +215,7 @@ def inventory(codex_home=None, hermes_home=None, workspaces=(), antigravity_home
                    credential=t.get('credential',''),billing_access=t.get('billing_access',''),
                    billing_label=__import__('workspace_connections').billing_label(t['billing_access'],t.get('credential',''),computer.NAMES.get(t['app'],t['app'])) if t.get('billing_access') else '',
                    account_id=t.get('account_id',''),budget_usd=t.get('budget_usd'),month_spend_usd=t.get('month_spend_usd'),
-                   last_run=t['last_run'],last_status=t['last_status'],last_error=t['last_error'],workspace=[t['workspace']],editable=True,scheduler='computer',
+                   last_run=t['last_run'],last_status=t['last_status'],last_error=t['last_error'],last_coverage=t.get('last_coverage',''),workspace=[t['workspace']],business_id=t['business_id'],editable=True,scheduler='computer',
                    permission=t.get('permission','native'),
                    runtime="Runs on this computer's own scheduler while "+computer.runs_while()+
                            # Codex's sign-in is one for the whole app: a task on the subscription uses whichever account is active.
@@ -232,8 +255,8 @@ def history(ident, workspaces=()):
         import workspace_os_schedules as computer
         labels={'complete':'Finished','error':'Failed','skipped':'Skipped','needs attention':'Needs attention'}
         for row in reversed(computer.runs(task['native_id'])):
-            runs.append({'id':row.get('at',''),'name':row.get('at','').replace('T',' ')[:16],
-                         'status':labels.get(row.get('status'),row.get('status','')),'summary':(row.get('reply') or row.get('error') or '')[:300]})
+            runs.append({'id':row.get('run_id') or row.get('at',''),'name':row.get('at','').replace('T',' ')[:16],
+                         'status':labels.get(row.get('status'),row.get('status','')),'summary':(('Coverage: '+row['coverage']+'. ' if row.get('coverage') else '')+(row.get('error') or row.get('reply') or ''))[:300]})
         note='No run yet. AURA keeps the last 20 runs of this task here.'
     elif task['owner']=='hermes':
         home=roots()[1]
@@ -263,8 +286,8 @@ def result(ident, workspaces=(), run_id=None):
     if not run:raise ValueError('This saved result is no longer available. Refresh the task.')
     if task.get('scheduler')=='computer':
         import workspace_os_schedules as computer
-        row=next((r for r in computer.runs(task['native_id']) if r.get('at')==run['id']),{})
-        return {'text':(row.get('reply') or row.get('error') or '')[:100000],'name':task['name'],'file':run['name'],'native_id':'','owner':task['owner'],
+        row=next((r for r in computer.runs(task['native_id']) if (r.get('run_id') or r.get('at'))==run['id']),{})
+        return {'text':'\n\n'.join(filter(None,(row.get('error'),row.get('reply'))))[:100000],'name':task['name'],'file':run['name'],'native_id':'','owner':task['owner'],
                 'note':'' if row.get('reply') else 'This run did not finish with a reply.'}
     if task['owner']=='codex':
         row=next((r for r in codex_rows(roots()[0],'automation_runs',task['native_id']) if r['thread_id']==run['id']),None)

@@ -139,6 +139,8 @@ python scripts/workspace_views.py progress --workspace /path/to/workspace --busi
 
 Open a scheduled task and choose **Save results to → Apply to scheduled task**. AURA writes the chosen collection instructions through the existing native scheduling path, then reads back the task to confirm them before saving its association. The scheduler continues to own execution, cadence, model, delivery and retries. A confirmed task definition does not prove its scheduler is running. User-selected native delivery remains unchanged. A task without a collection retains its ordinary native results. Tasks created from a saved agent also carry that agent’s selected context references; collections remain retrieval pointers rather than full dataset copies.
 
+For a check on the computer’s scheduler, use the run ID supplied in the request. AURA checks for that run’s saved check before asking about missing coverage. Partial coverage stays visible. A missing check or failed follow-up needs attention. Pausing or editing the task stops further attempts under the old settings, including after a plan reset.
+
 Use native run identities and write the collection from the scheduled producer itself. AURA does not require its UI to stay open, invent unattended timers, or claim that selecting a destination alone wires the native task. Native-only activity and arbitrary files written outside these helpers remain discoverable through normal folders/native results; their semantic associations and check coverage are not fabricated. If a native app expires a useful output, save the needed artifact or evidence snapshot deliberately before relying on a temporary reference.
 
 Authenticated API routes:

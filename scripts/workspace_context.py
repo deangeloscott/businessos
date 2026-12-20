@@ -171,7 +171,7 @@ def lookup(app,bid,query,limit=8):
     out['methods']=methods
     try:
         from workspace_reading import search as other_workspace_search
-        out['other_workspaces']=[{'workspace':r['workspace'],'kind':KIND_NAMES.get(r.get('object_type'),r.get('object_type')),'title':cut(str(r.get('title','')),200),
+        out['other_workspaces']=[{'workspace':r['workspace'],'business':r['business_id'],'kind':KIND_NAMES.get(r.get('object_type'),r.get('object_type')),'title':cut(str(r.get('title','')),200),
                                   **({'status':r['status']} if r.get('status') else {}),'open':r['path']} for r in other_workspace_search(query,6)]
     except (OSError,ValueError):out['other_workspaces']=[]
     out['past_chats']=[{'chat':r['id'],'variant':r['variant'],'title':r['label'],'excerpt':cut(r['description'],200),
@@ -623,7 +623,7 @@ def main():
     with workspace_scope(args.workspace):
         if resolve_business(args.business_id)['status']!='resolved':raise ValueError('Choose an existing business.')
         from workspace_ui import Workspace
-        app=Workspace()
+        app=Workspace(read_only=True)
         if args.action=='search':result=lookup(app,args.business_id,args.search)
         elif args.action=='recall':result=recall(app,args.business_id,args.search,args.project,args.assistant,args.exclude_chat)
         elif args.action=='result':result=saved_result(app,args.business_id,args.chat,args.variant,args.request_id)

@@ -25,7 +25,7 @@ LIMIT = 60000
 # confirmed; an app not listed is credited as before, from the session variables in its environment.
 CLIENTS = {'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex'}
 WHERE = {'business': {'type': 'string', 'description': 'Organization ID from aura_map; optional with only one.'},
-         'workspace': {'type': 'string', 'description': 'Workspace name from aura_map; optional.'}}
+         'workspace': {'type': 'string', 'description': 'Workspace name or full path from aura_map.'}}
 TOOLS = [
     {'name': 'aura_map',
      'description': "What the person keeps in AURA: their workspaces and organizations, the collections and fields saved there, "
@@ -47,7 +47,7 @@ TOOLS = [
          'finding_offset': {'type':'integer'}, 'chunk': {'type':'integer','description':'Continue an oversized response with its next_chunk.'}, **WHERE},
          'required': ['ref']}},
     {'name': 'aura_save',
-     'description': "Save durable knowledge a future model would materially benefit from. It goes to the workspace this app is working in; elsewhere, name business or workspace. "
+     'description': "Save durable knowledge a future model would materially benefit from. Save only in this app's working workspace. "
                     "objects create (object_type + content) or update (object_ref + content) records as in AURA's shared guidance, e.g. "
                     "{\"object_type\":\"Insight\",\"content\":{\"title\":\"One line\",\"statement\":\"...\",\"domain\":\"industry-intelligence\",\"status\":\"supported\",\"evidence_links\":[\"<source or observation ID>\"]}} "
                     "(status candidate when the evidence is thin). Facts the person told you: their message as said, plus a BusinessClaim in their words. "
@@ -184,7 +184,8 @@ ROOTS = []
 def places(cwd):
     from workspace_everywhere import workspace_of, readable
     found = []
-    for raw in (*ROOTS, cwd, os.environ.get('BUSINESSOS_WORKSPACE')):
+    # Client roots supersede the server's launch directory and environment.
+    for raw in ROOTS or [workspace_of(cwd) or os.environ.get('BUSINESSOS_WORKSPACE')]:
         own = workspace_of(raw) if raw else None
         if own and all(Path(p['path']) != own for p in found):found.append({'path': str(own), 'name': own.name, 'here': True})
     found += [w for w in readable() if all(Path(p['path']) != Path(w['path']) for p in found)]
@@ -205,26 +206,19 @@ def organizations(cwd, workspace=''):
     return rows
 
 
-def choose(cwd, args, required=True, change=False):
-    where = _choose(cwd, args, required)
-    # A change outside the app's own folder goes where the model names, never to a workspace AURA picked by itself.
-    if change and not where['here'] and not (args.get('business') or args.get('workspace')):
-        raise ValueError('This app isn\'t working in an AURA workspace, so say where to save: pass business (or workspace) from aura_map.')
-    return where
-
-
-def _choose(cwd, args, required=True):
+def choose(cwd, args, change=False):
     rows = organizations(cwd, args.get('workspace'))
     bid = str(args.get('business') or '').strip()
-    if bid:
-        match = next((r for r in rows if r['id'] == bid), None)
-        if not match:raise ValueError('No saved organization has that ID here. Use aura_map to see them.')
-        return match
-    here = [r for r in rows if r['here']]
-    if len(here) == 1 and not args.get('workspace'):return here[0]  # the workspace the app is working in
-    if len(rows) == 1 or rows and not required:return rows[0]
-    if not rows:raise ValueError('No AURA workspace is available from this folder. Open AURA, or allow reading in its workspace settings.')
-    raise ValueError('Choose a business: ' + '; '.join(f"{r['id']} ({r['name']}, workspace {r['workspace']})" for r in rows))
+    if bid:rows = [r for r in rows if r['id'] == bid]
+    if not str(args.get('workspace') or '').strip():
+        here = [r for r in rows if r['here']]
+        if here:rows = here
+    if not rows:raise ValueError('No matching organization here. Use aura_map to see available workspaces.')
+    if len(rows) > 1:
+        raise ValueError('Choose a business and workspace path: ' + '; '.join(f"{r['id']} ({r['path']})" for r in rows))
+    if change and not rows[0]['here']:
+        raise ValueError('Read only from here. Open that workspace in your app before saving there.')
+    return rows[0]
 
 
 def cli(script, argv, stdin=''):
@@ -250,13 +244,13 @@ def tool_map(cwd, args):
     if args.get('business') or len([r for r in rows if r['here']]) == 1:rows = [choose(cwd, args)]
     if not rows:raise ValueError('No AURA workspace is available from this folder. Open AURA, or allow reading in its workspace settings.')
     if len(rows) > 3:
-        return 'Saved organizations (pass one as business to see its map):\n' + '\n'.join(f"- {r['id']}: {r['name']} (workspace {r['workspace']})" for r in rows)
+        return 'Saved organizations (pass one as business to see its map):\n' + '\n'.join(f"- {r['id']}: {r['name']} ({r['path']})" for r in rows)
     parts = []
     for r in rows:
         with workspace_scope(r['path']):
             index = object_index(r['id'])
             held = workspace_summary.holdings(r['id'], index=index)  # carries the person's direction too
-        parts.append(f"Business {r['id']} in workspace {r['workspace']}" + (' (the folder this app is working in)' if r['here'] else ' (read only from here)') + ':\n' + held)
+        parts.append(f"Business {r['id']} in workspace {r['workspace']} ({r['path']})" + (' (the folder this app is working in)' if r['here'] else ' (read only from here)') + ':\n' + held)
     return '\n\n'.join(parts) + '\n\nLook anything up with aura_search; open items with aura_open.'
 
 
@@ -265,7 +259,13 @@ def tool_search(cwd, args):
     if not words:raise ValueError('Give a few words to look up.')
     where = choose(cwd, args)
     result = json.loads(cli('workspace_context.py', ['search', '--business-id', where['id'], '--workspace', where['path'], '--search', words]))
-    result['note'] = (result.get('note', '') + ' Open an item with aura_open, passing its open value or ID.').strip()
+    # Keep open values tied to the search even if the app changes its working folder.
+    for row in result.get('saved', []) + result.get('files', []):
+        if row.get('open'):row['open'] = str(Path(where['path']) / row['open'])
+    for key in ('collections', 'results', 'past_chats'):
+        for row in result.get(key, []):
+            row['open'] += ' --workspace ' + json.dumps(where['path'], ensure_ascii=False)
+    result['note'] = (result.get('note', '') + ' Pass the open value to aura_open to keep the workspace.').strip()
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -279,8 +279,29 @@ def flags(ref):
 
 def tool_open(cwd, args):
     from _common import workspace_scope, object_index
-    where = choose(cwd, args)
     ref = str(args.get('ref') or '').strip()
+    # A search result's path identifies its source even when a copy has the same record ID.
+    given = flags(ref) if ref.startswith(('workspace_collections.py ', 'workspace_context.py ')) else {}
+    for key, flag in (('business', 'business-id'), ('workspace', 'workspace')):
+        if given.get(flag):
+            if args.get(key) and args[key] != given[flag]:
+                if key == 'business' or choose(cwd, args)['path'] != given[flag]:
+                    raise ValueError('That result belongs to another ' + key + '.')
+            args = {**args, key: given[flag]}
+    absolute = Path(ref).is_absolute()
+    if absolute:
+        from workspace_everywhere import workspace_of
+        path = Path(ref).resolve()
+        source = workspace_of(path)
+        if not source or not path.is_file():raise ValueError('That result moved or is no longer available.')
+        parts = path.relative_to(source).parts
+        if len(parts) > 2 and parts[0] in {'instances', 'attachments', 'knowledge'}:
+            if args.get('business') and args['business'] != parts[1]:raise ValueError('That result belongs to another organization.')
+            args = {**args, 'business': parts[1]}
+        where = choose(cwd, {**args, 'workspace': args.get('workspace') or str(source)})
+        if Path(where['path']) != source:raise ValueError('That result belongs to another workspace.')
+    else:
+        where = choose(cwd, args)
     if not ref:raise ValueError('Give the ID or open value to open.')
     base = ['--business-id', where['id'], '--workspace', where['path']]
     # Item IDs can contain slashes, spaces and even text resembling CLI flags.
@@ -288,7 +309,6 @@ def tool_open(cwd, args):
         cid,item=ref.split('/',1)
         if not item:raise ValueError('Give the complete result ref.')
         return cli('workspace_collections.py',['show',*base,'--id',cid,'--item='+item])
-    given = flags(ref) if ' --' in ref else {}
     if given.get('chat'):
         return cli('workspace_context.py', ['result', *base, '--chat', given['chat'], *(['--variant', given['variant']] if given.get('variant') else []),
                                             *(['--request-id', given['request-id']] if given.get('request-id') else [])])
@@ -299,7 +319,10 @@ def tool_open(cwd, args):
     root = Path(where['path']).resolve()
     with workspace_scope(where['path']):
         index = object_index(where['id'])
-        record_id = Path(ident).stem if ident.endswith('.json') and Path(ident).stem in index else ident
+        record_id = ident
+        if ident.endswith('.json'):
+            file = (root / ident).resolve()
+            if file.stem in index and Path(index[file.stem][1]).resolve() == file:record_id = file.stem
         if record_id in index:
             obj = index[record_id][0]
             out = {'record': obj}
@@ -317,7 +340,7 @@ def tool_open(cwd, args):
         try:
             import asset_views
             with workspace_scope(where['path']):shown = asset_views.status(where['id'], str(path))
-            if shown['views']:views = '\n\nShown natively in: ' + json.dumps(shown['views'], ensure_ascii=False) + '\n' + shown['note']
+            if shown['views']:views = '\n\nFile revision: ' + shown['revision'] + '. Shown natively in: ' + json.dumps(shown['views'], ensure_ascii=False) + '\n' + shown['note']
         except (ValueError, OSError):pass
         piece = data[offset:offset + LIMIT - 200 - len(views)]
         more = f'\n… continues; pass offset {offset + len(piece)}' if offset + len(piece) < len(data) else ''
@@ -356,9 +379,9 @@ def governed(where, change):
 def tool_save(cwd, args):
     change = args.get('change') if isinstance(args.get('change'), dict) else {}
     if change.get('help'):return governed(choose(cwd, args), change)
-    where = choose(cwd, args, change=True)
     # A view's status only reads; everything else here saves.
     reading = change.get('helper') == 'asset_view' and (change.get('options') or {}).get('action') == 'status'
+    where = choose(cwd, args, change=not reading)
     return (f"In {where['workspace']} (business {where['id']}):\n" if reading else f"Saved in {where['workspace']} (business {where['id']}):\n") + _save(where, args)
 
 

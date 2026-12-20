@@ -27,6 +27,8 @@ def set_allowed(value, root=None):
     if not isinstance(value, bool):raise ValueError('Choose on or off.')
     target = Path(root or workspace_root()) / SETTING
     write_json_atomic(target, {'readable_by_other_workspaces': value, 'changed_at': time.time()})
+    from workspace_everywhere import refresh_skills
+    refresh_skills()
     return {'readable_by_other_workspaces': value}
 
 

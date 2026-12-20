@@ -1,6 +1,6 @@
 # Share selected work between AURA workspaces
 
-Sharing makes a copy. To let your other workspaces use what this one knows without copying it (and see its updates), turn on **Settings → Reading across workspaces** instead; it is read-only and off by default.
+Sharing makes a copy. To let your other workspaces use what this one knows without copying it (and see its updates), turn on **Settings → Reading across workspaces** instead; it is read-only and off by default. To save from an AI app, open the source workspace there. Clients without working roots can start the tool server in that folder or set `BUSINESSOS_WORKSPACE` from outside. Turning reading off updates AURA-managed skills, though open chats can retain earlier context.
 
 Use **Settings → Share or import**, or **Share a copy** inside a saved record or file.
 

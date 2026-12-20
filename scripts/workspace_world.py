@@ -255,6 +255,7 @@ def _tasks(bound, known, *, live=False):
     for b in links:
         row = {'id': b['id'], 'land': b.get('collection_id') if b.get('collection_id') in known else None, 'goal': b.get('goal_ref')}
         task = native.get(b['id'])
+        if task and not workspace_schedules.belongs(task,b['business_id']):continue
         if task:
             health, text = _health(task)
             row.update(name=str(task.get('name') or 'Scheduled task')[:120], app=task.get('app'), schedule=cadence(task.get('schedule')),

@@ -245,6 +245,20 @@ def _known_refs(bid,d):
     return {i['id'] for i in d['items']}|{o['id'] for o,_ in object_index(bid).values() if o.get('object_type')=='Insight'}
 
 
+def archived_results(bid,ident):
+    for f in archived_files(bid,ident):
+        year=f.name.split('.')[-2]
+        archive=read_archive(bid,ident,year)
+        for row in archive['items']:yield row,archive.get('feedback',{}),year
+
+
+def result_by_id(bid,d,item,at=None):
+    for row in d['items']:
+        if row['id']==item:return effective(row,d['feedback'],at)
+    for row,feedback,year in archived_results(bid,d['id']):
+        if row['id']==item:return {**effective(row,feedback,at),'archived':year}
+
+
 def outside_row(bid,ref,cache=None):
     """A result kept in another collection, written "<collection id>/<result id>": a thing keeps one home, and other
     collections show it from their outlines and findings point at it, without copies that drift apart."""
@@ -253,8 +267,8 @@ def outside_row(bid,ref,cache=None):
     if ident not in cache:
         try:cache[ident]=read(bid,ident)
         except (OSError,ValueError):cache[ident]=None
-    d=cache[ident];row=next((i for i in d['items'] if i['id']==item),None) if d else None
-    return (d,effective(row,d['feedback'])) if row else (None,None)
+    d=cache[ident];row=result_by_id(bid,d,item) if d else None
+    return (d,row) if row else (None,None)
 
 
 CADENCES=('day','week','month','quarter','year')
@@ -634,8 +648,9 @@ def apply(bid,ident,data):
     if not isinstance(values,list) or len(values)>2000:raise ValueError('Submit up to 2,000 results per update.')
     index={i['id']:i for i in d['items']};seen=set();changes=[]
     for raw in values:
-        if not isinstance(raw,dict) or raw.get('id') in seen:raise ValueError('Submit each result identity once per update.')
-        seen.add(raw.get('id'));old=index.get(raw.get('id'));item,changed,significant=item_value(raw,old)
+        item_id=string(raw.get('id') if isinstance(raw,dict) else None,'item identity',500)
+        if item_id in seen:raise ValueError('Submit each result identity once per update.')
+        seen.add(item_id);old=index.get(item_id);item,changed,significant=item_value(raw,old)
         index[item['id']]=item
         if d['mode']=='series' and old and changed and not (data.get('amend') is True and raw.get('change_reason')):
             raise ValueError('Keep dated reports as separate installments. Use a new item identity, or explicitly amend this report with a reason.')
@@ -644,15 +659,20 @@ def apply(bid,ident,data):
             changes.append({'id':item['id'],'title':item['title'],'kind':kind,'reason':str(raw.get('change_reason') or ('New result' if old is None else 'Saved details changed'))[:1000]})
         if item.get('supersedes'):
             previous=index.get(item['supersedes'])
+            if not previous and old and old.get('supersedes')==item['supersedes']:continue  # already archived
             if not previous:raise ValueError('Choose an existing result to replace. Nothing has been saved.')
             if previous['state']!='superseded':
                 previous.update(state='superseded',superseded_by=item['id'],updated_at=now(),attention_revision=previous.get('attention_revision',0)+1)
                 previous['revision']=projects.digest(material(previous));changes.append({'id':previous['id'],'title':previous['title'],'kind':'superseded','reason':'Replaced by '+item['title']})
+    new_ids=seen-{i['id'] for i in d['items']}
+    if new_ids:
+        for row,_,_ in archived_results(bid,ident):
+            if row['id'] in new_ids:raise ValueError(f"Result {row['id']} is archived. Use a new identity to keep existing links intact.")
     order=data.get('order',[])
     if not isinstance(order,list) or any(not isinstance(i,str) or i not in index for i in order) or len(set(order))!=len(order):raise ValueError('Order must contain distinct saved result identities.')
     for item in index.values():
         seen_chain=set();cursor=item
-        while cursor.get('supersedes'):
+        while cursor.get('supersedes') in index:  # an older predecessor may already be archived
             if cursor['id'] in seen_chain:raise ValueError('Replacement links cannot form a cycle.')
             seen_chain.add(cursor['id']);cursor=index[cursor['supersedes']]
     cov=coverage(data,d);d['items']=[index[i] for i in order]+[v for k,v in index.items() if k not in set(order)];d['version']+=1;d['updated_at']=now()
@@ -686,7 +706,7 @@ def apply(bid,ident,data):
     if data.get('upkeep'):check['upkeep']=True;d['last_upkeep_at']=check['at']
     # The chat, task or agent AURA started this work in, when AURA started it. Nothing is asked of the AI for this.
     by=projects.producer_context(bid)
-    if by:check['by']={k:by[k] for k in ('kind','id','app') if k in by}
+    if by:check['by']={k:by[k] for k in ('kind','id','app','run_id') if k in by}
     # An edit that checked no source and changed no result (a placement, a quiet correction) is not a check: it keeps
     # the last real check as the latest, with its coverage and unread links. Finding changes then count in the next one.
     amended=next((c for c in reversed(d['checks']) if c.get('run_id')==data.get('amends')),None) if data.get('amends') else None
@@ -711,7 +731,7 @@ def apply(bid,ident,data):
         amended['changes']=(amended.get('changes',[])+changes)[:250];amended['change_count']=amended.get('change_count',0)+len(changes)
         amended['changes_truncated']=amended['change_count']>len(amended['changes'])
         amended['no_change_verified']=check['no_change_verified']=cov['status']=='complete' and not amended['change_count']
-        amended.setdefault('amended_by',[]).append({'run_id':run_id,'at':check['at']})
+        amended.setdefault('amended_by',[]).append({'run_id':run_id,'at':check['at'],'change_count':len(changes)})
     elif cov['checked'] or cov['failed'] or item_changes or data.get('upkeep') or cov['status']=='failed' or not d['checks']:
         # Only the newest check keeps what each finding said; older ones don't need it.
         for earlier in d['checks']:earlier.pop('findings_seen',None)
@@ -871,10 +891,7 @@ def sharing_preview(bid,ident,item_id='',query=''):
 def show(bid,ident,q='',view='current',offset=0,limit=50,at=None,item_id='',history=False,related=False,finding_offset=0):
     d=read(bid,ident)
     if item_id:
-        selected=next((effective(i,d['feedback'],at) for i in d['items'] if i['id']==item_id),None)
-        for f in archived_files(bid,ident) if not selected else []:
-            a=read_archive(bid,ident,f.name.split('.')[-2]);found=next((i for i in a['items'] if i['id']==item_id),None)
-            if found:selected={**effective(found,a.get('feedback',{}),at),'archived':f.name.split('.')[-2]};break
+        selected=result_by_id(bid,d,item_id,at)
         if not selected:
             obj=(object_index(bid).get(item_id) or ({},))[0]
             if obj.get('object_type')=='Insight' and linked(obj,ident):

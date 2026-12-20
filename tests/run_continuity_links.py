@@ -118,6 +118,41 @@ def check(bid,root):
     assert not collections.finding_context(bid,f)['used_by'] and not collections.show(bid,cid,item_id=item)['used_by']
     assert pending()>=before
 
+    # A local view and the source can both change while someone is comparing them.
+    import asset_views as views, workspace_documents as docs
+    view=root/'preview.md';view.write_text('Original')
+    change(a,{'basis_refs':[ref]})
+    views.add(bid,path,'Notes','https://example.org/a',str(view))
+    view.write_text('Edited remotely')
+    views.pulled(bid,path,'Notes','2')
+    assert path.read_text()=='Edited remotely'
+    path.write_text('Edited here');view.write_text('New remote edit')
+    views.add(bid,path,'Notes','https://example.org/a',str(view))
+    status=views.status(bid,path);row=status['views'][0]
+    assert row['edited_in_app'] and row['file_changed_since']
+    merge=dict(content='Combined',merged=True,expected_revision=status['revision'],expected_view_revision=row['current_view_revision'])
+    path.write_text('Intervening edit')
+    rejects(lambda:views.pulled(bid,path,'Notes','3',**merge),'changed')
+    assert path.read_text()=='Intervening edit'
+    views.add(bid,path,'Notes','https://example.org/b','two')
+    rejects(lambda:views.gone(bid,path,'Notes'),'several')
+    views.gone(bid,path,'Notes',ref='two')
+    merge['expected_revision']=views.status(bid,path)['revision']
+    views.pulled(bid,path,'Notes','3',ref=str(view),**merge)
+    assert path.read_text()=='Combined' and views.status(bid,path)['views'][1]['status']=='unavailable'
+    for mode in ('version','copy'):
+        saved=docs.save(path,bid,{'mode':mode,'content':'Guide','expected_revision':docs.revision(path)},True,get(a))
+        meta=get(saved['asset']).get('extensions',{}).get('businessos',{})
+        assert 'views' not in meta and meta.get('basis_refs',[])==([ref] if mode=='version' else [])
+    update(cid,'closed',state='closed')
+    doc=collections.read(bid,cid)
+    doc['items'][0]['updated_at']='2020-01-01T00:00:00Z'
+    collections.persist(bid,doc)
+    rejects(lambda:update(cid,'reuse',title='Different product'),'archived')
+    assert collections.outside_row(bid,ref)[1]['archived']=='2020'
+    assert len(collections.show(bid,cid,item_id=item)['used_by'])==2
+    assert collections.finding_context(bid,f)['subjects'][0]['ref']==ref
+
 
 def main():
     with tempfile.TemporaryDirectory(prefix='aura-links-') as t,patch.dict(os.environ):

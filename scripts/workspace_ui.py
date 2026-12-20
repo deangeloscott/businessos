@@ -565,7 +565,7 @@ def refresh_map(root):
 
 
 class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneMessages, workspace_services.ServiceWatch):
-    def __init__(self, agent=None, interface=None, settings_file=None):
+    def __init__(self, agent=None, interface=None, settings_file=None, *, read_only=False):
         self.token = secrets.token_urlsafe(32)
         self.media_token = secrets.token_urlsafe(32)
         self.account_notes = {}
@@ -632,12 +632,12 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             # Unreadable settings (a crash mid-write, a bad edit): keep a copy before starting fresh, and say so,
             # rather than overwrite the person's chats and connections at the next save.
             self.preferences = {}
-            try:
-                kept = self.settings_file.with_name(self.settings_file.stem + time.strftime('.unreadable-%Y%m%d-%H%M%S.json'))
-                self.settings_file.replace(kept)
-                self.startup_note = f'AURA could not read its settings for this workspace, so it started fresh. The old file was kept as {kept.name} in {kept.parent}.'
-            except OSError:
-                pass
+            if not read_only:
+                try:
+                    kept = self.settings_file.with_name(self.settings_file.stem + time.strftime('.unreadable-%Y%m%d-%H%M%S.json'))
+                    self.settings_file.replace(kept)
+                    self.startup_note = f'AURA could not read its settings for this workspace, so it started fresh. The old file was kept as {kept.name} in {kept.parent}.'
+                except OSError:pass
         if not isinstance(self.preferences.get('connection'), dict):
             self.preferences['connection'] = {}
         if not isinstance(self.preferences.get('seen'), list):
@@ -679,6 +679,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         if self.preferences.get('appearance') not in {'system', 'light', 'dark'}:
             self.preferences['appearance'] = 'system'
         self.load_portable()
+        if read_only:return  # context lookups don't start apps or initialize workspace files
         saved = self.preferences.get('connection', {})
         if self.configured_agent:
             self.preferences['connected_apps'].setdefault('configured', {'kind':'configured','model':'','effort':''})
@@ -918,7 +919,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                             'business_id':business['id'],'chat_id':None,'kind':'organization','operation':data.get('id'),
                             'agent':'AURA','status':job['status'],'title':'Your organized workspace is ready' if job['status']=='complete' else 'Workspace organization needs attention',
                             'at':job['updated'],'read':False,'delivered':False})
-                    self.preferences['notification_items']=self.preferences['notification_items'][-50:]
+                    self.trim_notifications()
                     try:self.save_preferences()
                     except OSError:job['error']='The result is available, but its notification could not be saved.'
         threading.Thread(target=work,daemon=True).start()
@@ -1022,6 +1023,12 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 try:execution.requests.answer(row['id'],{'decision':[option]});approved+=1
                 except ValueError:pass
         return 'now' if live else 'approved' if approved else 'next'
+
+    def trim_notifications(self):
+        items=self.preferences['notification_items']
+        if len(items)>50:
+            waiting=self.waiting_notifications(items[:-50])
+            self.preferences['notification_items']=[n for n in items[:-50] if n['id'] in waiting]+items[-50:]
 
     def waiting_notifications(self, items):
         """Notices for something still waiting on the person (an approval in a chat that is running): these stay in the
@@ -1149,7 +1156,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                       'chat_id': chat['id'] if chat else None,
                       'agent': self.agent['name'], 'status': job['status'],
                       'at': job['updated'], 'read': False, 'delivered': False})
-        self.preferences['notification_items'] = items[-50:]
+        self.trim_notifications()
 
     def select_agent(self, choice, workspace_write=True):
         command = list(choice['argv'])
@@ -1692,7 +1699,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                           'title':title,'status':'complete','at':time.time(),'read':False,'delivered':False})
             changed=True
         if changed:
-            self.preferences['notification_items']=items[-50:]
+            self.trim_notifications()
             self.save_preferences()
 
     def personalization_chat(self,bid,connection=None):
@@ -2083,8 +2090,9 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         """A bell notification for something that happened while the user may not be looking."""
         refs={k:v for k,v in {'task_id':task_id,'goal_id':goal_id,'collection_id':collection_id,'item_title':item_title,'item_id':item_id,'due_at':due_at}.items() if v}
         with self.lock:
-            self.preferences['notification_items']=[*self.preferences['notification_items'],{'id':new_id(12),'business_id':bid,'chat_id':chat_id,
-                'kind':kind,'agent':'AURA','title':title,'status':'complete','at':time.time(),'read':False,'delivered':False,**refs}][-50:]
+            self.preferences['notification_items'].append({'id':new_id(12),'business_id':bid,'chat_id':chat_id,
+                'kind':kind,'agent':'AURA','title':title,'status':'complete','at':time.time(),'read':False,'delivered':False,**refs})
+            self.trim_notifications()
             self.save_preferences()
 
     def recovery_workspace(self, root):
@@ -2292,7 +2300,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         except (OSError,ValueError):return
         for task in tasks:
             status=str(task.get('last_status') or '').lower()
-            if status not in {'error','failed','failure','delivery_failed','interrupted','blocked_config','needs attention'}:continue
+            if status not in workspace_schedules.FAILURES:continue
             ran=workspace_usage.timestamp(task.get('last_run'))
             if ran and time.time()-ran>7*86400:continue  # an old failure, already visible on the task
             limit=status!='needs attention' and setup_error(task.get('last_error') or '')==SETUP_ERRORS['limit']
@@ -2357,21 +2365,25 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                 try:stamp=path.stat().st_mtime_ns
                 except OSError:continue
                 if seen_files.get(str(path))==stamp:continue
-                seen_files[str(path)]=stamp
                 try:d=workspace_collections.read(bid,path.stem)
                 except (OSError,ValueError):continue
                 checks=[c for c in d['checks'] if isinstance(c.get('at'),str)];marker=f"{bid}:{d['id']}"
                 with self.lock:
                     seen=self.preferences.setdefault('collection_changes_seen',{});last=seen.get(marker)
-                    if last is None:
-                        # Earlier history is not news; start from the latest check.
-                        seen[marker]=checks[-1]['at'] if checks else '';self.save_preferences();continue
-                    fresh=[c for c in checks if c['at']>last]
-                    if not fresh:continue
-                    seen[marker]=fresh[-1]['at'];self.save_preferences()
-                count=sum(int(c.get('change_count') or 0) for c in fresh)
+                    # Check times stay fixed across amendments. Their material changes are append-only.
+                    counts={c['run_id']:c.get('change_count',0) for c in checks}
+                    seen_files[str(path)]=stamp
+                    if counts==last:continue
+                    seen[marker]=counts
+                    self.save_preferences()
+                    if last is None:continue  # don't announce history on first opening
+                    if isinstance(last,str):  # upgrade the old timestamp cursor
+                        last={c['run_id']:c.get('change_count',0)-sum(a.get('change_count',0) for a in c.get('amended_by',[]) if a['at']>last)
+                              for c in checks if c['at']<=last}
+                    fresh=[(c,last.get(c['run_id'],0)) for c in checks if counts[c['run_id']]>last.get(c['run_id'],0)]
+                count=sum(c['change_count']-previous for c,previous in fresh)
                 if count:
-                    change=next((row for check in reversed(fresh) for row in check.get('changes',[]) if row.get('title')),None)
+                    change=next((row for check,previous in reversed(fresh) for row in check.get('changes',[])[previous:] if row.get('title')),None)
                     title=f"{count} changes in {d['name']}."
                     if change:
                         title=f"{change['title']} — {change.get('reason') or 'Updated'}"
@@ -2394,7 +2406,9 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                     try:local=json.loads(workspace_startup.workspace_settings_path(root,self.settings_file.parent).read_text(encoding='utf-8'))
                     except (OSError,ValueError):local={}
                 for business in business_directory():
-                    bid=business['id'];binding=workspace_projects.binding(bid,'task',task['id'])
+                    bid=business['id']
+                    if not workspace_schedules.belongs(task,bid):continue
+                    binding=workspace_projects.binding(bid,'task',task['id'])
                     projects=workspace_projects.list_projects(bid)
                     project=next((p['name'] for p in projects if p['id'] in binding.get('project_refs',[]) or
                                   p['folder'] and Path(p['folder']).resolve() in folders),'')
@@ -3439,7 +3453,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             elif action=='assign_task':
                 ident=data.get('task_id')
                 task=next((t for t in workspace_schedules.inventory(workspaces=[workspace_root()])['items'] if t['id']==ident),None)
-                if not task:raise ValueError('Refresh scheduled tasks before assigning this task.')
+                if not task or not workspace_schedules.belongs(task,bid):raise ValueError('Choose a scheduled task for this business.')
                 target=data.get('id')
                 if target:workspace_assistants.find(self.preferences,bid,target)
                 for profile in workspace_assistants.profiles(self.preferences,bid):
@@ -3613,6 +3627,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
     def sync_task_links(self, bid, items):
         """AURA's links to a scheduled task (the goal it serves, where its results go, the agent that runs it) come from
         the task's own instructions, so a task set up in any chat, or directly in its app, is linked the same way."""
+        items = [t for t in items if workspace_schedules.belongs(t,bid)]
         changed = False
         with self.lock:
             links = self.preferences.setdefault('goal_tasks', {}).setdefault(bid, {})
@@ -3635,6 +3650,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
             if changed:self.save_preferences(portable=True)
         for task in items:
             found = re.search(r'\[Aura results\]\s*Collection: ([A-Za-z0-9_.-]+?)\.', str(task.get('description') or ''))
+            if task.get('scheduler')=='computer':workspace_projects.upgrade_task_binding(bid,task['native_id'],task['id'])
             current = workspace_projects.binding(bid, 'task', task['id'])
             wanted = found.group(1) if found else None
             if wanted == current.get('collection_id') or (not wanted and not current.get('collection_id')):continue
@@ -3672,6 +3688,8 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
         task = next((t for t in before if t['id']==payload.get('id')),None)
         if action!='create' and not task:
             raise ValueError('This task is no longer listed. Refresh scheduled tasks.')
+        if task and ('goal_id' in payload or 'collection_id' in payload) and not workspace_schedules.belongs(task,bid):
+            raise ValueError('Open the task’s own workspace and business to change its links.')
         if task and task.get('scheduler')=='computer':
             # AURA's own task on the computer's scheduler: changed directly with the system's commands, no AI needed.
             import workspace_os_schedules as computer
@@ -3775,7 +3793,7 @@ class Workspace(workspace_app_updates.AppWatch, workspace_hermes_messages.PhoneM
                                  budget_usd=payload.get('budget_usd') if billing.get('billing_access') in {'api','openrouter'} else None,**billing)
             items=workspace_schedules.inventory(workspaces=folders)['items']
             self.sync_task_links(bid,items)
-            listed=next((t for t in items if t.get('native_id')==made['id']),None)
+            listed=next((t for t in items if t['id']==workspace_schedules.task_id(kind,'computer',made['id'])),None)
             if listed and payload.get('collection_id'):
                 workspace_projects.bind(bid,'task',listed['id'],workspace_collections.read(bid,payload['collection_id']).get('project_refs',[]),payload['collection_id'])
             self.schedule_job=dict(id=new_id(12),business_id=bid,action='create',status='complete',task_id=(listed or {}).get('id',''),

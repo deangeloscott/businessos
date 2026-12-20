@@ -187,6 +187,17 @@ def bind(bid,kind,ident,projects=(),collection=None,goal_id=None):
         doc['bindings'][key]=row;write_json_atomic(target(),doc);return row
 
 
+def upgrade_task_binding(bid,native,ident):
+    """Early CLI watches used the computer's ID. Move only that link, keeping newer UI edits."""
+    old=bid+'\0task\0'+native;key=bid+'\0task\0'+ident
+    if old not in load().get('bindings',{}):return
+    with destination_lock(target()):
+        doc=load();links=doc['bindings'];row=links.pop(old,None)
+        if row:
+            links[key]={**row,'id':ident,**links.get(key,{})}
+            write_json_atomic(target(),doc)
+
+
 def binding(bid,kind,ident):return load().get('bindings',{}).get(bid+'\0'+kind+'\0'+ident,{})
 
 
@@ -232,7 +243,8 @@ def producer_context(bid,producer=None):
     if not isinstance(producer,dict) or producer.get('business_id')!=bid or producer.get('workspace')!=str(workspace_root().resolve()):return {}
     current=binding(bid,producer.get('kind',''),producer.get('id',''))
     active={p['id'] for p in list_projects(bid)}
-    return {**(current or {k:producer[k] for k in ('kind','id','business_id') if k in producer}),'project_refs':[p for p in current.get('project_refs',[]) if p in active]}
+    execution={'run_id':producer['run_id']} if producer.get('kind')=='task' and producer.get('run_id') else {}
+    return {**execution,**(current or {k:producer[k] for k in ('kind','id','business_id') if k in producer}),'project_refs':[p for p in current.get('project_refs',[]) if p in active]}
 
 
 def person():
@@ -332,7 +344,7 @@ def resources(app,bid,ident):
             item=workspace_library.find(app.library_snapshot()['items'],ref['id']);label=(item or {}).get('title') or 'Library item';available=item is not None
         elif ref['kind']=='task':
             import workspace_schedules
-            task=next((t for t in workspace_schedules.inventory()['items'] if t['id']==ref['id']),None);label=(task or {}).get('name') or 'Scheduled task';available=task is not None
+            task=next((t for t in workspace_schedules.inventory(workspaces=[workspace_root()])['items'] if t['id']==ref['id'] and workspace_schedules.belongs(t,bid)),None);label=(task or {}).get('name') or 'Scheduled task';available=task is not None
         elif ref['kind']=='result':
             chat=next((c for c in app.preferences.get('chats',[]) if c['id']==ref['id'] and c['business_id']==bid),None);label=(chat or {}).get('name') or (chat or {}).get('title') or 'Chat result'
         out.append({**ref,'label':label,'available':available})
@@ -346,7 +358,7 @@ def resources(app,bid,ident):
         if v['kind']=='task' and not any(r['kind']=='task' and r['id']==v['id'] for r in out):
             if tasks is None:
                 import workspace_schedules
-                tasks={t['id']:t for t in workspace_schedules.inventory()['items']}
+                tasks={t['id']:t for t in workspace_schedules.inventory(workspaces=[workspace_root()])['items'] if workspace_schedules.belongs(t,bid)}
             task=tasks.get(v['id']);out.append({'kind':'task','id':v['id'],'label':(task or {}).get('name') or 'Scheduled task','available':task is not None})
     return {'project':p,'items':out,'bindings':bindings}
 
